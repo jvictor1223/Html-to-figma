@@ -3877,6 +3877,34 @@ modeAuto .addEventListener('click', () => selectMode(false));
  * Re-entrant guard via `parsing` flag — prevents concurrent parses from
  * overlapping iframes.
  */
+/**
+ * Renders the HTML once per viewport and returns every root IR node.
+ * Resets _cssTokens. Does not touch parsedNodes or the preview list, so bulk
+ * import and re-import can call it without disturbing the main panel.
+ * @param {string} html
+ * @param {Array} vps  viewport objects (see VIEWPORTS / selectedViewports())
+ * @param {string} [labelPrefix]  prefix for the progress label
+ */
+async function parseAllViewports(html, vps, labelPrefix) {
+  _cssTokens = [];
+  // Image bytes belong to one parse: drop the previous parse's images so a
+  // bulk import does not resend (and keep in memory) every earlier page.
+  for (const k of Object.keys(_imageMap)) delete _imageMap[k];
+  const out = [];
+  const multi = vps.length > 1;
+  const pre = labelPrefix ? labelPrefix + ' · ' : '';
+  for (const vp of vps) {
+    setProgress('indeterminate', pre + (multi ? `Calculando layout (${vp.label})…` : 'Calculando layout…'));
+    const roots = await parseHTML(html, vp);
+    for (const r of roots) {
+      if (multi || vp.id !== 'desktop') r.name = `${r.name || 'Frame'} — ${vp.label} ${vp.width}`;
+      r.viewport = vp.id;
+      out.push(r);
+    }
+  }
+  return out;
+}
+
 async function runParse(html) {
   if (parsing) return;
   parsedNodes = [];
@@ -3895,18 +3923,7 @@ async function runParse(html) {
   setProgress('indeterminate', 'Calculando layout…');
 
   try {
-    _cssTokens = [];
-    const vps = selectedViewports();
-    const multi = vps.length > 1;
-    for (const vp of vps) {
-      setProgress('indeterminate', multi ? `Calculando layout (${vp.label})…` : 'Calculando layout…');
-      const roots = await parseHTML(html, vp);
-      for (const r of roots) {
-        if (multi || vp.id !== 'desktop') r.name = `${r.name || 'Frame'} — ${vp.label} ${vp.width}`;
-        r.viewport = vp.id;
-        parsedNodes.push(r);
-      }
-    }
+    parsedNodes = await parseAllViewports(html, selectedViewports());
 
     if (!parsedNodes.length) {
       previewEl.innerHTML = '<span class="preview-empty">Nenhum frame encontrado.</span>';
