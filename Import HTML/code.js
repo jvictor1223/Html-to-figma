@@ -1573,6 +1573,7 @@ async function buildPseudo(ir) {
  */
 async function buildFigmaNode(ir) {
   if (!ir) return null;
+  if (ir.hover && !ir._hoverQueued) return await buildAndQueueHover(ir);
   if (ir.type === 'rich_text') return await buildRichText(ir);
   if (ir.type === 'text')      return await buildText(ir);
   if (ir.type === 'rect')      return buildRect(ir);
@@ -1765,7 +1766,7 @@ async function componentizeRepeated() {
   var made = 0, instances = 0;
   for (var g = 0; g < groups.length; g++) {
     var alive = groups[g].filter(function (n) {
-      return !n.removed && n.type === 'FRAME' && !isInsideInstanceOrComponent(n);
+      return !n.removed && n.type === 'FRAME' && !isInsideInstanceOrComponent(n) && !isInsideComponentSet(n);
     });
     if (alive.length < 2) continue;
     var main;
@@ -1999,6 +2000,205 @@ async function applyTokens(roots, cssTokens) {
 
 
 // ═══════════════════════════════════════════════════════════════════════════
+// SECTION 12 — HOVER COMPONENTS (protótipo)
+//
+// O walker (ui.html) anexa `ir.hover = { ir, transition, key }` aos elementos
+// que têm regra CSS :hover que muda algo visível. Aqui, depois do build e
+// antes de componentizeRepeated:
+//   1. o nó Default vira componente (no lugar) e é trocado por uma instância,
+//      preservando posição/tamanho/props de auto layout;
+//   2. o estado Hover é construído do IR e também vira componente;
+//   3. os dois são combinados num component set com a propriedade
+//      "State" = Default / Hover;
+//   4. a variante Default ganha a reação ON_HOVER (While hovering) →
+//      CHANGE_TO Hover, com SMART_ANIMATE (duração/easing da transition CSS)
+//      ou instantânea quando não há transition.
+// Os component sets ficam numa Section "Hover components" ao lado do import,
+// fora dos frames da página. Alvos com o mesmo seletor :hover e a mesma
+// estrutura compartilham um único component set (várias instâncias).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Fila de { node, ir } preenchida em buildFigmaNode para IR com `hover`. */
+var _hoverQueue = [];
+
+/** Constrói o nó normalmente e o enfileira para o pass de hover. */
+async function buildAndQueueHover(ir) {
+  ir._hoverQueued = true;
+  var node = await buildFigmaNode(ir);
+  if (node && _session && _session.options && _session.options.hover !== false) {
+    _hoverQueue.push({ node: node, ir: ir });
+  }
+  return node;
+}
+
+/** Easing do IR ('EASE_OUT' ou {x1,y1,x2,y2}) → Easing do Figma. */
+function hoverEasing(e) {
+  if (e && typeof e === 'object') {
+    return {
+      type: 'CUSTOM_CUBIC_BEZIER',
+      easingFunctionCubicBezier: {
+        x1: safeNumber(e.x1, 0.25), y1: safeNumber(e.y1, 0.1),
+        x2: safeNumber(e.x2, 0.25), y2: safeNumber(e.y2, 1),
+      },
+    };
+  }
+  if (e === 'EASE_IN' || e === 'EASE_OUT' || e === 'EASE_IN_AND_OUT' || e === 'LINEAR') return { type: e };
+  return { type: 'EASE_IN_AND_OUT' };
+}
+
+/** transition do IR → Transition do Figma (null = mudança instantânea). */
+function hoverTransition(t) {
+  if (!t) return null;
+  var d = safeNumber(t.duration, 0);
+  if (!(d > 0)) return null;
+  return { type: 'SMART_ANIMATE', easing: hoverEasing(t.easing), duration: Math.min(10, d) };
+}
+
+/** Tira props de "filho de auto layout" que não fazem sentido dentro do set. */
+function resetVariantChildProps(comp) {
+  try { comp.layoutPositioning = 'AUTO'; } catch (e) {}
+  try { comp.layoutGrow = 0; } catch (e) {}
+  try { comp.layoutAlign = 'INHERIT'; } catch (e) {}
+}
+
+function isInsideComponentSet(node) {
+  var p = node.parent;
+  while (p && p.type !== 'PAGE') {
+    if (p.type === 'COMPONENT_SET') return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+/** Section ao lado do import que recebe os component sets de hover. */
+function createHoverSection(target) {
+  var sec = figma.createSection();
+  sec.name = 'Hover components';
+  figma.currentPage.appendChild(sec);
+  sec.x = Math.round(target.x + target.width + 200);
+  sec.y = Math.round(target.y);
+  return sec;
+}
+
+function layoutHoverSection(sec, sets) {
+  var PAD = 80, GAP = 64, y = PAD, maxW = 0;
+  for (var i = 0; i < sets.length; i++) {
+    sets[i].x = PAD;
+    sets[i].y = y;
+    y += sets[i].height + GAP;
+    maxW = Math.max(maxW, sets[i].width);
+  }
+  try { sec.resizeWithoutConstraints(Math.max(400, maxW + PAD * 2), Math.max(200, y - GAP + PAD)); } catch (e) {}
+}
+
+/** Visual padrão de component set do Figma (contorno roxo tracejado). */
+function styleComponentSet(set) {
+  try {
+    set.layoutMode = 'HORIZONTAL';
+    set.primaryAxisSizingMode = 'AUTO';
+    set.counterAxisSizingMode = 'AUTO';
+    set.counterAxisAlignItems = 'MIN';
+    set.itemSpacing = 40;
+    set.paddingTop = set.paddingRight = set.paddingBottom = set.paddingLeft = 20;
+  } catch (e) {}
+  try {
+    set.fills = [];
+    set.strokes = [{ type: 'SOLID', color: { r: 0x97 / 255, g: 0x47 / 255, b: 1 } }];
+    set.strokeWeight = 1;
+    set.dashPattern = [10, 5];
+    set.cornerRadius = 5;
+  } catch (e) {}
+}
+
+/**
+ * Transforma um nó com hover em: instância (no lugar) + component set
+ * Default/Hover (na section). Retorna { set, main } ou null.
+ */
+async function makeHoverComponentSet(node, ir, section) {
+  var parent = node.parent;
+  if (!parent) return null;
+
+  // Estado Hover: construído do IR capturado pelo walker. Os frames dele não
+  // entram no pass de componentes repetidos (filtro isInsideComponentSet).
+  var hoverNode = await buildFigmaNode(ir.hover.ir);
+  if (!hoverNode) return null;
+  section.appendChild(hoverNode);
+  // Mesmo nome de camada nos dois estados (Smart Animate casa por nome).
+  hoverNode.name = node.name;
+
+  var defComp;
+  try {
+    defComp = figma.createComponentFromNode(node);   // fica no lugar de `node`
+  } catch (e) { hoverNode.remove(); throw e; }
+  var inst = defComp.createInstance();
+  parent.insertChild(parent.children.indexOf(defComp), inst);
+  copyLayoutChildProps(defComp, inst);
+  inst.name = defComp.name;
+
+  var hovComp = figma.createComponentFromNode(hoverNode);
+  section.appendChild(defComp);
+  resetVariantChildProps(defComp);
+  resetVariantChildProps(hovComp);
+  defComp.name = 'State=Default';
+  hovComp.name = 'State=Hover';
+
+  var set = figma.combineAsVariants([defComp, hovComp], section);
+  set.name = inst.name;
+  styleComponentSet(set);
+
+  await defComp.setReactionsAsync([{
+    trigger: { type: 'ON_HOVER' },
+    actions: [{
+      type: 'NODE',
+      destinationId: hovComp.id,
+      navigation: 'CHANGE_TO',
+      transition: hoverTransition(ir.hover.transition),
+    }],
+  }]);
+  return { set: set, main: defComp };
+}
+
+/**
+ * Pass de hover. `target` é o nó colocado na página (usado para posicionar
+ * a section). Processa do mais profundo para o mais raso: um botão com hover
+ * dentro de um card com hover vira instância antes do card virar componente.
+ */
+async function buildHoverComponents(target) {
+  var queue = _hoverQueue.filter(function (q) { return q.node && !q.node.removed; });
+  _hoverQueue = [];
+  if (!queue.length) return { sets: 0, instances: 0 };
+  queue.sort(function (a, b) { return nodeDepth(b.node) - nodeDepth(a.node); });
+
+  var section = createHoverSection(target);
+  var byKey = {};
+  var sets = [];
+  var instances = 0;
+
+  for (var i = 0; i < queue.length; i++) {
+    var q = queue[i];
+    if (q.node.removed || !q.node.parent || isInsideComponentSet(q.node)) continue;
+    var h = q.ir.hover || {};
+    var key = (h.key || '') + '|' + irSignature(q.ir) + '|' + irSignature(h.ir) + '|' + JSON.stringify(h.transition || null);
+    try {
+      // Mesmo seletor + mesma estrutura → reaproveita o component set.
+      if (byKey[key] && await replaceWithInstance(q.node, byKey[key].main)) { instances++; continue; }
+      var res = await makeHoverComponentSet(q.node, q.ir, section);
+      if (!res) continue;
+      if (!byKey[key]) byKey[key] = res;
+      sets.push(res.set);
+      instances++;
+    } catch (e) {
+      console.warn('[easyHTML] hover component failed for "' + (q.ir.name || '?') + '":', e);
+    }
+  }
+
+  if (!sets.length) { section.remove(); return { sets: 0, instances: 0 }; }
+  layoutHoverSection(section, sets);
+  return { sets: sets.length, instances: instances };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
 // SECTION 9 — MASTER CONTAINER
 //
 // When the import yields multiple root frames, they're wrapped in a horizontal
@@ -2048,6 +2248,7 @@ figma.ui.onmessage = async function (msg) {
     _session = { chunks: [], receivedImages: 0, options: {} };
     _imageMapSession = {};
     _sigNodes = {};
+    _hoverQueue = [];
     return;
   }
 
@@ -2171,6 +2372,10 @@ figma.ui.onmessage = async function (msg) {
       // ── Design-system pass ────────────────────────────────────────────
       var opts = _session.options || {};
       var summary = { components: 0, instances: 0, variables: 0, textStyles: 0, effectStyles: 0, reused: 0 };
+      if (opts.hover !== false && _hoverQueue.length) {
+        figma.ui.postMessage({ type: 'status', text: 'Criando componentes de hover\u2026', i: total, total: total });
+        try { var hres = await buildHoverComponents(target); summary.hoverSets = hres.sets; } catch (e) { console.warn('[easyHTML] hover pass failed:', e); }
+      }
       if (opts.components) {
         figma.ui.postMessage({ type: 'status', text: 'Criando componentes\u2026', i: total, total: total });
         try {
