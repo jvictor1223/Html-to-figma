@@ -2212,6 +2212,7 @@ figma.ui.onmessage = async function (msg) {
       roots = JSON.parse(_session.chunks.join(''));
     } catch(e) {
       figma.notify('Failed to parse JSON chunks');
+      figma.ui.postMessage({ type: 'error', text: 'Falha ao ler os dados da importação.' });
       return;
     }
     
