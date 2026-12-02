@@ -25,7 +25,7 @@ Plugin do Figma para importar HTML gerado pelo sistema figma-html diretamente co
 | **Tema** | Opções → Tema: Auto, Claro, Escuro ou Ambos. Força `prefers-color-scheme` e as convenções `.dark` / `data-theme`. Com "Ambos", os tokens ganham um modo **Dark** na coleção (requer plano Figma com mais de 1 modo; no Starter o frame escuro mantém as cores sem variável). |
 | **Configuração por site** | Opções e mapeamento de fontes ficam salvos por domínio na importação por link. |
 | **Campo de CSS** | No painel "Colar código", o campo "CSS (opcional)" é aplicado junto com o HTML. |
-| **.zip, .mhtml, .eml** | "Carregar arquivo" aceita `.html`, `.zip` (com o `index.html` e os assets), `.mhtml/.mht` (página salva pelo navegador) e e-mails `.eml/.emlx`. |
+| **.zip, .mhtml, .eml** | "Carregar arquivo" aceita `.html`, `.zip` (com o `index.html` e os assets), `.mhtml/.mht` (página salva pelo navegador) e e-mails `.eml/.emlx`. E-mails do Outlook `.msg` também: o corpo HTML (ou o HTML embutido no RTF que o Outlook grava) é extraído, com as imagens inline. |
 | **Quick actions** | No Figma, `Ctrl/Cmd + /` → easyHTML → digite a URL: importa direto. |
 | **Links de protótipo** | Opções → "Prototype links" (ligado). Âncoras `#id` viram *Scroll to* até a seção; links entre páginas importadas (mesmo viewport e tema) viram *Navigate to*, inclusive quando a página de destino é importada depois. O primeiro frame vira ponto de partida do fluxo. Com vários frames, eles ficam numa Section (telas de protótipo de verdade). |
 | **Importar páginas linkadas** | Depois de "Importar por link", aparece "Páginas linkadas" com os links do mesmo site: marque e clique em "Importar páginas selecionadas" (até 20). Os links entre elas já saem ligados. |

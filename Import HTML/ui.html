@@ -902,7 +902,7 @@ textarea::placeholder { color: var(--text-tertiary); }
       </div>
       <span class="ac-label">Importar<br>por link</span>
     </button>
-    <input type="file" id="file-input" accept=".html,.htm,.zip,.mhtml,.mht,.eml,.emlx,.json,.easyhtml.json,application/json" multiple>
+    <input type="file" id="file-input" accept=".html,.htm,.zip,.mhtml,.mht,.eml,.emlx,.msg,.json,.easyhtml.json,application/json" multiple>
   </div>
 
   <div class="capture-hint" id="capture-hint">Capturou pela extensão? Cole aqui (Ctrl/Cmd+V).</div>
@@ -5494,10 +5494,236 @@ function htmlFromMime(rawText) {
   return '<!doctype html>\n' + doc.documentElement.outerHTML;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION — OUTLOOK .MSG (OLE Compound File + MAPI properties)
+//
+// An .msg is a Compound File Binary (CFB): a little FAT file system. The body
+// is in one of these MAPI property streams of the root storage:
+//   __substg1.0_10130102  PR_HTML (bytes)          → used as is
+//   __substg1.0_1013001F  PR_HTML (UTF-16 string)
+//   __substg1.0_10090102  PR_RTF_COMPRESSED (LZFu) → HTML de-encapsulated
+//                                                   from \fromhtml1 RTF
+//   __substg1.0_1000001F  PR_BODY (plain text)     → <pre>
+// Inline images are attachments (__attach_version1.0_#n) matched by
+// PR_ATTACH_CONTENT_ID (3712) against cid: references.
+// ═══════════════════════════════════════════════════════════════════════════
+
+function readCfb(buf) {
+  const u8 = new Uint8Array(buf);
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  if (dv.getUint32(0, true) !== 0xE011CFD0 || dv.getUint32(4, true) !== 0xE11AB1A1) throw new Error('Não é um arquivo .msg válido.');
+  const secSize = 1 << dv.getUint16(30, true);
+  const miniSize = 1 << dv.getUint16(32, true);
+  const dirStart = dv.getUint32(48, true);
+  const cutoff = dv.getUint32(56, true);
+  const miniFatStart = dv.getUint32(60, true);
+  let difatNext = dv.getUint32(68, true);
+  const END = 0xFFFFFFFE;
+  const secOff = (s) => (s + 1) * secSize;
+  const fatSecs = [];
+  for (let i = 0; i < 109; i++) { const s = dv.getUint32(76 + i * 4, true); if (s < 0xFFFFFFFA) fatSecs.push(s); }
+  for (let guard = 0; difatNext < 0xFFFFFFFA && guard < 1e5; guard++) {
+    const o = secOff(difatNext), per = secSize / 4 - 1;
+    for (let i = 0; i < per; i++) { const s = dv.getUint32(o + i * 4, true); if (s < 0xFFFFFFFA) fatSecs.push(s); }
+    difatNext = dv.getUint32(o + per * 4, true);
+  }
+  const fat = [];
+  for (const s of fatSecs) { const o = secOff(s); for (let i = 0; i < secSize / 4 && o + i * 4 + 4 <= u8.length; i++) fat.push(dv.getUint32(o + i * 4, true)); }
+  const chain = (start, table) => { const out = []; let s = start, n = 0; while (s < 0xFFFFFFFA && s !== END && n++ < table.length + 1) { out.push(s); s = table[s]; } return out; };
+  const readChain = (start, size) => {
+    const secs = chain(start, fat);
+    const out = new Uint8Array(size != null ? size : secs.length * secSize);
+    let w = 0;
+    for (const s of secs) { if (w >= out.length) break; const o = secOff(s); const n = Math.min(secSize, out.length - w, u8.length - o); if (n <= 0) break; out.set(u8.subarray(o, o + n), w); w += n; }
+    return out;
+  };
+  const dirBytes = readChain(dirStart);
+  const entries = [];
+  const ddv = new DataView(dirBytes.buffer);
+  for (let o = 0; o + 128 <= dirBytes.length; o += 128) {
+    const nameLen = ddv.getUint16(o + 64, true);
+    let name = '';
+    for (let i = 0; i + 2 < nameLen && i < 64; i += 2) name += String.fromCharCode(ddv.getUint16(o + i, true));
+    entries.push({ name, type: dirBytes[o + 66], left: ddv.getUint32(o + 68, true), right: ddv.getUint32(o + 72, true),
+      child: ddv.getUint32(o + 76, true), start: ddv.getUint32(o + 116, true), size: ddv.getUint32(o + 120, true) });
+  }
+  const root = entries[0];
+  const miniStream = root ? readChain(root.start, root.size) : new Uint8Array(0);
+  const miniFat = miniFatStart < 0xFFFFFFFA ? (() => { const b = readChain(miniFatStart); const v = new DataView(b.buffer); const t = []; for (let i = 0; i + 4 <= b.length; i += 4) t.push(v.getUint32(i, true)); return t; })() : [];
+  const readStream = (e) => {
+    if (e.size < cutoff) {
+      const out = new Uint8Array(e.size); let w = 0;
+      for (const s of chain(e.start, miniFat)) { const o = s * miniSize; const n = Math.min(miniSize, e.size - w); out.set(miniStream.subarray(o, o + n), w); w += n; if (w >= e.size) break; }
+      return out;
+    }
+    return readChain(e.start, e.size);
+  };
+  /** Children of a storage entry, as { name: entry }. */
+  const children = (e) => {
+    const out = {}; const stack = [e.child]; const seen = new Set();
+    while (stack.length) {
+      const i = stack.pop();
+      if (i >= entries.length || seen.has(i)) continue;
+      seen.add(i); const c = entries[i];
+      out[c.name] = c; stack.push(c.left, c.right);
+    }
+    return out;
+  };
+  return { root, children, readStream };
+}
+
+const LZFU_DICT = '{\\rtf1\\ansi\\mac\\deff0\\deftab720{\\fonttbl;}{\\f0\\fnil \\froman \\fswiss \\fmodern \\fscript \\fdecor MS Sans SerifSymbolArialTimes New RomanCourier{\\colortbl\\red0\\green0\\blue0\r\n\\par \\pard\\plain\\f0\\fs20\\b\\i\\u\\tab\\tx';
+
+/** PR_RTF_COMPRESSED → RTF bytes (MS-OXRTFCP). */
+function decompressRtf(b) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const comp = dv.getUint32(8, true);
+  const rawSize = dv.getUint32(4, true);
+  if (comp === 0x414C454D) return b.subarray(16, 16 + rawSize); // 'MELA': stored
+  if (comp !== 0x75465A4C) throw new Error('RTF compactado desconhecido.');
+  const dict = new Uint8Array(4096);
+  for (let i = 0; i < LZFU_DICT.length; i++) dict[i] = LZFU_DICT.charCodeAt(i);
+  let wp = LZFU_DICT.length;
+  const out = []; let p = 16;
+  const end = Math.min(b.length, 4 + dv.getUint32(0, true));
+  while (p < end) {
+    const ctrl = b[p++];
+    for (let bit = 0; bit < 8 && p < end; bit++) {
+      if (ctrl & (1 << bit)) {
+        const w = (b[p] << 8) | b[p + 1]; p += 2;
+        const off = w >> 4, len = (w & 15) + 2;
+        if (off === wp) return Uint8Array.from(out);
+        for (let k = 0; k < len; k++) { const c = dict[(off + k) & 4095]; out.push(c); dict[wp] = c; wp = (wp + 1) & 4095; }
+      } else {
+        const c = b[p++]; out.push(c); dict[wp] = c; wp = (wp + 1) & 4095;
+      }
+    }
+  }
+  return Uint8Array.from(out);
+}
+
+/**
+ * Extracts the original HTML from an RTF that Outlook generated with
+ * \fromhtml1 (MS-OXRTFEX). Returns null when the RTF did not come from HTML.
+ */
+function htmlFromEncapsulatedRtf(rtf) {
+  if (!/\\fromhtml1/.test(rtf.slice(0, 1024))) return null;
+  let cp = 1252;
+  const mcp = /\\ansicpg(\d+)/.exec(rtf.slice(0, 1024)); if (mcp) cp = +mcp[1];
+  let dec; try { dec = new TextDecoder('windows-' + cp); } catch (e) { dec = new TextDecoder('windows-1252'); }
+  const out = []; let bytes = [];
+  const flush = () => { if (bytes.length) { out.push(dec.decode(Uint8Array.from(bytes))); bytes = []; } };
+  const emit = (s) => { flush(); out.push(s); };
+  // Group state: skip (ignored destination), htmltag (inside \*\htmltag), sup (\htmlrtf on)
+  const stack = []; let st = { skip: false, tag: false, sup: false, uc: 1 };
+  const SKIP_DEST = /^(fonttbl|colortbl|stylesheet|info|pict|object|listtable|listoverridetable|generator|xmlnstbl|rsidtbl|themedata|colorschememapping|latentstyles|datastore|mmathPr)$/;
+  let pendingStar = false, ucSkip = 0;
+  const visible = () => !st.skip && (st.tag || !st.sup);
+  for (let i = 0; i < rtf.length; ) {
+    const ch = rtf[i];
+    if (ch === '{') { stack.push(st); st = Object.assign({}, st); i++; continue; }
+    if (ch === '}') { st = stack.pop() || st; pendingStar = false; i++; continue; }
+    if (ch === '\r' || ch === '\n') { i++; continue; }
+    if (ch === '\\') {
+      const nx = rtf[i + 1];
+      if (nx === '\\' || nx === '{' || nx === '}') { if (ucSkip) ucSkip--; else if (visible()) emit(nx); i += 2; continue; }
+      if (nx === '*') { pendingStar = true; i += 2; continue; }
+      if (nx === "'") {
+        const hex = parseInt(rtf.substr(i + 2, 2), 16); i += 4;
+        if (ucSkip) { ucSkip--; continue; }
+        if (visible()) bytes.push(hex);
+        continue;
+      }
+      if (nx === '~') { if (visible()) emit(' '); i += 2; continue; }
+      if (!/[a-zA-Z]/.test(nx || '')) { i += 2; continue; }
+      const m = /^\\([a-zA-Z]+)(-?\d+)? ?/.exec(rtf.slice(i, i + 64));
+      i += m[0].length;
+      const word = m[1], arg = m[2] != null ? +m[2] : null;
+      if (pendingStar) {
+        pendingStar = false;
+        if (word === 'htmltag') { st.tag = true; st.skip = false; continue; }
+        st.skip = true; continue;
+      }
+      if (SKIP_DEST.test(word)) { st.skip = true; continue; }
+      if (word === 'htmlrtf') { st.sup = arg !== 0; continue; }
+      if (word === 'uc') { st.uc = arg || 0; continue; }
+      if (word === 'u') {
+        if (visible()) emit(String.fromCharCode(arg < 0 ? arg + 65536 : arg));
+        ucSkip = st.uc; continue;
+      }
+      if (!visible()) continue;
+      if (word === 'par' || word === 'line') emit('\r\n');
+      else if (word === 'tab') emit('\t');
+      else if (word === 'lquote') emit('‘'); else if (word === 'rquote') emit('’');
+      else if (word === 'ldblquote') emit('“'); else if (word === 'rdblquote') emit('”');
+      else if (word === 'bullet') emit('•'); else if (word === 'emdash') emit('—'); else if (word === 'endash') emit('–');
+      continue;
+    }
+    if (ucSkip) { ucSkip--; i++; continue; }
+    if (visible()) bytes.push(rtf.charCodeAt(i) & 0xFF);
+    i++;
+  }
+  flush();
+  return out.join('');
+}
+
+function htmlFromMsg(buf) {
+  const cfb = readCfb(buf);
+  const top = cfb.children(cfb.root);
+  const get = (dir, id) => dir['__substg1.0_' + id] ? cfb.readStream(dir['__substg1.0_' + id]) : null;
+  const str16 = (b) => b ? new TextDecoder('utf-16le').decode(b).replace(/\0+$/, '') : '';
+  const bytesText = (b) => { try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new TextDecoder('windows-1252').decode(b); } };
+  let html = null;
+  const htmlBin = get(top, '10130102');
+  if (htmlBin && htmlBin.length) html = bytesText(htmlBin);
+  if (!html) { const s = str16(get(top, '1013001F')); if (s) html = s; }
+  if (!html) {
+    const rtfc = get(top, '10090102');
+    if (rtfc && rtfc.length > 16) {
+      try {
+        const raw = decompressRtf(rtfc);
+        let s = ''; for (let i = 0; i < raw.length; i += 0x8000) s += String.fromCharCode.apply(null, raw.subarray(i, i + 0x8000));
+        html = htmlFromEncapsulatedRtf(s);
+      } catch (e) { html = null; }
+    }
+  }
+  const subject = str16(get(top, '0037001F')) || bytesText(get(top, '0037001E') || new Uint8Array(0)).replace(/\0+$/, '');
+  if (!html) {
+    const body = str16(get(top, '1000001F')) || bytesText(get(top, '1000001E') || new Uint8Array(0));
+    if (!body) throw new Error('Nenhum corpo de e-mail encontrado no .msg.');
+    const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    html = `<!doctype html><html><head><title>${esc(subject)}</title></head><body><pre style="font-family:inherit;white-space:pre-wrap">${esc(body)}</pre></body></html>`;
+  }
+  // Inline images: attachments with a Content-ID (or a matching file name).
+  const byRef = {};
+  for (const name of Object.keys(top)) {
+    if (!/^__attach_version1\.0_/.test(name)) continue;
+    const att = cfb.children(top[name]);
+    const data = get(att, '37010102');
+    if (!data || !data.length) continue;
+    const cid = str16(get(att, '3712001F')).replace(/^<|>$/g, '');
+    const fname = str16(get(att, '3707001F')) || str16(get(att, '3704001F'));
+    const mime = str16(get(att, '370E001F')) || mimeOf(fname || '');
+    const d = bytesToDataUrl(data, mime);
+    if (cid) byRef['cid:' + cid] = d;
+    if (fname) byRef[fname] = d;
+  }
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  if (subject && !doc.title) doc.title = subject;
+  doc.querySelectorAll('[src], [background]').forEach(el => {
+    ['src', 'background'].forEach(attr => {
+      const v = el.getAttribute(attr);
+      if (v && byRef[v]) el.setAttribute(attr, byRef[v]);
+    });
+  });
+  return '<!doctype html>\n' + doc.documentElement.outerHTML;
+}
+
 /** File picker entry point: returns HTML text for any supported file. */
 async function htmlFromFile(file) {
   const name = file.name.toLowerCase();
   if (name.endsWith('.zip')) return htmlFromZip(await file.arrayBuffer());
+  if (name.endsWith('.msg')) return htmlFromMsg(await file.arrayBuffer());
   if (/\.(mhtml|mht|eml|emlx)$/.test(name)) {
     // Byte-exact binary string (TextDecoder('latin1') is really windows-1252
     // and remaps 0x80–0x9F, which corrupts UTF-8 bodies).
