@@ -1,0 +1,1739 @@
+// ============================================================================
+// easyHTML · code.js v4.0
+// ----------------------------------------------------------------------------
+// Figma runtime (sandbox, no DOM access).
+// Consumes the Intermediate Representation (IR) produced by ui.html and
+// constructs native Figma nodes via the plugin API.
+//
+// Architecture:
+//   ui.html    → renders HTML in an iframe, walks the DOM with getComputedStyle,
+//                produces a pure-JSON IR tree and posts it via parent.postMessage.
+//   code.js    → receives the IR, resolves fonts, creates FrameNode/TextNode/
+//                RectangleNode/SvgNode, and attaches the result to the canvas.
+//
+// Design rules:
+//   1. getComputedStyle in ui.html is the ONLY source of geometric/style truth.
+//   2. Every numeric property is validated before being written to a Figma node
+//      (NaN propagates silently in the Figma API and produces corrupted layouts).
+//   3. loadFontAsync must complete BEFORE createText() or any text-property
+//      mutation — pre-scan the full IR tree and load every font up-front.
+//   4. Error boundaries wrap every child build so a single malformed node cannot
+//      abort the entire import.
+//   5. Order of operations is mandatory:
+//      createNode → setStyle → appendChild → applyChildSizing (for flex children).
+// ============================================================================
+'use strict';
+
+figma.showUI(__html__, { width: 520, height: 640, title: 'easyHTML - by JoCalix' });
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 1 — CONSTANTS & MAPPINGS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Minimum dimension Figma accepts on resize(). */
+var MIN_SIZE = 0.01;
+
+/** Sentinel from ui.html meaning "no max constraint". */
+var MAX_CONSTRAINT_SENTINEL = 1e9;
+
+/** CSS justify-content → Figma primaryAxisAlignItems. */
+var JUSTIFY_MAP = {
+  'flex-start':    'MIN',
+  'start':         'MIN',
+  'flex-end':      'MAX',
+  'end':           'MAX',
+  'center':        'CENTER',
+  'space-between': 'SPACE_BETWEEN',
+  'space-around':  'SPACE_BETWEEN',
+  'space-evenly':  'SPACE_BETWEEN',
+  'normal':        'MIN',
+  'stretch':       'MIN',
+};
+
+/** CSS align-items / align-self → Figma counterAxisAlignItems / layoutAlign. */
+var ALIGN_MAP = {
+  'flex-start': 'MIN',
+  'start':      'MIN',
+  'flex-end':   'MAX',
+  'end':        'MAX',
+  'center':     'CENTER',
+  'stretch':    'MIN',
+  'baseline':   'MIN',
+  'normal':     'MIN',
+};
+
+/** CSS text-align → Figma textAlignHorizontal. */
+var TEXT_ALIGN_MAP = {
+  left:    'LEFT',
+  right:   'RIGHT',
+  center:  'CENTER',
+  justify: 'JUSTIFIED',
+  start:   'LEFT',
+  end:     'RIGHT',
+};
+
+/** CSS text-transform → Figma textCase. */
+var TEXT_CASE_MAP = {
+  uppercase:  'UPPER',
+  lowercase:  'LOWER',
+  capitalize: 'TITLE',
+  none:       'ORIGINAL',
+};
+
+/** CSS mix-blend-mode → Figma BlendMode. Only non-NORMAL values are written. */
+var BLEND_MODE_MAP = {
+  'multiply':    'MULTIPLY',
+  'screen':      'SCREEN',
+  'overlay':     'OVERLAY',
+  'darken':      'DARKEN',
+  'lighten':     'LIGHTEN',
+  'color-dodge': 'COLOR_DODGE',
+  'color-burn':  'COLOR_BURN',
+  'hard-light':  'HARD_LIGHT',
+  'soft-light':  'SOFT_LIGHT',
+  'difference':  'DIFFERENCE',
+  'exclusion':   'EXCLUSION',
+  'hue':         'HUE',
+  'saturation':  'SATURATION',
+  'color':       'COLOR',
+  'luminosity':  'LUMINOSITY',
+};
+
+/**
+ * Applies CSS mix-blend-mode to a Figma node.
+ * Only writes when the mode is non-normal to avoid unnecessary API calls.
+ * @param {SceneNode} node
+ * @param {string} [cssMode] - value from ir.mixBlendMode or ir.styles.mixBlendMode
+ */
+function applyBlendMode(node, cssMode) {
+  if (!cssMode || cssMode === 'normal') return;
+  var figmaMode = BLEND_MODE_MAP[cssMode];
+  if (figmaMode) try { node.blendMode = figmaMode; } catch (e) {}
+}
+
+/** Per-family whitelist for fonts that don't follow the standard weight map. */
+var FAMILY_STYLES = {
+  // DM Serif Display ships only Regular + Italic — attempting to load Bold
+  // would throw, so clamp every weight to the available styles.
+  'DM Serif Display': {
+    normal: { any: 'Regular' },
+    italic: { any: 'Italic' },
+  },
+};
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 2 — NUMBER SAFETY HELPERS
+//
+// Figma throws or silently corrupts layout when a NaN or a value < 0.01 is
+// written to a numeric property. These helpers centralize validation so every
+// property mutation passes through a filter.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Returns `n` if it's a finite number, otherwise `fallback`.
+ * @param {*} n
+ * @param {number} fallback
+ * @returns {number}
+ */
+function safeNumber(n, fallback) {
+  return (typeof n === 'number' && isFinite(n)) ? n : fallback;
+}
+
+/**
+ * Safe resize — clamps to MIN_SIZE and rounds to 2 decimal places.
+ * Figma resize() throws on NaN, Infinity, or values < 0.01.
+ * @param {SceneNode} node
+ * @param {number} w
+ * @param {number} h
+ */
+function safeResize(node, w, h) {
+  var rw = Math.max(MIN_SIZE, Math.round(safeNumber(w, MIN_SIZE) * 100) / 100);
+  var rh = Math.max(MIN_SIZE, Math.round(safeNumber(h, MIN_SIZE) * 100) / 100);
+  try { node.resize(rw, rh); } catch (e) { /* unresizable node — skip */ }
+}
+
+/** Safe horizontal sizing — wraps try/catch (Figma throws on non-layout nodes). */
+function setSizingH(node, value) {
+  try { node.layoutSizingHorizontal = value; } catch (e) {}
+}
+
+/** Safe vertical sizing — wraps try/catch. */
+function setSizingV(node, value) {
+  try { node.layoutSizingVertical = value; } catch (e) {}
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 3 — COLOR UTILITIES
+//
+// The IR delivers colors as objects { r, g, b, a } with channels in [0..1].
+// This section converts them to Figma's SolidPaint shape and wraps
+// error-tolerant accessors so missing colors produce empty fill arrays rather
+// than throwing.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Converts an IR color to a Figma SolidPaint.
+ * @param {{r:number,g:number,b:number,a?:number}|null} c
+ * @returns {{type:string,color:object,opacity:number}|null}
+ */
+function toPaint(c) {
+  if (!c) return null;
+  return {
+    type: 'SOLID',
+    color: {
+      r: safeNumber(c.r, 0),
+      g: safeNumber(c.g, 0),
+      b: safeNumber(c.b, 0),
+    },
+    opacity: (c.a !== undefined) ? safeNumber(c.a, 1) : 1,
+  };
+}
+
+/** Returns a fills array (possibly empty — never null, which Figma rejects). */
+function asFills(c) {
+  var p = toPaint(c);
+  return p ? [p] : [];
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 4 — FONT SYSTEM
+//
+// getComputedStyle returns numeric weights (400, 700) and CSS fontStyle
+// ('normal', 'italic'). Figma requires exact style strings like "Bold Italic".
+// This section:
+//   - maps numeric weight + italic → Figma style string
+//   - handles per-family whitelists for families that don't ship every style
+//   - loads fonts with cascading fallbacks (cache-aware)
+//   - pre-loads every font that appears in the IR before building any text node
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Key: "family\x00style". Value: true once loadFontAsync resolved. */
+var _fontCache = {};
+
+/**
+ * CSS numeric weight → Figma style name.
+ * 100=Thin, 200=Extra Light, 300=Light, 400=Regular, 500=Medium,
+ * 600=Semi Bold, 700=Bold, 800=Extra Bold, 900=Black.
+ * @param {number|string} weight
+ * @param {boolean} italic
+ * @returns {string}
+ */
+function weightToStyle(weight, italic) {
+  var n = parseInt(weight, 10) || 400;
+  var s =
+    n >= 900 ? 'Black'       :
+    n >= 800 ? 'Extra Bold'  :
+    n >= 700 ? 'Bold'        :
+    n >= 600 ? 'Semi Bold'   :
+    n >= 500 ? 'Medium'      :
+    n >= 400 ? 'Regular'     :
+    n >= 300 ? 'Light'       :
+    n >= 200 ? 'Extra Light' :
+    n >= 100 ? 'Thin'        : 'Regular';
+  if (italic) s = (s === 'Regular') ? 'Italic' : (s + ' Italic');
+  return s;
+}
+
+/**
+ * Resolves the Figma style string for a (family, weight, fontStyle) triple.
+ * Consults FAMILY_STYLES first (per-family whitelist), then falls back to the
+ * generic numeric mapper.
+ * @param {string} family
+ * @param {number|string} weight
+ * @param {string} fontStyle - 'normal' | 'italic' | 'oblique'
+ * @returns {string}
+ */
+function resolveStyle(family, weight, fontStyle) {
+  var italic = fontStyle === 'italic' || fontStyle === 'oblique';
+  var map    = FAMILY_STYLES[family];
+  if (map) {
+    var axis = italic ? map.italic : map.normal;
+    if (axis) return axis[parseInt(weight, 10)] || axis.any || 'Regular';
+  }
+  return weightToStyle(weight, italic);
+}
+
+/**
+ * Loads a font with cascading fallbacks. Caches results.
+ * Returns the { family, style } object that actually loaded.
+ * Never throws — guaranteed to return at least Inter Regular.
+ * @param {string} family
+ * @param {number|string} weight
+ * @param {string} fontStyle
+ * @returns {Promise<{family:string, style:string}>}
+ */
+async function ensureFont(family, weight, fontStyle) {
+  var resolvedStyle = resolveStyle(family || 'Inter', weight, fontStyle);
+
+  var candidates = [
+    [family || 'Inter', resolvedStyle],
+    [family || 'Inter', 'Regular'],
+    ['Inter',           resolvedStyle],
+    ['Inter',           'Regular'],
+  ];
+
+  for (var i = 0; i < candidates.length; i++) {
+    var fam = candidates[i][0];
+    var sty = candidates[i][1];
+    var key = fam + '\x00' + sty;
+    if (_fontCache[key]) return { family: fam, style: sty };
+    try {
+      await figma.loadFontAsync({ family: fam, style: sty });
+      _fontCache[key] = true;
+      return { family: fam, style: sty };
+    } catch (e) { /* try next candidate */ }
+  }
+
+  return { family: 'Inter', style: 'Regular' };
+}
+
+/**
+ * Walks the IR tree and collects every (family, weight, fontStyle) triple.
+ * Used by the pre-scan so all fonts are loaded before any text node is created.
+ * @param {object} node - IR node
+ * @param {object} seen - accumulator (key → descriptor)
+ */
+function collectFontsFromIR(node, seen) {
+  if (!node) return;
+
+  // Current IR format: type 'rich_text' with ranges array.
+  if (node.type === 'rich_text' && node.ranges) {
+    for (var i = 0; i < node.ranges.length; i++) {
+      var st = node.ranges[i].styles || {};
+      var key = (st.fontFamily || 'Inter') + '\x01'
+              + (st.fontWeight || 400)     + '\x01'
+              + (st.fontStyle  || 'normal');
+      if (!seen[key]) {
+        seen[key] = {
+          family:    st.fontFamily,
+          weight:    st.fontWeight,
+          fontStyle: st.fontStyle,
+        };
+      }
+    }
+  }
+
+  // Legacy IR format: type 'text' with segments array.
+  if (node.type === 'text' && node.segments) {
+    for (var j = 0; j < node.segments.length; j++) {
+      var seg = node.segments[j];
+      var sst = seg.styles || {};
+      var skey = (sst.fontFamily || 'Inter') + '\x01'
+               + (sst.fontWeight || 400)     + '\x01'
+               + (sst.fontStyle  || 'normal');
+      if (!seen[skey]) {
+        seen[skey] = {
+          family:    sst.fontFamily,
+          weight:    sst.fontWeight,
+          fontStyle: sst.fontStyle,
+        };
+      }
+    }
+  }
+
+  var children = node.children || [];
+  for (var k = 0; k < children.length; k++) {
+    collectFontsFromIR(children[k], seen);
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 5 — VISUAL APPLIERS
+//
+// Each function mutates a Figma node to apply one category of visual styling:
+// fills, strokes, corners, effects, rotation, opacity. All are idempotent and
+// safely no-op when the IR input is missing.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Applies 1 to 4 corner radii. Uses the uniform fast-path when all corners match.
+ * @param {SceneNode} node
+ * @param {{tl:number,tr:number,br:number,bl:number}|null} r
+ */
+function applyBorderRadius(node, r) {
+  if (!r) return;
+  var tl = safeNumber(r.tl, 0);
+  var tr = safeNumber(r.tr, 0);
+  var br = safeNumber(r.br, 0);
+  var bl = safeNumber(r.bl, 0);
+
+  if (tl === tr && tr === br && br === bl) {
+    try { node.cornerRadius = tl; } catch (e) {}
+  } else {
+    try { node.topLeftRadius     = tl; } catch (e) {}
+    try { node.topRightRadius    = tr; } catch (e) {}
+    try { node.bottomRightRadius = br; } catch (e) {}
+    try { node.bottomLeftRadius  = bl; } catch (e) {}
+  }
+}
+
+/**
+ * Applies per-side borders as Figma strokes.
+ * Strategy:
+ *   1. Uniform fast-path when all sides have equal non-zero width → strokeWeight.
+ *   2. Directional path → strokeTopWeight / strokeRightWeight / etc.
+ *      (Rectangles only support uniform strokes → fallback to max width.)
+ *   3. Color is taken from the first non-null side (Figma supports one stroke color).
+ * @param {SceneNode} node
+ * @param {object|null} border - {top, right, bottom, left} each {width, color}|null
+ */
+// outline is { width, color } | null | undefined.
+// Figma has a single strokeAlign per node, so border (INSIDE) and outline
+// (OUTSIDE) cannot coexist. Border wins when both are present.
+function applyStrokes(node, border, outline) {
+  var t = border && border.top    ? safeNumber(border.top.width,    0) : 0;
+  var r = border && border.right  ? safeNumber(border.right.width,  0) : 0;
+  var b = border && border.bottom ? safeNumber(border.bottom.width, 0) : 0;
+  var l = border && border.left   ? safeNumber(border.left.width,   0) : 0;
+  var hasBorder = t > 0 || r > 0 || b > 0 || l > 0;
+
+  if (hasBorder) {
+    var firstSide = border.top || border.right || border.bottom || border.left;
+    // toPaint returns null for malformed colors (bad hex, unknown named color,
+    // etc.). Assigning [null] to node.strokes throws and leaves the node's
+    // previous strokes in place — clear them instead so the border is simply
+    // omitted, matching how the browser renders an invalid border-color.
+    var strokePaint = toPaint(firstSide.color);
+    if (!strokePaint) { try { node.strokes = []; } catch (e) {} return; }
+    try {
+      node.strokes     = [strokePaint];
+      node.strokeAlign = 'INSIDE';
+    } catch (e) { return; }
+
+    var isUniform = t > 0 && t === r && r === b && b === l;
+    if (isUniform) {
+      try { node.strokeWeight = t; } catch (e) {}
+      return;
+    }
+
+    // Directional strokes (Frames only). Fallback to max weight for Rectangles.
+    try {
+      node.strokeTopWeight    = t;
+      node.strokeRightWeight  = r;
+      node.strokeBottomWeight = b;
+      node.strokeLeftWeight   = l;
+    } catch (e) {
+      try { node.strokeWeight = Math.max(t, r, b, l); } catch (e2) {}
+    }
+    return;
+  }
+
+  // No border — fall back to outline as stroke OUTSIDE.
+  if (outline) {
+    var outlinePaint = toPaint(outline.color);
+    if (outlinePaint) {
+      try {
+        node.strokes     = [outlinePaint];
+        node.strokeAlign = 'OUTSIDE';
+        node.strokeWeight = Math.max(MIN_SIZE, safeNumber(outline.width, 1));
+      } catch (e) {}
+      return;
+    }
+  }
+
+  try { node.strokes = []; } catch (e) {}
+}
+
+/**
+ * Builds a Figma effect object from an IR shadow descriptor.
+ * @param {object} shadow - { type, x, y, blur, spread, color }
+ * @returns {object|null}
+ */
+function shadowToEffect(shadow) {
+  if (!shadow || !shadow.color) return null;
+  return {
+    type:   shadow.type === 'INNER_SHADOW' ? 'INNER_SHADOW' : 'DROP_SHADOW',
+    color: {
+      r: safeNumber(shadow.color.r, 0),
+      g: safeNumber(shadow.color.g, 0),
+      b: safeNumber(shadow.color.b, 0),
+      a: safeNumber(shadow.color.a, 1),
+    },
+    offset:    { x: safeNumber(shadow.x, 0), y: safeNumber(shadow.y, 0) },
+    radius:    Math.max(0, safeNumber(shadow.blur,   0)),
+    spread:    safeNumber(shadow.spread, 0),
+    visible:   true,
+    blendMode: 'NORMAL',
+  };
+}
+
+/**
+ * Applies shadows and blur effects.
+ * Accepts both legacy single-shadow IR (`styles.shadow`) and new multi-shadow IR
+ * (`styles.shadows: [...]`). Also accepts `styles.layerBlur` and
+ * `styles.backgroundBlur` from backdrop-filter / filter:blur.
+ * `styles.filterShadows` carries drop-shadow() from CSS filter property.
+ * @param {SceneNode} node
+ * @param {object} styles
+ */
+function applyEffects(node, styles) {
+  if (!styles) return;
+  var effects = [];
+
+  // Multiple shadows (new format).
+  if (Array.isArray(styles.shadows)) {
+    for (var i = 0; i < styles.shadows.length; i++) {
+      var fx = shadowToEffect(styles.shadows[i]);
+      if (fx) effects.push(fx);
+    }
+  }
+
+  // Legacy single-shadow format — only when the new array format is absent.
+  // extractFrameStyles sets shadow = shadows[0], so processing both would
+  // duplicate the first shadow in the Figma effects list.
+  if (!Array.isArray(styles.shadows) && styles.shadow) {
+    var fx0 = shadowToEffect(styles.shadow);
+    if (fx0) effects.push(fx0);
+  }
+
+  // FILTER FIX: filter:drop-shadow() — shape-aware shadows that follow the
+  // element's alpha channel (e.g. for transparent PNGs and SVG icons).
+  // Stored separately from box-shadow because they come from css filter:.
+  if (Array.isArray(styles.filterShadows)) {
+    for (var fi = 0; fi < styles.filterShadows.length; fi++) {
+      var ffx = shadowToEffect(styles.filterShadows[fi]);
+      if (ffx) effects.push(ffx);
+    }
+  }
+
+  // filter: blur(Npx) → LAYER_BLUR.
+  if (styles.layerBlur > 0) {
+    effects.push({
+      type:      'LAYER_BLUR',
+      radius:    safeNumber(styles.layerBlur, 0),
+      visible:   true,
+    });
+  }
+
+  // backdrop-filter: blur(Npx) → BACKGROUND_BLUR.
+  if (styles.backgroundBlur > 0) {
+    effects.push({
+      type:      'BACKGROUND_BLUR',
+      radius:    safeNumber(styles.backgroundBlur, 0),
+      visible:   true,
+    });
+  }
+
+  if (effects.length) {
+    try { node.effects = effects; } catch (e) {}
+  }
+}
+
+/**
+ * Builds a Figma GradientPaint from an IR gradient descriptor.
+ *
+ * Linear transform derivation:
+ *   Figma's default gradient runs left→right (CSS "to right" = 90°).
+ *   Required rotation for CSS angle θ is φ = (θ - 90)°.
+ *   Matrix rotates around the centre (0.5, 0.5):
+ *     [[cos φ, -sin φ,  0.5*(1 - cos φ + sin φ)],
+ *      [sin φ,  cos φ,  0.5*(1 - sin φ - cos φ)]]
+ * @param {number} angleDeg
+ * @returns {number[][]}
+ */
+function angleToGradientTransform(angleDeg) {
+  var phi = (angleDeg - 90) * Math.PI / 180;
+  var c = Math.cos(phi), s = Math.sin(phi);
+  return [
+    [c, -s, 0.5 * (1 - c + s)],
+    [s,  c, 0.5 * (1 - s - c)],
+  ];
+}
+
+/**
+ * IR gradient → Figma GradientPaint.
+ * Supports 'linear' (GRADIENT_LINEAR) and 'radial' (GRADIENT_RADIAL).
+ * Conic gradients fall back to linear (Figma has no native conic).
+ * @param {object} gradient - { kind, angle, stops }
+ * @returns {object|null}
+ */
+function gradientToFill(gradient) {
+  if (!gradient || !gradient.stops || gradient.stops.length < 2) return null;
+
+  // Filter stops with missing/null color before mapping to prevent TypeError
+  // when stop.color is undefined (malformed IR or forward-compat guard).
+  var validStops = gradient.stops.filter(function (s) { return s && s.color; });
+  if (validStops.length < 2) return null;
+
+  var stops = validStops.map(function (stop) {
+    var c = stop.color;
+    return {
+      position: safeNumber(stop.position, 0),
+      color: {
+        r: safeNumber(c.r, 0),
+        g: safeNumber(c.g, 0),
+        b: safeNumber(c.b, 0),
+        a: safeNumber(c.a, 1),
+      },
+    };
+  });
+
+  if (gradient.kind === 'radial') {
+    // Radial: encode center position and radius from the parsed IR.
+    // Figma's gradientTransform maps gradient space → node unit space (0..1):
+    //   [[rx, 0, cx], [0, ry, cy]]
+    // cx/cy = center in node units (0=left/top, 1=right/bottom).
+    // rx/ry = semi-axis lengths in node units (e.g. 0.65 = 65% of the side).
+    // Defaults to a centered circle covering half the element when not provided
+    // (matches CSS `radial-gradient(circle at center, ...)` behaviour).
+    var cx = safeNumber(gradient.cx, 0.5);
+    var cy = safeNumber(gradient.cy, 0.5);
+    var rx = safeNumber(gradient.rx, 0.5);
+    var ry = safeNumber(gradient.ry, 0.5);
+    // Guard: degenerate radii cause invisible gradients in Figma.
+    rx = Math.max(0.01, rx);
+    ry = Math.max(0.01, ry);
+    return {
+      type: 'GRADIENT_RADIAL',
+      gradientTransform: [[rx, 0, cx], [0, ry, cy]],
+      gradientStops:     stops,
+    };
+  }
+
+  // Linear (default + conic fallback).
+  return {
+    type: 'GRADIENT_LINEAR',
+    gradientTransform: angleToGradientTransform(safeNumber(gradient.angle, 180)),
+    gradientStops:     stops,
+  };
+}
+
+/**
+ * Applies fills in layered order (bottom → top):
+ *   1. Solid background color (bottom layer)
+ *   2. All gradients (linear/radial from CSS background-image layers)
+ *   3. All fetched raster images (from background-image url() layers)
+ *
+ * CSS background layers are composited bottom-to-top. In CSS, the FIRST listed
+ * layer is on TOP. In Figma, fills are also ordered bottom-to-top in the array.
+ * We reverse the CSS order so the visual result matches.
+ * @param {SceneNode} node
+ * @param {object} styles
+ */
+function applyFills(node, styles) {
+  var fills = [];
+  var scaleMode = styles.bgScaleMode || 'FILL';
+
+  // Layer 0: solid background color (always bottom, under all CSS layers)
+  if (styles.background) {
+    var solid = toPaint(styles.background);
+    if (solid) fills.push(solid);
+  }
+
+  // CSS background layers in unified order (new IR format).
+  // CSS index 0 = topmost layer. Figma fills: last element = topmost.
+  // Iterate from last CSS layer (bottom) to first (top) so each push lands on top.
+  var bgLayers = styles.backgroundLayers;
+  if (bgLayers && bgLayers.length > 0) {
+    for (var li = bgLayers.length - 1; li >= 0; li--) {
+      var layer = bgLayers[li];
+      if (layer.type === 'gradient') {
+        var gf = gradientToFill(layer.data);
+        if (gf) fills.push(gf);
+      } else if (layer.type === 'image') {
+        if (layer.imageHash) {
+          fills.push({ type: 'IMAGE', imageHash: layer.imageHash, scaleMode: scaleMode });
+        } else if (layer._imageRef && _imageMapSession[layer._imageRef]) {
+          fills.push({ type: 'IMAGE', imageHash: _imageMapSession[layer._imageRef], scaleMode: scaleMode });
+        } else if (layer.bytes && layer.bytes.length) {
+          try {
+            var img = figma.createImage(layer.bytes);
+            fills.push({ type: 'IMAGE', imageHash: img.hash, scaleMode: scaleMode });
+          } catch (e) {}
+        }
+      }
+    }
+  } else {
+    // Backward compat: old IR without backgroundLayers (separate arrays).
+    // Gradient first (CSS: first = top), then image — order was incorrect but kept
+    // for compat with older ui.html versions that don't emit backgroundLayers.
+    var gradients = styles.gradients || [];
+    if (gradients.length > 0) {
+      for (var gi = gradients.length - 1; gi >= 0; gi--) {
+        var gf2 = gradientToFill(gradients[gi]);
+        if (gf2) fills.push(gf2);
+      }
+    } else if (styles.gradient) {
+      var gf3 = gradientToFill(styles.gradient);
+      if (gf3) fills.push(gf3);
+    }
+
+    var bgBytesArray = styles.bgImageBytesArray;
+    if (bgBytesArray && bgBytesArray.length > 0) {
+      for (var bi = bgBytesArray.length - 1; bi >= 0; bi--) {
+        if (bgBytesArray[bi] && bgBytesArray[bi].length) {
+          try {
+            var img2 = figma.createImage(bgBytesArray[bi]);
+            fills.push({ type: 'IMAGE', imageHash: img2.hash, scaleMode: scaleMode });
+          } catch (e) {}
+        }
+      }
+    } else if (styles._bgImageRef && _imageMapSession[styles._bgImageRef]) {
+      fills.push({ type: 'IMAGE', imageHash: _imageMapSession[styles._bgImageRef], scaleMode: scaleMode });
+    } else if (styles.bgImageBytes && styles.bgImageBytes.length) {
+      try {
+        var img3 = figma.createImage(styles.bgImageBytes);
+        fills.push({ type: 'IMAGE', imageHash: img3.hash, scaleMode: scaleMode });
+      } catch (e) {}
+    }
+  }
+
+  try { node.fills = fills; } catch (e) {}
+}
+
+/**
+ * Applies 2D transform (rotation + scale) from CSS matrix().
+ * Figma's rotation axis is opposite to the web — negate the CSS angle.
+ * Scale is undone via resize() because getBoundingClientRect already returns
+ * the visually-scaled dimensions; Figma needs the pre-scale size.
+ * @param {SceneNode} node
+ * @param {{rotation:number, scaleX:number, scaleY:number}|null} t
+ */
+function applyTransform(node, t) {
+  if (!t) return;
+  try { node.rotation = -safeNumber(t.rotation, 0); } catch (e) {}
+  var sx = safeNumber(t.scaleX, 1);
+  var sy = safeNumber(t.scaleY, 1);
+  if (Math.abs(sx - 1) > 0.01 || Math.abs(sy - 1) > 0.01) {
+    try { node.resize(node.width / sx, node.height / sy); } catch (e) {}
+  }
+}
+
+/**
+ * Applies opacity only when less than fully opaque (saves API calls).
+ * @param {SceneNode} node
+ * @param {number|undefined} opacity
+ */
+function applyOpacity(node, opacity) {
+  if (opacity === undefined) return;
+  var op = safeNumber(opacity, 1);
+  if (op < 0.999) {
+    try { node.opacity = op; } catch (e) {}
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 6 — LAYOUT & SIZING
+//
+// Translates CSS flexbox properties (from the IR) into Figma Auto Layout.
+// Handles three sizing modes per axis: FIXED, HUG, FILL.
+//
+// Critical sequence for Figma Auto Layout:
+//   1. Set layoutMode ('HORIZONTAL' / 'VERTICAL') on the parent frame.
+//   2. Set padding, itemSpacing, alignment on the parent.
+//   3. Set parent sizing modes (primaryAxisSizingMode / counterAxisSizingMode).
+//   4. For each child:
+//      4a. createNode + apply style
+//      4b. appendChild to parent
+//      4c. ONLY NOW set child layoutAlign / layoutGrow / layoutSizingH/V
+//      (these throw if the child isn't inside an Auto Layout parent yet)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Reads a parent Figma node's sizing mode and returns true if setting FILL on
+ * the given axis would be illegal (Figma silently errors when a child is FILL
+ * on an axis whose parent is HUG / AUTO).
+ * @param {FrameNode} parentNode
+ * @param {'H'|'V'} axis
+ * @returns {boolean}
+ */
+function parentIsHug(parentNode, axis) {
+  if (!parentNode) return false;
+  var isHorizParent = parentNode.layoutMode === 'HORIZONTAL';
+  var primaryIsHug  = parentNode.primaryAxisSizingMode === 'AUTO';
+  var counterIsHug  = parentNode.counterAxisSizingMode === 'AUTO';
+  if (axis === 'H') return isHorizParent ? primaryIsHug : counterIsHug;
+  return isHorizParent ? counterIsHug : primaryIsHug;
+}
+
+/**
+ * Applies sizing to a child AFTER it's been appended to a flex parent.
+ * Handles all the FILL/HUG/FIXED/layoutAlign/layoutGrow decisions.
+ *
+ * Main-axis rules:
+ *   flex-grow > 0         → FILL + layoutGrow = flex-grow (fills remaining space)
+ *   flex-grow = 0 (frame) → HUG (content-sized)
+ *   flex-grow = 0 (leaf)  → FIXED at bbox dimension
+ *
+ * Cross-axis rules:
+ *   align-self:stretch (or geometric match) → FILL + layoutAlign:STRETCH
+ *   explicit alignment                      → FIXED + layoutAlign:MIN/MAX/CENTER
+ *
+ * HUG/FILL guard (HF3): never set FILL on a child when the parent is HUG on
+ * that same axis — Figma raises a contradiction error that breaks the layout.
+ *
+ * @param {SceneNode} childNode
+ * @param {object} childIR
+ * @param {object} parentLayout - IR layout { direction, align, padding, ... }
+ * @param {FrameNode} parentNode
+ * @param {object} parentIR
+ */
+function applyFlexChildSizing(childNode, childIR, parentLayout, parentNode, parentIR) {
+  var fl    = childIR._flex || {};
+  var isRow = parentLayout.direction === 'row';
+  var pad   = parentLayout.padding || [0, 0, 0, 0];
+
+  // ── Resolve the effective cross-axis alignment ────────────────────────────
+  var effectiveAlign = fl.alignSelf;
+  if (!effectiveAlign || effectiveAlign === 'auto' || effectiveAlign === 'normal') {
+    effectiveAlign = parentLayout.align || 'stretch';
+  }
+  var crossShouldFill = (effectiveAlign === 'stretch');
+  // Geometric stretch fallback removed: detectGeometricStretch in ui.html now
+  // reads align-items directly from CSS, so stretch intent is already encoded
+  // in fl.alignSelf before reaching this point. A secondary geometry check
+  // here caused false positives on shrink-wrap containers (e.g. a flex-column
+  // whose width equals its widest child → child incorrectly promoted to FILL).
+
+  // ── Table cells: fixed main axis, guarded FILL cross axis ─────────────────
+  if (fl._isTableCell) {
+    applyTableCellSizing(childNode, isRow, parentNode);
+    return;
+  }
+
+  // ── Text nodes: sizing is owned by buildRichText ──────────────────────────
+  if (childIR.type === 'rich_text' || childIR.type === 'text') {
+    applyTextChildSizing(childNode, childIR, fl, isRow, parentNode, crossShouldFill, effectiveAlign);
+    return;
+  }
+
+  // ── Frames, rects, svgs, imgs on main axis ─────────────────────────────────
+  var isFlexFrame = childIR.type === 'frame'
+    && childIR.layout && childIR.layout.layout === 'flex'
+    && !childIR.isRoot;
+
+  // Grid items: size is owned by the track (from CSS grid parent).
+  // The child's measured rect already reflects the cell size — never HUG
+  // or FILL, just lock at that width/height on both axes.
+  if (fl._gridItem) {
+    setSizingH(childNode, 'FIXED');
+    setSizingV(childNode, 'FIXED');
+    try { childNode.layoutGrow  = 0; } catch (e) {}
+    try { childNode.layoutAlign = 'INHERIT'; } catch (e) {}
+    return;
+  }
+
+  if (fl.flexGrow > 0) {
+    if (isRow) {
+      if (!parentIsHug(parentNode, 'H')) setSizingH(childNode, 'FILL');
+      else                               setSizingH(childNode, 'FIXED');
+    } else {
+      if (!parentIsHug(parentNode, 'V')) setSizingV(childNode, 'FILL');
+      else                               setSizingV(childNode, 'FIXED');
+    }
+    try { childNode.layoutGrow = fl.flexGrow; } catch (e) {}
+  } else {
+    if (isFlexFrame) {
+      // Default: HUG to content. Exception: when the child's DOM rect has
+      // extra CSS-enforced space on the main axis (explicit height, grid
+      // stretch, min-height), preserve FIXED so the frame doesn't collapse.
+      // Examples: state-btn with height:40px, fw-item stretched by grid row.
+      if (hasExtraMainSize(childIR, isRow)) {
+        isRow ? setSizingH(childNode, 'FIXED') : setSizingV(childNode, 'FIXED');
+      } else {
+        isRow ? setSizingH(childNode, 'HUG') : setSizingV(childNode, 'HUG');
+      }
+    } else {
+      isRow ? setSizingH(childNode, 'FIXED') : setSizingV(childNode, 'FIXED');
+    }
+    try { childNode.layoutGrow = 0; } catch (e) {}
+  }
+
+  // ── Cross axis ─────────────────────────────────────────────────────────────
+  if (crossShouldFill) {
+    if (isRow) {
+      if (!parentIsHug(parentNode, 'V')) setSizingV(childNode, 'FILL');
+      else                               setSizingV(childNode, 'FIXED');
+    } else {
+      if (!parentIsHug(parentNode, 'H')) setSizingH(childNode, 'FILL');
+      else                               setSizingH(childNode, 'FIXED');
+    }
+    try { childNode.layoutAlign = 'STRETCH'; } catch (e) {}
+  } else {
+    isRow ? setSizingV(childNode, 'FIXED') : setSizingH(childNode, 'FIXED');
+    try { childNode.layoutAlign = 'INHERIT'; } catch (e) {}
+  }
+}
+
+/**
+ * Table-cell sizing: FIXED on main axis (exact column width from DOM),
+ * FILL on cross axis (stretch to row height).
+ * @private
+ */
+function applyTableCellSizing(childNode, isRow, parentNode) {
+  isRow ? setSizingH(childNode, 'FIXED') : setSizingV(childNode, 'FIXED');
+  try { childNode.layoutGrow = 0; } catch (e) {}
+
+  if (isRow) {
+    if (!parentIsHug(parentNode, 'V')) setSizingV(childNode, 'FILL');
+    else                               setSizingV(childNode, 'FIXED');
+  } else {
+    if (!parentIsHug(parentNode, 'H')) setSizingH(childNode, 'FILL');
+    else                               setSizingH(childNode, 'FIXED');
+  }
+  try { childNode.layoutAlign = 'STRETCH'; } catch (e) {}
+}
+
+/**
+ * Text child sizing — text nodes have unique rules because textAutoResize
+ * owns their width/height. Never apply FILL V to text in a row parent (would
+ * conflict with textAutoResize = HEIGHT and re-wrap single-line labels).
+ * @private
+ */
+function applyTextChildSizing(childNode, childIR, fl, isRow, parentNode, crossShouldFill, effectiveAlign) {
+  // autoWidth text (or single-line text set to WIDTH_AND_HEIGHT): natural width
+  // computed by Figma from the loaded font. Never override with FILL — setting
+  // FILL on a WIDTH_AND_HEIGHT text node constrains it to the parent frame width
+  // and causes wrapping when the parent was sized to the browser-rendered content
+  // width (common in flex-column containers whose width = max child content width).
+  if (childIR.autoWidth || childNode.textAutoResize === 'WIDTH_AND_HEIGHT') {
+    try { childNode.layoutGrow = 0; } catch (e) {}
+    if (crossShouldFill) {
+      try { childNode.layoutAlign = 'STRETCH'; } catch (e) {}
+    } else {
+      try { childNode.layoutAlign = 'INHERIT'; } catch (e) {}
+    }
+    return;
+  }
+
+  // Normal text: FIXED width + HEIGHT auto (set by buildRichText).
+  if (fl.flexGrow > 0) {
+    if (isRow) {
+      if (!parentIsHug(parentNode, 'H')) setSizingH(childNode, 'FILL');
+      else                               setSizingH(childNode, 'FIXED');
+    } else {
+      if (!parentIsHug(parentNode, 'V')) setSizingV(childNode, 'FILL');
+      else                               setSizingV(childNode, 'FIXED');
+    }
+    try { childNode.layoutGrow = fl.flexGrow; } catch (e) {}
+  } else {
+    try { childNode.layoutGrow = 0; } catch (e) {}
+  }
+
+  if (crossShouldFill) {
+    if (!isRow) {
+      // Column parent: widen text to fill container width.
+      if (!parentIsHug(parentNode, 'H')) setSizingH(childNode, 'FILL');
+      else                               setSizingH(childNode, 'FIXED');
+      try { childNode.layoutAlign = 'STRETCH'; } catch (e) {}
+    } else {
+      // Row parent: text keeps its natural height; alignment follows the declared value.
+      try { childNode.layoutAlign = 'INHERIT'; } catch (e) {}
+    }
+  } else {
+    try { childNode.layoutAlign = 'INHERIT'; } catch (e) {}
+  }
+}
+
+/**
+ * Applies min/max width/height constraints to an Auto Layout frame.
+ * Sentinel values (0 min, 1e9 max) are skipped so Figma uses its defaults.
+ * @param {FrameNode} frame
+ * @param {object} layout
+ */
+function applyMinMaxConstraints(frame, layout) {
+  if (layout.minWidth  > 0)                          try { frame.minWidth  = layout.minWidth;  } catch (e) {}
+  if (layout.maxWidth  < MAX_CONSTRAINT_SENTINEL)    try { frame.maxWidth  = layout.maxWidth;  } catch (e) {}
+  if (layout.minHeight > 0)                          try { frame.minHeight = layout.minHeight; } catch (e) {}
+  if (layout.maxHeight < MAX_CONSTRAINT_SENTINEL)    try { frame.maxHeight = layout.maxHeight; } catch (e) {}
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 7 — NODE BUILDERS
+//
+// One builder per IR type. Each:
+//   - creates the appropriate Figma node
+//   - applies all visual + layout styling
+//   - returns the node WITHOUT appending to a parent (caller's responsibility)
+//   - never throws on malformed input — returns null instead
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Rich text builder. Consumes the IR produced by ui.html's buildRichText:
+ *   ir.fullText — complete trimmed string
+ *   ir.ranges   — [{ start, end, styles }] with pre-clamped indices
+ *
+ * Gold Sequence (order matters — breaking this causes squashed/re-wrapped text):
+ *   1. loadFontAsync          (ensureFont, pre-loop)
+ *   2. createText
+ *   3. t.characters = text
+ *   4. setRange* per range
+ *   5. Horizontal sizing (FIXED width or WIDTH_AND_HEIGHT for autoWidth)
+ *   6. textAutoResize = HEIGHT
+ * @param {object} ir
+ * @returns {Promise<TextNode|null>}
+ */
+async function buildRichText(ir) {
+  var fullText = ir.fullText || '';
+  var ranges   = ir.ranges   || [];
+  if (!fullText.trim()) return null;
+
+  // Pre-load every font referenced in this node's ranges.
+  for (var pi = 0; pi < ranges.length; pi++) {
+    var ps = ranges[pi].styles || {};
+    await ensureFont(ps.fontFamily, ps.fontWeight, ps.fontStyle);
+  }
+
+  var t  = figma.createText();
+  t.name = ir.name || fullText.substring(0, 30) + (fullText.length > 30 ? '…' : '');
+
+  // Base style = first range — must be applied before characters are written.
+  var base     = ranges.length ? (ranges[0].styles || {}) : {};
+  var baseFont = await ensureFont(base.fontFamily, base.fontWeight, base.fontStyle);
+  t.fontName   = baseFont;
+  t.fontSize   = Math.max(1, safeNumber(base.fontSize, 14));
+  // Default to black (browser's initial text color) when no color is resolvable.
+  // The old default of white was wrong for any light-background design.
+  t.fills      = base.color ? asFills(base.color) : [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, opacity: 1 }];
+
+  if (base.lineHeight && base.lineHeight.unit)  t.lineHeight    = base.lineHeight;
+  if (base.letterSpacing)                       t.letterSpacing = base.letterSpacing;
+  if (base.textAlign) {
+    try { t.textAlignHorizontal = TEXT_ALIGN_MAP[base.textAlign] || 'LEFT'; } catch (e) {}
+  }
+
+  // Step 3: inject characters. MUST precede resize() or Figma will wrap
+  // against stale/empty content (squashed-text symptom).
+  t.characters = fullText;
+  var len = fullText.length;
+
+  // Step 4: per-range style overrides. Guard clamp all indices.
+  for (var ri = 0; ri < ranges.length; ri++) {
+    var range = ranges[ri];
+    var s = Math.max(0, Math.min(range.start || 0, len));
+    var e = Math.max(s,  Math.min(range.end   || 0, len));
+    if (s >= e) continue;
+
+    var st   = range.styles || {};
+    var font = await ensureFont(st.fontFamily, st.fontWeight, st.fontStyle);
+
+    try { t.setRangeFontName(s, e, font); }                                    catch (err) {}
+    try { t.setRangeFontSize(s, e, Math.max(1, safeNumber(st.fontSize, 14))); }catch (err) {}
+    // BG-CLIP FIX: gradient-text (background-clip:text) takes priority over
+    // solid color. gradientFill is set by ui.html when it detects the pattern;
+    // st.color is null in that case so the else branch is safely skipped.
+    if (st.gradientFill) {
+      var gp = gradientToFill(st.gradientFill);
+      if (gp) try { t.setRangeFills(s, e, [gp]); }                            catch (err) {}
+    } else if (st.color) {
+      try { t.setRangeFills(s, e, asFills(st.color)); }                        catch (err) {}
+    }
+    if (st.lineHeight && st.lineHeight.unit)
+      try { t.setRangeLineHeight(s, e, st.lineHeight); }                       catch (err) {}
+    if (st.letterSpacing)
+      try { t.setRangeLetterSpacing(s, e, st.letterSpacing); }                 catch (err) {}
+    if (st.textTransform) {
+      try { t.setRangeTextCase(s, e, TEXT_CASE_MAP[st.textTransform] || 'ORIGINAL'); } catch (err) {}
+    }
+    if (st.textDecoration) {
+      var TD = { underline: 'UNDERLINE', 'line-through': 'STRIKETHROUGH', none: 'NONE' };
+      try { t.setRangeTextDecoration(s, e, TD[st.textDecoration] || 'NONE'); } catch (err) {}
+    }
+  }
+
+  // Step 5 + 6: horizontal sizing + textAutoResize.
+  // Read base font size from IR (not t.fontSize — which returns figma.mixed
+  // after setRangeFontSize was called with mixed values, causing Symbol arithmetic errors).
+  // T2 FIX: Use newline presence + lineHeight (now in PIXELS from T1 fix)
+  // as primary signal instead of fragile fontSize*1.6 threshold.
+  // Buttons with line-height:40px and font-size:14px were misclassified as multi-line.
+  var baseFontSize = Math.max(1, safeNumber(base.fontSize, 14));
+  var lineHeightPx = (base.lineHeight && base.lineHeight.unit === 'PIXELS')
+    ? safeNumber(base.lineHeight.value, baseFontSize * 1.2)
+    : baseFontSize * 1.2;
+  var hasNewlines   = ir.fullText.indexOf('\n') !== -1;
+  // T2 FIX (updated): threshold tightened to 1.1× lineHeight (was 1.3×).
+  // 1.3× caused false negatives when line-height > 1.3× fontSize (e.g.
+  // line-height:1.8 body text) — a single-line element measured taller than
+  // the threshold and was incorrectly treated as multi-line.
+  var isSingleLine  = !ir.autoWidth && !hasNewlines && (ir.height <= lineHeightPx * 1.1);
+
+  if (ir.autoWidth || isSingleLine) {
+    // Let Figma compute natural width from the loaded font.
+    t.textAutoResize = 'WIDTH_AND_HEIGHT';
+  } else {
+    // T3 FIX: Scale metric buffer by fontSize — the HarfBuzz/Skia vs
+    // FreeType/DirectWrite delta grows with point size. Empirical calibration:
+    //   ≤14px  system/UI fonts       → ~4% delta
+    //   15–24px body / subheading    → ~7% delta
+    //   25–48px display / heading    → ~10% delta
+    //   >48px  hero / large display  → ~14% delta
+    var bufferRatio = baseFontSize <= 14 ? 0.04
+                    : baseFontSize <= 24 ? 0.07
+                    : baseFontSize <= 48 ? 0.10
+                    :                     0.14;
+    var metricBuffer = Math.max(2, Math.round(ir.width * bufferRatio));
+    safeResize(t, ir.width + metricBuffer, ir.height);
+    t.textAutoResize = 'HEIGHT';
+  }
+
+  applyOpacity(t, ir.opacity);
+
+  // Truncation (text-overflow: ellipsis, line-clamp).
+  if (ir.maxLines > 0) {
+    try {
+      t.textTruncation = 'ENDING';
+      t.maxLines       = ir.maxLines;
+    } catch (e) {}
+  }
+
+  applyBlendMode(t, ir.mixBlendMode);
+
+  return t;
+}
+
+/**
+ * Legacy text builder — converts segment-based IR to ranges-based IR and
+ * delegates to buildRichText. Kept for backward compatibility with older
+ * ui.html versions.
+ * @param {object} ir
+ * @returns {Promise<TextNode|null>}
+ */
+async function buildText(ir) {
+  if (ir.segments && !ir.ranges) {
+    var fullText = ir.segments
+      .map(function (s) { return s.text || ''; })
+      .join('')
+      .replace(/\s+$/, '');
+    var cursor = 0;
+    var ranges = ir.segments.map(function (s) {
+      var start = cursor;
+      cursor   += (s.text || '').length;
+      return { start: start, end: cursor, styles: s.styles };
+    }).filter(function (r) { return r.start < r.end; });
+
+    return await buildRichText(Object.assign({}, ir, { fullText: fullText, ranges: ranges }));
+  }
+  return await buildRichText(ir);
+}
+
+/**
+ * Decorative rectangle: no children, no text, just fills + strokes + effects.
+ * @param {object} ir
+ * @returns {RectangleNode}
+ */
+function buildRect(ir) {
+  var r = figma.createRectangle();
+  var s = ir.styles || {};
+  r.name = ir.name || 'rect';
+
+  applyFills(r, s);
+  safeResize(r, ir.width, ir.height);
+  applyBorderRadius(r, s.borderRadius);
+  applyStrokes(r, s.border, s.outline);
+  applyEffects(r, s);
+  applyTransform(r, s.cssTransform);
+  applyOpacity(r, s.opacity);
+  applyBlendMode(r, s.mixBlendMode);
+
+  return r;
+}
+
+/**
+ * Container frame: flex (Auto Layout) or block (layoutMode NONE).
+ * Handles padding, gap, alignment, wrap, min/max, child positioning.
+ * @param {object} ir
+ * @returns {Promise<FrameNode>}
+ */
+async function buildFrame(ir) {
+  var f      = figma.createFrame();
+  var s      = ir.styles  || {};
+  var layout = ir.layout  || { layout: 'block', padding: [0, 0, 0, 0] };
+  var pad    = layout.padding || [0, 0, 0, 0];
+
+  f.name = ir.name || 'frame';
+
+  // Visual styling BEFORE geometry (some properties are geometry-dependent).
+  applyFills(f, s);
+  try { f.clipsContent = !!s.overflow; } catch (e) {}
+  applyOpacity(f, s.opacity);
+  applyBlendMode(f, s.mixBlendMode);
+  applyBorderRadius(f, s.borderRadius);
+  applyStrokes(f, s.border, s.outline);
+  applyEffects(f, s);
+  applyTransform(f, s.cssTransform);
+
+  // Geometry — BEFORE children so Figma knows the container bounds.
+  safeResize(f, ir.width, ir.height);
+
+  if (layout.layout === 'flex') {
+    await buildFlexFrame(f, ir, layout, pad);
+  } else {
+    await buildBlockFrame(f, ir);
+  }
+
+  return f;
+}
+
+/**
+ * Flex container: Auto Layout with direction, gap, alignment, wrap.
+ * @private
+ */
+async function buildFlexFrame(f, ir, layout, pad) {
+  f.layoutMode = layout.direction === 'row' ? 'HORIZONTAL' : 'VERTICAL';
+
+  // Decide sizing mode for this frame.
+  configureFlexFrameSizing(f, ir, layout);
+
+  // Padding.
+  f.paddingTop    = Math.max(0, Math.round(safeNumber(pad[0], 0)));
+  f.paddingRight  = Math.max(0, Math.round(safeNumber(pad[1], 0)));
+  f.paddingBottom = Math.max(0, Math.round(safeNumber(pad[2], 0)));
+  f.paddingLeft   = Math.max(0, Math.round(safeNumber(pad[3], 0)));
+
+  // Spacing.
+  f.itemSpacing = Math.max(0, Math.round(safeNumber(layout.gap, 0)));
+  try { f.primaryAxisAlignItems = JUSTIFY_MAP[layout.justify] || 'MIN'; } catch (e) {}
+  try { f.counterAxisAlignItems = ALIGN_MAP[layout.align]     || 'MIN'; } catch (e) {}
+
+  // Wrap + cross-axis gap.
+  if (layout.wrap) {
+    try {
+      f.layoutWrap         = 'WRAP';
+      f.counterAxisSpacing = Math.max(0, Math.round(safeNumber(layout.gapCross || layout.gap, 0)));
+      // Wrapped flex rows in the DOM stack upward (later rows on top). Figma's
+      // default stacking is the reverse, so itemReverseZIndex restores DOM order.
+      try { f.itemReverseZIndex = true; } catch (e) {}
+    } catch (e) {}
+  }
+
+  applyMinMaxConstraints(f, layout);
+
+  // Build and attach children with per-child error boundary.
+  var children = ir.children || [];
+  for (var i = 0; i < children.length; i++) {
+    var childIR = children[i];
+    var childNode = null;
+    try {
+      childNode = await buildFigmaNode(childIR);
+    } catch (e) {
+      console.warn('[easyHTML] Failed to buildFigmaNode for flex child ' + i + ' in "' + (ir.name || '?') + '":', e);
+      continue;
+    }
+    
+    if (!childNode) continue;
+
+    try {
+      f.appendChild(childNode);
+    } catch (e) {
+      console.warn('[easyHTML] Failed to appendChild for flex child ' + i + ' in "' + (ir.name || '?') + '":', e);
+      continue;
+    }
+
+    try {
+      var fl         = childIR._flex || {};
+      var isAbsolute = fl.position === 'absolute' || fl.position === 'fixed';
+      var isGridRowSpan = !!fl._gridRowSpan;
+
+      if (isAbsolute || isGridRowSpan) {
+        try { childNode.layoutPositioning = 'ABSOLUTE'; } catch (e) {}
+        childNode.x = Math.round(safeNumber(childIR.x - ir.x, 0));
+        childNode.y = Math.round(safeNumber(childIR.y - ir.y, 0));
+      } else {
+        applyFlexChildSizing(childNode, childIR, layout, f, ir);
+      }
+    } catch (e) {
+      console.warn('[easyHTML] Failed to apply sizing/position for flex child ' + i + ' in "' + (ir.name || '?') + '":', e);
+    }
+  }
+}
+
+/**
+ * Decides the initial sizing mode for a flex frame based on its role in the
+ * tree (root slide, table row, regular container, absolute-only container, etc).
+ * @private
+ */
+function configureFlexFrameSizing(f, ir, layout) {
+  // isRoot (canvas-level slide): both axes FIXED — slide dimensions are intentional.
+  if (ir.isRoot) {
+    f.primaryAxisSizingMode = 'FIXED';
+    f.counterAxisSizingMode = 'FIXED';
+    return;
+  }
+
+  // Table row: FIXED on both axes so cells can FILL the vertical axis.
+  if (layout._isTr) {
+    setSizingH(f, 'FIXED');
+    setSizingV(f, 'FIXED');
+    return;
+  }
+
+  // H2 FIX: Use wSemantic from IR to make informed initial H sizing decision.
+  // 'auto' → HUG (content-sized), 'fill' → FILL, else FIXED (conservative).
+  // This will be overridden by applyFlexChildSizing if parent demands otherwise.
+  // WRAP FIX: If the layout wraps horizontally, it MUST NOT be HUG or FILL (since
+  // FILL on an unattached node fails to HUG). It must be FIXED to force wrapping.
+  var wSem = (ir._flex && ir._flex.wSemantic) || 'unknown';
+  var isWrapRow = layout.wrap && layout.direction === 'row';
+  
+  if (wSem === 'auto') {
+    setSizingH(f, isWrapRow ? 'FIXED' : 'HUG');
+  } else if (wSem === 'fill') {
+    setSizingH(f, isWrapRow ? 'FIXED' : 'FILL');
+  } else {
+    setSizingH(f, 'FIXED');
+  }
+
+  // Vertical default depends on child composition.
+  var allChildren = ir.children || [];
+  var hasAbsoluteKids = allChildren.some(function (c) {
+    return c._flex && (c._flex.position === 'absolute' || c._flex.position === 'fixed');
+  });
+  var inFlowKids = allChildren.filter(function (c) {
+    return !c._flex || (c._flex.position !== 'absolute' && c._flex.position !== 'fixed');
+  });
+  var hasGrowKids = inFlowKids.some(function (c) {
+    return c._flex && (c._flex.flexGrow > 0);
+  });
+
+  if (hasAbsoluteKids || inFlowKids.length === 0) {
+    // V: always FIXED — absolute children need a known height to anchor against.
+    setSizingV(f, 'FIXED');
+    // H: only force FIXED when wSemantic didn't express a clear intent.
+    // A frame with width:auto that has a decorative absolute child (badge, icon)
+    // should still HUG its in-flow content, not freeze at the DOM snapshot width.
+    if (wSem !== 'auto' && wSem !== 'fill') setSizingH(f, 'FIXED');
+  } else if (hasGrowKids) {
+    // Grow children need externally-determined main-axis size.
+    setSizingV(f, 'FIXED');
+  } else if (ir.height <= 0) {
+    setSizingV(f, 'FIXED');
+    safeResize(f, ir.width || MIN_SIZE, MIN_SIZE);
+  } else {
+    // DOM-measured height vs natural content height. If the DOM rect is
+    // meaningfully taller than what the children would naturally occupy,
+    // there's extra height enforced by CSS (explicit height, grid row
+    // stretch, min-height, align-items:stretch). Use FIXED to preserve it —
+    // HUG would collapse the frame to content and lose that geometry.
+    // WRAP FIX: If it's a wrapping column, vertical must be FIXED to wrap.
+    var naturalH = computeNaturalHeight(ir, layout, inFlowKids);
+    var hasExtraHeight = ir.height > naturalH + 2;
+    var isWrapCol = layout.wrap && layout.direction !== 'row';
+    setSizingV(f, (hasExtraHeight || isWrapCol) ? 'FIXED' : 'HUG');
+  }
+}
+
+/**
+ * Estimates the height a flex frame would have under HUG sizing — i.e. the
+ * space the in-flow children actually need. Used to decide whether the DOM
+ * measured height carries extra CSS-enforced space (grid stretch, explicit
+ * height, etc.) that HUG would erase.
+ *
+ * For row layouts the children share a cross-axis height; take the max.
+ * For column layouts they stack; sum + gaps.
+ * For wrapped row layouts positions are authoritative; take the max bottom.
+ * @private
+ */
+function computeNaturalHeight(ir, layout, inFlowKids) {
+  var pad = layout.padding || [0, 0, 0, 0];
+  var padV = (pad[0] || 0) + (pad[2] || 0);
+  if (!inFlowKids || !inFlowKids.length) return padV;
+
+  var gap = layout.gap || 0;
+
+  if (layout.direction === 'row' && layout.wrap) {
+    var maxBottom = 0;
+    for (var i = 0; i < inFlowKids.length; i++) {
+      var c = inFlowKids[i];
+      var kidH = c.height || 0;
+      // H3 FIX: same 5% text margin as row/column branches — Figma font metrics
+      // can render text slightly taller than the browser measurement.
+      if (c.type === 'rich_text' || c.type === 'text') kidH = kidH * 1.05;
+      var cBottom = (c.y - ir.y) + kidH;
+      if (cBottom > maxBottom) maxBottom = cBottom;
+    }
+    return maxBottom + (pad[2] || 0);
+  }
+
+  if (layout.direction === 'row') {
+    var maxH = 0;
+    for (var i = 0; i < inFlowKids.length; i++) {
+      var h = inFlowKids[i].height || 0;
+      // H3 FIX: Text nodes may render taller in Figma due to font metric
+      // differences. Add 5% margin to prevent false FIXED sizing.
+      if (inFlowKids[i].type === 'rich_text' || inFlowKids[i].type === 'text') {
+        h = h * 1.05;
+      }
+      if (h > maxH) maxH = h;
+    }
+    return padV + maxH;
+  }
+
+  // Column (or unspecified).
+  var sumH = 0;
+  for (var i = 0; i < inFlowKids.length; i++) {
+    var kidH = inFlowKids[i].height || 0;
+    // H3 FIX: Same text margin for column layouts.
+    if (inFlowKids[i].type === 'rich_text' || inFlowKids[i].type === 'text') {
+      kidH = kidH * 1.05;
+    }
+    sumH += kidH;
+  }
+  return padV + sumH + Math.max(0, inFlowKids.length - 1) * gap;
+}
+
+/**
+ * Width equivalent of computeNaturalHeight. For row layouts children stack
+ * horizontally; for columns the max child width is the natural width.
+ * @private
+ */
+function computeNaturalWidth(ir, layout, inFlowKids) {
+  var pad = layout.padding || [0, 0, 0, 0];
+  var padH = (pad[1] || 0) + (pad[3] || 0);
+  if (!inFlowKids || !inFlowKids.length) return padH;
+
+  var gap = layout.gap || 0;
+
+  if (layout.direction === 'row' && layout.wrap) {
+    var maxRight = 0;
+    for (var i = 0; i < inFlowKids.length; i++) {
+      var c = inFlowKids[i];
+      var cRight = (c.x - ir.x) + (c.width || 0);
+      if (cRight > maxRight) maxRight = cRight;
+    }
+    return maxRight + (pad[1] || 0);
+  }
+
+  if (layout.direction === 'row') {
+    var sumW = 0;
+    for (var i = 0; i < inFlowKids.length; i++) {
+      sumW += inFlowKids[i].width || 0;
+    }
+    return padH + sumW + Math.max(0, inFlowKids.length - 1) * gap;
+  }
+
+  // Column: cross-axis width is max child width.
+  var maxW = 0;
+  for (var i = 0; i < inFlowKids.length; i++) {
+    var w = inFlowKids[i].width || 0;
+    if (w > maxW) maxW = w;
+  }
+  return padH + maxW;
+}
+
+/**
+ * True when the child frame's DOM-measured main-axis dimension exceeds the
+ * size its children would naturally occupy — indicating CSS-enforced extra
+ * space (explicit height/width, grid row/column stretch, min-*). In that
+ * case the parent's flex HUG rule must be overridden to FIXED.
+ * @param {object} childIR
+ * @param {boolean} parentIsRow - parent layoutMode === HORIZONTAL
+ * @private
+ */
+function hasExtraMainSize(childIR, parentIsRow) {
+  if (!childIR) return false;
+
+  // H5 FIX: Short-circuit via CSS intent. If the element declared an explicit
+  // width/height, it's definitionally FIXED — no need for geometric estimation.
+  var fl = childIR._flex || {};
+  if (parentIsRow && fl.wSemantic === 'fixed') return true;
+  if (!parentIsRow && fl.hSemantic === 'fixed') return true;
+
+  if (!childIR.layout || childIR.layout.layout !== 'flex') return false;
+  var layout = childIR.layout;
+  var inFlow = (childIR.children || []).filter(function (c) {
+    return !c._flex || (c._flex.position !== 'absolute' && c._flex.position !== 'fixed');
+  });
+  if (parentIsRow) {
+    var naturalW = computeNaturalWidth(childIR, layout, inFlow);
+    return (childIR.width || 0) > naturalW + 2;
+  }
+  var naturalH = computeNaturalHeight(childIR, layout, inFlow);
+  return (childIR.height || 0) > naturalH + 2;
+}
+
+/**
+ * Block container: layoutMode NONE, children positioned by explicit x/y.
+ * @private
+ */
+async function buildBlockFrame(f, ir) {
+  f.layoutMode = 'NONE';
+
+  var children = ir.children || [];
+  for (var i = 0; i < children.length; i++) {
+    var childIR = children[i];
+    var childNode = null;
+    try {
+      childNode = await buildFigmaNode(childIR);
+    } catch (e) {
+      console.warn('[easyHTML] Failed to buildFigmaNode for block child ' + i + ' in "' + (ir.name || '?') + '":', e);
+      continue;
+    }
+    
+    if (!childNode) continue;
+
+    try {
+      f.appendChild(childNode);
+    } catch (e) {
+      console.warn('[easyHTML] Failed to appendChild for block child ' + i + ' in "' + (ir.name || '?') + '":', e);
+      continue;
+    }
+
+    try {
+      childNode.x = Math.round(safeNumber(childIR.x - ir.x, 0));
+      childNode.y = Math.round(safeNumber(childIR.y - ir.y, 0));
+    } catch (e) {
+      console.warn('[easyHTML] Failed to set x/y for block child ' + i + ' in "' + (ir.name || '?') + '":', e);
+    }
+  }
+}
+
+/**
+ * SVG node builder. Uses figma.createNodeFromSvg() to parse the SVG markup.
+ * Falls back to a labelled placeholder rectangle on parse failure.
+ * @param {object} ir
+ * @returns {Promise<SceneNode|null>}
+ */
+async function buildSvg(ir) {
+  if (!ir.outerHTML) return null;
+  var node;
+  try {
+    node = figma.createNodeFromSvg(ir.outerHTML);
+  } catch (e) {
+    var r   = figma.createRectangle();
+    r.name  = (ir.name || 'svg') + ' [SVG parse error]';
+    r.fills = [{ type: 'SOLID', color: { r: 0.88, g: 0.88, b: 0.9 }, opacity: 1 }];
+    safeResize(r, ir.width, ir.height);
+    return r;
+  }
+  node.name = ir.name || 'svg';
+  safeResize(node, ir.width, ir.height);
+  applyOpacity(node, ir.opacity);
+  return node;
+}
+
+/**
+ * Image node builder. Attempts to create an image fill from pre-fetched bytes.
+ * Falls back to a labelled grey placeholder on fetch/create failure.
+ * @param {object} ir
+ * @returns {RectangleNode}
+ */
+function buildImg(ir) {
+  var r     = figma.createRectangle();
+  var src   = ir.src || '';
+  var label = src ? src.split('/').pop().split('?')[0].substring(0, 50) : 'image';
+  r.name = '[IMG] ' + label;
+  safeResize(r, ir.width, ir.height);
+  applyOpacity(r, ir.opacity);
+
+  if (ir._imageRef && _imageMapSession[ir._imageRef]) {
+    var scaleMode = ir.scaleMode || 'FILL';
+    r.fills = [{ type: 'IMAGE', imageHash: _imageMapSession[ir._imageRef], scaleMode: scaleMode }];
+    r.name  = label;
+  } else if (ir.imageBytes && ir.imageBytes.length) {
+    try {
+      var img       = figma.createImage(ir.imageBytes);
+      var scaleMode = ir.scaleMode || 'FILL';
+      r.fills = [{ type: 'IMAGE', imageHash: img.hash, scaleMode: scaleMode }];
+      r.name  = label;
+
+      // Inherit border radius from object-fit: cover clipping intent.
+      if (ir.borderRadius) applyBorderRadius(r, ir.borderRadius);
+      return r;
+    } catch (e) { /* bytes invalid — fall through to placeholder */ }
+  }
+
+  r.fills = [{ type: 'SOLID', color: { r: 0.87, g: 0.87, b: 0.87 }, opacity: 1 }];
+  if (ir.borderRadius) applyBorderRadius(r, ir.borderRadius);
+  return r;
+}
+
+/**
+ * Pseudo-element dispatcher (::before / ::after).
+ * Pseudo elements arrive as synthetic IR nodes with either fullText (text) or
+ * bare styles (decorative). Delegates to the appropriate builder.
+ * @param {object} ir
+ * @returns {Promise<SceneNode|null>}
+ */
+async function buildPseudo(ir) {
+  if (ir.fullText !== undefined) return await buildRichText(ir);
+  return buildRect(ir);
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 8 — DISPATCHER
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Routes an IR node to the correct builder based on its `type` field.
+ * @param {object} ir
+ * @returns {Promise<SceneNode|null>}
+ */
+async function buildFigmaNode(ir) {
+  if (!ir) return null;
+  if (ir.type === 'rich_text') return await buildRichText(ir);
+  if (ir.type === 'text')      return await buildText(ir);
+  if (ir.type === 'rect')      return buildRect(ir);
+  if (ir.type === 'svg')       return await buildSvg(ir);
+  if (ir.type === 'img')       return buildImg(ir);
+  if (ir.type === 'pseudo')    return await buildPseudo(ir);
+  return await buildFrame(ir);
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 9 — MASTER CONTAINER
+//
+// When the import yields multiple root frames, they're wrapped in a horizontal
+// Auto Layout frame so the Figma canvas remains organized. Single-root imports
+// skip this wrapper.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Wraps multiple root frames in a horizontal Auto Layout container.
+ * @param {FrameNode[]} frames
+ * @returns {FrameNode}
+ */
+function createMasterContainer(frames) {
+  var master                   = figma.createFrame();
+  master.name                  = 'Slides';
+  master.fills                 = [];
+  master.layoutMode            = 'HORIZONTAL';
+  master.itemSpacing           = 24;
+  master.primaryAxisSizingMode = 'AUTO';
+  master.counterAxisSizingMode = 'AUTO';
+  master.paddingTop            = 0;
+  master.paddingRight          = 0;
+  master.paddingBottom         = 0;
+  master.paddingLeft           = 0;
+
+  for (var i = 0; i < frames.length; i++) {
+    master.appendChild(frames[i]);
+    setSizingH(frames[i], 'FIXED');
+    setSizingV(frames[i], 'FIXED');
+  }
+
+  return master;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 10 — PLUGIN HANDLER (MAIN ENTRY POINT)
+// ═══════════════════════════════════════════════════════════════════════════
+
+let _session = null;
+let _imageMapSession = {};
+
+figma.ui.onmessage = async function (msg) {
+
+  if (msg.type === 'import-start') {
+    _session = { chunks: [], receivedImages: 0 };
+    _imageMapSession = {};
+    return;
+  }
+
+  if (msg.type === 'import-root') {
+    if (!_session) return;
+    _session.chunks[msg.index] = msg.chunk;
+    return;
+  }
+
+  if (msg.type === 'import-images') {
+    if (!_session) return;
+    const images = msg.images || {};
+    const keys = Object.keys(images);
+    for (let ki = 0; ki < keys.length; ki++) {
+      const refId = keys[ki];
+      try {
+        const imgObj = figma.createImage(images[refId]);
+        _imageMapSession[refId] = imgObj.hash;
+      } catch (e) {}
+      _session.receivedImages++;
+    }
+    return;
+  }
+
+  if (msg.type === 'import-end') {
+    if (!_session) return;
+    let roots;
+    try {
+      roots = JSON.parse(_session.chunks.join(''));
+    } catch(e) {
+      figma.notify('Failed to parse JSON chunks');
+      return;
+    }
+    
+    try {
+      var total   = roots.length;
+      var created = [];
+
+      // ── Progress: font loading ────────────────────────────────────────────
+      figma.ui.postMessage({ type: 'status', text: 'Carregando fontes\u2026', i: 0, total: 1 });
+
+      // Baseline fonts required before any createText() call.
+      // Cache is only set inside the try block — a failed load must NOT be
+      // marked as cached, or ensureFont would skip the load and later text
+      // property mutations would throw "font not loaded".
+      try { await figma.loadFontAsync({ family: 'Inter',            style: 'Regular' }); _fontCache['Inter\x00Regular']            = true; } catch (e) {}
+      try { await figma.loadFontAsync({ family: 'DM Serif Display', style: 'Regular' }); _fontCache['DM Serif Display\x00Regular'] = true; } catch (e) {}
+      try { await figma.loadFontAsync({ family: 'DM Serif Display', style: 'Italic'  }); _fontCache['DM Serif Display\x00Italic']  = true; } catch (e) {}
+
+      // Pre-scan: collect every (family, weight, fontStyle) triple.
+      var seenFonts = {};
+      for (var r = 0; r < roots.length; r++) collectFontsFromIR(roots[r], seenFonts);
+
+      var fontKeys = Object.keys(seenFonts);
+      for (var fi = 0; fi < fontKeys.length; fi++) {
+        var fd = seenFonts[fontKeys[fi]];
+        await ensureFont(fd.family, fd.weight, fd.fontStyle);
+      }
+
+      // ── Build each root frame with per-root error boundary ────────────────
+      for (var i = 0; i < total; i++) {
+        figma.ui.postMessage({
+          type:  'status',
+          text:  'Criando frame ' + (i + 1) + ' de ' + total + '\u2026',
+          i:     i,
+          total: total,
+        });
+
+        try {
+          var n = await buildFigmaNode(roots[i]);
+          if (!n) continue;
+          n.name = (roots[i].name || 'Frame') + ' ' + (i + 1);
+          created.push(n);
+        } catch (rootErr) {
+          console.error('[easyHTML] Failed to build root ' + (i + 1) + ':', rootErr);
+        }
+      }
+
+      if (!created.length) {
+        figma.ui.postMessage({ type: 'done', count: 0 });
+        return;
+      }
+
+      // Place result on canvas.
+      var target;
+      if (created.length === 1) {
+        target = created[0];
+        figma.currentPage.appendChild(target);
+      } else {
+        target = createMasterContainer(created);
+        figma.currentPage.appendChild(target);
+      }
+      target.x = 0;
+      target.y = 0;
+
+      figma.currentPage.selection = [target];
+      figma.viewport.scrollAndZoomIntoView([target]);
+      figma.ui.postMessage({ type: 'done', count: created.length });
+
+    } catch (err) {
+      figma.ui.postMessage({
+        type: 'error',
+        text: err && err.message ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (msg.type === 'close') figma.closePlugin();
+};

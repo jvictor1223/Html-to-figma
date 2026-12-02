@@ -1,0 +1,3858 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  /* AppKit Light Mode Palette (Default) */
+  --window-bg: #ececec;
+  --control-bg: linear-gradient(180deg, #ffffff 0%, #f0f0f0 100%);
+  --control-bg-hover: linear-gradient(180deg, #ffffff 0%, #e8e8e8 100%);
+  --control-bg-active: #e8e8e8;
+  --control-border: 0.5px solid rgba(0, 0, 0, 0.1);
+  --control-border-bottom: 0.5px solid rgba(0, 0, 0, 0.2);
+  --control-shadow: 0 1px 1px rgba(0, 0, 0, 0.05), 0 0 0 0.5px rgba(0,0,0,0.1);
+  
+  --primary-bg: linear-gradient(180deg, #4da4ff 0%, #007aff 100%);
+  --primary-bg-active: #0058b3;
+  --primary-border: 0.5px solid rgba(0, 0, 0, 0.1);
+  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 1px 1px rgba(0, 0, 0, 0.1), 0 0 0 0.5px rgba(0,0,0,0.15);
+  
+  --text-primary: #000000;
+  --text-secondary: rgba(0, 0, 0, 0.55);
+  --text-tertiary: rgba(0, 0, 0, 0.3);
+  
+  --focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.3);
+  
+  --track-bg: rgba(0, 0, 0, 0.08);
+  --track-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 0 rgba(255, 255, 255, 0.5);
+  --thumb-bg: #ffffff;
+  --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  
+  --input-bg: #ffffff;
+  --input-border: 0.5px solid rgba(0, 0, 0, 0.15);
+  --input-border-top: 0.5px solid rgba(0, 0, 0, 0.3);
+  --input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 0 rgba(255, 255, 255, 0.5);
+  
+  --glass-bg: rgba(236, 236, 236, 0.98);
+  --glass-border: 0.5px solid rgba(0, 0, 0, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --window-bg: #1e1e1e;
+    --control-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 100%);
+    --control-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.08) 100%);
+    --control-bg-active: rgba(255, 255, 255, 0.1);
+    --control-border: 0.5px solid rgba(255, 255, 255, 0.15);
+    --control-border-bottom: 0.5px solid rgba(255, 255, 255, 0.05);
+    --control-shadow: 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.3);
+    
+    --primary-bg: linear-gradient(180deg, #409cff 0%, #0066cc 100%);
+    --primary-bg-active: #0058b3;
+    --primary-border: 0.5px solid rgba(0, 0, 0, 0.2);
+    --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.4);
+    
+    --text-primary: #ffffff;
+    --text-secondary: rgba(255, 255, 255, 0.55);
+    --text-tertiary: rgba(255, 255, 255, 0.3);
+    
+    --focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.5);
+    
+    --track-bg: rgba(0, 0, 0, 0.25);
+    --track-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.05);
+    --thumb-bg: #4a4a4b;
+    --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(255, 255, 255, 0.15);
+    
+    --input-bg: rgba(0, 0, 0, 0.2);
+    --input-border: 0.5px solid rgba(255, 255, 255, 0.1);
+    --input-border-top: 0.5px solid rgba(0, 0, 0, 0.4);
+    --input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2), 0 1px 0 rgba(255, 255, 255, 0.05);
+    
+    --glass-bg: rgba(40, 40, 40, 0.98);
+    --glass-border: 0.5px solid rgba(255, 255, 255, 0.15);
+  }
+}
+
+:root[data-theme="dark"] {
+  --window-bg: #1e1e1e;
+  --control-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 100%);
+  --control-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.08) 100%);
+  --control-bg-active: rgba(255, 255, 255, 0.1);
+  --control-border: 0.5px solid rgba(255, 255, 255, 0.15);
+  --control-border-bottom: 0.5px solid rgba(255, 255, 255, 0.05);
+  --control-shadow: 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.3);
+  
+  --primary-bg: linear-gradient(180deg, #409cff 0%, #0066cc 100%);
+  --primary-bg-active: #0058b3;
+  --primary-border: 0.5px solid rgba(0, 0, 0, 0.2);
+  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.4);
+  
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.55);
+  --text-tertiary: rgba(255, 255, 255, 0.3);
+  
+  --focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.5);
+  
+  --track-bg: rgba(0, 0, 0, 0.25);
+  --track-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.05);
+  --thumb-bg: #4a4a4b;
+  --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(255, 255, 255, 0.15);
+  
+  --input-bg: rgba(0, 0, 0, 0.2);
+  --input-border: 0.5px solid rgba(255, 255, 255, 0.1);
+  --input-border-top: 0.5px solid rgba(0, 0, 0, 0.4);
+  --input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2), 0 1px 0 rgba(255, 255, 255, 0.05);
+  
+  --glass-bg: rgba(40, 40, 40, 0.98);
+  --glass-border: 0.5px solid rgba(255, 255, 255, 0.15);
+}
+
+html, body {
+  height: 100%;
+}
+
+body {
+  background: var(--window-bg);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+  position: relative;
+  overflow: hidden;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+}
+
+/* ── Liquid Glass Layout ── */
+.scroll-content {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  padding: 64px 16px 80px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.scroll-content::-webkit-scrollbar { width: 4px; }
+.scroll-content::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 4px; }
+
+.glass-topbar {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 48px;
+  background: var(--glass-bg);
+  backdrop-filter: blur(30px) saturate(200%);
+  -webkit-backdrop-filter: blur(30px) saturate(200%);
+  border-bottom: var(--glass-border);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  z-index: 10;
+}
+
+.glass-bottombar {
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  padding: 12px 16px;
+  background: var(--glass-bg);
+  backdrop-filter: blur(30px) saturate(200%);
+  -webkit-backdrop-filter: blur(30px) saturate(200%);
+  border-top: var(--glass-border);
+  box-shadow: 0 -1px 4px rgba(0,0,0,0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 10;
+}
+
+/* ── Action cards (AppKit Push Buttons style) ── */
+.action-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.action-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 12px;
+  background: var(--control-bg);
+  border: var(--control-border);
+  border-bottom: var(--control-border-bottom);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.1s ease-out;
+  box-shadow: var(--control-shadow);
+  user-select: none;
+  text-decoration: none;
+  color: inherit;
+}
+.action-card:hover {
+  background: var(--control-bg-hover);
+}
+.action-card:active { 
+  background: var(--control-bg-active);
+  box-shadow: inset 0 1px 2px rgba(0,0,0,0.2);
+  border-top-color: rgba(0,0,0,0.4);
+}
+.action-card.active {
+  background: var(--control-bg-active);
+  box-shadow: var(--focus-ring);
+}
+.ac-icon {
+  width: 28px; height: 28px;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--text-secondary);
+}
+.action-card:active .ac-icon { color: var(--text-primary); }
+.ac-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-align: center;
+  letter-spacing: .01em;
+}
+
+#file-input { display: none; }
+
+/* ── Textarea panel (AppKit Text Field) ── */
+.textarea-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  max-height: 0;
+  opacity: 0;
+  transition: max-height .28s cubic-bezier(.4,0,.2,1), opacity .22s ease;
+}
+.textarea-panel.open {
+  max-height: 250px;
+  opacity: 1;
+}
+textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 80px;
+  background: var(--input-bg);
+  border: var(--input-border);
+  border-top: var(--input-border-top);
+  border-radius: 5px;
+  color: var(--text-primary);
+  font-family: 'SF Mono', 'Menlo', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  resize: none;
+  outline: none;
+  transition: box-shadow .1s;
+  box-shadow: var(--input-shadow);
+}
+textarea:focus {
+  box-shadow: var(--focus-ring), var(--input-shadow);
+}
+textarea::placeholder { color: var(--text-tertiary); }
+
+/* ── Layout mode toggle (AppKit Segmented Control) ── */
+.mode-section {
+  flex-shrink: 0;
+  margin-bottom: 4px;
+}
+.mode-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+.mode-seg {
+  display: flex;
+  background: var(--track-bg);
+  border-radius: 6px;
+  padding: 2px;
+  box-shadow: var(--track-shadow);
+}
+.mode-pill {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all .1s;
+}
+.mode-pill:hover { color: var(--text-primary); }
+.mode-pill.active {
+  background: var(--thumb-bg);
+  color: var(--text-primary);
+  box-shadow: var(--thumb-shadow);
+}
+.mode-pill svg { flex-shrink: 0; }
+
+/* ── Theme Menu ── */
+.theme-menu-btn {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all .1s;
+}
+.theme-menu-btn:hover { background: var(--control-bg-active); color: var(--text-primary); }
+
+.settings-btn {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.settings-btn:hover { background: var(--control-bg-active); }
+
+/* Toggle */
+.toggle-switch {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  background: var(--control-bg);
+  border-radius: 10px;
+  border: 1px solid rgba(128,128,128,0.3);
+  cursor: pointer;
+  transition: background 0.2s;
+  flex-shrink: 0;
+}
+.toggle-switch.on { background: #0d99ff; border-color: transparent; }
+.toggle-switch::after {
+  content: '';
+  position: absolute;
+  top: 1px; left: 1px;
+  width: 14px; height: 14px;
+  background: white;
+  border-radius: 50%;
+  transition: transform 0.2s;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+}
+.toggle-switch.on::after { transform: translateX(14px); }
+
+.modal-option-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.modal-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+  margin-top: 16px;
+}
+.btn-tertiary {
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 6px 12px;
+  border-radius: 6px;
+}
+.btn-tertiary:hover { color: var(--text-primary); background: var(--control-bg-active); }
+
+.theme-dropdown {
+  position: absolute;
+  top: 42px;
+  right: 12px;
+  background: var(--window-bg);
+  border: var(--control-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  z-index: 100;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: all .15s ease;
+}
+.theme-dropdown.open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+.theme-option {
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 6px 24px 6px 12px;
+  text-align: left;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.theme-option:hover { background: var(--primary-bg); color: #fff; }
+.theme-option svg { width: 12px; height: 12px; opacity: 0; }
+.theme-option.selected svg { opacity: 1; }
+
+/* ── Preview ── */
+.preview-section { flex-shrink: 0; }
+.preview-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+.preview-box {
+  background: var(--input-bg);
+  border: var(--input-border);
+  border-top: var(--input-border-top);
+  border-radius: 5px;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-height: 34px;
+  max-height: 84px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: var(--input-shadow);
+}
+.preview-box::-webkit-scrollbar { width: 4px; }
+.preview-box::-webkit-scrollbar-track { background: transparent; }
+.preview-box::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 4px; }
+.preview-item { display: flex; align-items: center; gap: 8px; color: var(--text-primary); }
+.preview-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: #34c759;
+  flex-shrink: 0;
+}
+.preview-empty { color: var(--text-tertiary); }
+
+/* ── Progress ── */
+.progress-wrap {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity .2s;
+}
+.progress-wrap.visible { visibility: visible; opacity: 1; }
+.progress-track {
+  width: 100%; height: 3px;
+  background: var(--s2);
+  border-radius: 99px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%; width: 0%;
+  background: var(--ac);
+  border-radius: 99px;
+  transition: width .35s cubic-bezier(.4,0,.2,1), background .3s;
+}
+.progress-fill.indeterminate {
+  width: 38%;
+  animation: indeterminate 1.1s ease-in-out infinite;
+}
+.progress-fill.done    { background: var(--gn); width: 100%; transition: width .1s, background .3s; }
+.progress-fill.errored { background: var(--re); width: 100%; transition: width .1s, background .3s; }
+@keyframes indeterminate {
+  0%   { transform: translateX(-130%); }
+  100% { transform: translateX(330%);  }
+}
+.progress-label {
+  font-size: 10.5px;
+  color: var(--t3);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Import button (AppKit Default Push Button) ── */
+.import-btn {
+  width: 100%;
+  background: var(--primary-bg);
+  border: var(--primary-border);
+  border-radius: 6px;
+  color: white;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: var(--primary-shadow);
+  height: 28px; /* AppKit standard button height */
+  outline: none;
+}
+.import-btn:active { background: var(--primary-bg-active); }
+.import-btn:focus-visible {
+  box-shadow: var(--focus-ring), var(--primary-shadow);
+}
+.import-btn:disabled {
+  opacity: 0.5;
+  background: var(--control-bg);
+  border: var(--control-border);
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+  box-shadow: var(--control-shadow);
+}
+
+/* ── Success modal (AppKit Alert style) ── */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  animation: fade-in .1s ease;
+}
+.modal-overlay[hidden] { display: none; }
+
+.modal-card {
+  background: rgba(30, 30, 30, 0.95);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 10px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.1) inset;
+  min-width: 220px;
+}
+.modal-check {
+  width: 40px; height: 40px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  color: #34c759;
+}
+.modal-check svg { width: 24px; height: 24px; }
+.modal-title { font-size: 13px; font-weight: 600; color: var(--text-primary); margin-top: -4px; }
+.modal-sub { font-size: 11px; color: var(--text-secondary); text-align: center; margin-bottom: 8px; }
+.modal-ok {
+  width: 100%;
+  background: var(--primary-bg);
+  border: var(--primary-border);
+  border-radius: 6px;
+  color: white;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: var(--primary-shadow);
+  height: 28px;
+}
+.modal-ok:active { background: var(--primary-bg-active); }
+</style>
+</head>
+<body>
+
+<!-- Options Modal -->
+<div id="options-modal" class="modal-overlay" hidden>
+  <div class="modal-card" style="width: 260px; align-items: stretch; background: var(--window-bg);">
+    <div style="font-weight: 600; font-size: 14px; margin-bottom: 4px; color: var(--text-primary);">Import options</div>
+    
+    <div class="modal-section-title" style="margin-top: 8px;">Options</div>
+    <div class="modal-option-row" id="row-opt-auto">
+      <div class="toggle-switch on" id="tog-auto"></div>
+      Use Autolayout
+    </div>
+    
+    <div class="modal-section-title">Enhancements</div>
+    <div class="modal-option-row">
+      <div class="toggle-switch" id="tog-hyper"></div>
+      Add hyperlinks
+    </div>
+    <div class="modal-option-row" id="row-opt-names">
+      <div class="toggle-switch on" id="tog-names"></div>
+      HTML layer names
+    </div>
+    
+    <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
+      <button class="btn-tertiary" id="opt-cancel">Cancel</button>
+      <button class="modal-ok" id="opt-proceed" style="width: auto; padding: 0 16px; background: #0d99ff; border: none;">Proceed</button>
+    </div>
+  </div>
+</div>
+
+<!-- Success modal -->
+<div id="success-modal" class="modal-overlay" hidden>
+  <div class="modal-card">
+    <div class="modal-check">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="20 6 9 17 4 12"/>
+      </svg>
+    </div>
+    <div class="modal-title">Concluído</div>
+    <div class="modal-sub" id="modal-sub">Frames importados com sucesso.</div>
+    <button class="modal-ok" id="modal-ok">OK</button>
+  </div>
+</div>
+
+<!-- Fixed Top Glass Bar -->
+<div class="glass-topbar">
+  <button class="settings-btn" id="settings-btn" title="Opções de Importação">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+  </button>
+  <div class="mode-section" style="width: 100%; max-width: 280px; margin-bottom: 0;">
+    <div class="mode-seg" role="tablist">
+      <button type="button" class="mode-pill active" id="mode-pixel" role="tab" aria-selected="true" title="Posiciona cada elemento por x/y exato — máxima fidelidade visual.">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        Fiel ao pixel
+      </button>
+      <button type="button" class="mode-pill" id="mode-auto" role="tab" aria-selected="false" title="Converte flex/grid em Auto Layout — frames editáveis que se reflowam.">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+        Auto Layout
+      </button>
+    </div>
+  </div>
+  
+  <button class="theme-menu-btn" id="theme-btn" title="Aparência">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+  </button>
+</div>
+
+<div class="theme-dropdown" id="theme-dropdown">
+  <button class="theme-option selected" data-theme-val="auto">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+    Sistema (Auto)
+  </button>
+  <button class="theme-option" data-theme-val="light">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+    Modo Claro
+  </button>
+  <button class="theme-option" data-theme-val="dark">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+    Modo Escuro
+  </button>
+</div>
+
+<!-- Scrollable Content -->
+<div class="scroll-content">
+  <!-- Action cards -->
+  <div class="action-cards">
+    <label class="action-card" for="file-input" id="card-file">
+      <div class="ac-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+      </div>
+      <span class="ac-label">Carregar<br>arquivo HTML</span>
+    </label>
+    <button class="action-card" id="card-paste">
+      <div class="ac-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="16 18 22 12 16 6"/>
+          <polyline points="8 6 2 12 8 18"/>
+        </svg>
+      </div>
+      <span class="ac-label">Colar<br>código HTML</span>
+    </button>
+    <input type="file" id="file-input" accept=".html,.htm">
+  </div>
+
+  <!-- Textarea (collapsed by default) -->
+  <div class="textarea-panel" id="textarea-panel">
+    <div style="font-size: 11px; font-weight: 500; color: rgba(0,0,0,0.5); margin-bottom: 4px;">HTML</div>
+    <textarea id="html-input" placeholder="Cole o HTML aqui." spellcheck="false"></textarea>
+  </div>
+
+  <!-- Frames preview -->
+  <div class="preview-section">
+    <div class="preview-label">Frames detectados</div>
+    <div class="preview-box" id="preview">
+      <span class="preview-empty">Aguardando HTML…</span>
+    </div>
+  </div>
+</div>
+
+<!-- Fixed Bottom Glass Bar -->
+<div class="glass-bottombar">
+  <!-- Progress -->
+  <div class="progress-wrap" id="progress-wrap">
+    <div class="progress-track">
+      <div class="progress-fill" id="progress-fill"></div>
+    </div>
+    <div class="progress-label" id="progress-label"></div>
+  </div>
+
+  <!-- Import button -->
+  <div style="display: flex; gap: 8px; width: 100%;">
+    <button class="import-btn" id="preview-btn" style="flex: 1; min-width: 0; background: var(--control-bg); color: var(--text-primary); border: var(--control-border); box-shadow: var(--control-shadow);" disabled>Prévia</button>
+    <button class="import-btn" id="import-btn" style="flex: 1; min-width: 0;" disabled>Iniciar</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THEME MANAGEMENT
+// ═══════════════════════════════════════════════════════════════════════════
+const themeBtn = document.getElementById('theme-btn');
+const themeDropdown = document.getElementById('theme-dropdown');
+const themeOptions = document.querySelectorAll('.theme-option');
+
+let currentTheme = 'auto';
+try { currentTheme = localStorage.getItem('easyhtml-theme') || 'auto'; } catch (e) {}
+
+function applyTheme(theme) {
+  if (theme === 'auto') {
+    document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.setAttribute('data-theme', theme);
+  }
+  themeOptions.forEach(opt => {
+    opt.classList.toggle('selected', opt.dataset.themeVal === theme);
+  });
+  try { localStorage.setItem('easyhtml-theme', theme); } catch (e) {}
+}
+applyTheme(currentTheme);
+
+themeBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  themeDropdown.classList.toggle('open');
+});
+
+document.addEventListener('click', (e) => {
+  if (!themeDropdown.contains(e.target) && e.target !== themeBtn) {
+    themeDropdown.classList.remove('open');
+  }
+});
+
+themeOptions.forEach(opt => {
+  opt.addEventListener('click', () => {
+    applyTheme(opt.dataset.themeVal);
+    themeDropdown.classList.remove('open');
+  });
+});
+
+// ============================================================================
+// easyHTML · ui.html runtime v4.0
+// ----------------------------------------------------------------------------
+// Runs in the plugin UI iframe (has DOM / browser APIs).
+//
+// Pipeline:
+//   1. user pastes HTML → textarea
+//   2. runParse()       → parseHTML(html)
+//   3. parseHTML:
+//      a. renderAndExtract — injects html into an iframe with srcdoc
+//      b. waits for fonts + Tailwind CDN + layout to settle
+//      c. walks the DOM tree with getComputedStyle + getBoundingClientRect
+//      d. produces a pure-JSON IR tree (see docs at bottom of file)
+//   4. postProcessImageNodes — async fetches image bytes
+//   5. preview updates → user clicks Importar
+//   6. parent.postMessage(IR) → code.js builds Figma nodes
+//
+// All geometric truth comes from getComputedStyle — class names and inline
+// style attributes are never parsed directly.
+// ============================================================================
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 1 — IFRAME STYLE RESOLVER
+//
+// When HTML is rendered inside an srcdoc iframe, getComputedStyle and
+// document.createRange must resolve against the iframe's window/document,
+// not the plugin UI's. _GCS and _CDOC are rebound by renderAndExtract() to
+// point to the iframe's CSSOM; resetting to document defaults happens when
+// parseHTML finishes (finally block).
+// ═══════════════════════════════════════════════════════════════════════════
+
+let _GCS  = function(el, pseudo) { return getComputedStyle(el, pseudo || undefined); };
+let _CDOC = document;
+
+// Import fidelity mode.
+//   true  → every frame is emitted as `{ layout: 'block' }`, children are
+//           positioned absolutely by their measured x/y. Maximum visual
+//           fidelity; matches html.to.design's approach. No Auto Layout.
+//   false → flex / grid / table are converted to Figma Auto Layout so the
+//           frames remain editable and reflow on resize.
+// Bound to the segmented control in SECTION 22.
+let PIXEL_PERFECT = true;
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 2 — PROGRESS INDICATOR
+// ═══════════════════════════════════════════════════════════════════════════
+
+const progressWrap  = document.getElementById('progress-wrap');
+const progressFill  = document.getElementById('progress-fill');
+const progressLabel = document.getElementById('progress-label');
+let   _autohide;
+
+/**
+ * Updates the progress bar UI. States: idle | indeterminate | progress | done | error.
+ * @param {string} state
+ * @param {string} [label]
+ * @param {number} [pct] - 0..100, only meaningful for state='progress'
+ */
+function setProgress(state, label, pct) {
+  clearTimeout(_autohide);
+  progressFill.classList.remove('indeterminate', 'done', 'errored');
+
+  if (state === 'idle') {
+    progressWrap.classList.remove('visible');
+    progressFill.style.width = '0%';
+    progressLabel.textContent = '';
+    return;
+  }
+
+  progressWrap.classList.add('visible');
+  progressLabel.textContent = label || '';
+
+  if (state === 'indeterminate') {
+    progressFill.classList.add('indeterminate');
+    progressFill.style.width = '';
+  } else if (state === 'progress') {
+    progressFill.style.width = Math.round(pct || 0) + '%';
+  } else if (state === 'done') {
+    progressFill.classList.add('done');
+    _autohide = setTimeout(() => setProgress('idle'), 2500);
+  } else if (state === 'error') {
+    progressFill.classList.add('errored');
+    _autohide = setTimeout(() => setProgress('idle'), 3500);
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 3 — COLOR PARSING
+//
+// getComputedStyle always returns colors in rgb() or rgba() form, so rgb/rgba
+// parsing is the primary path. The hex / hsl / named-color paths exist for
+// defensive robustness when this function is fed directly from inline style
+// attributes or CSS custom properties that may not have been normalized.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Subset of CSS named colors (the common ones — covers ~99% of real-world use). */
+const NAMED_COLORS = {
+  transparent: { r: 0, g: 0, b: 0, a: 0 },
+  black:       { r: 0, g: 0, b: 0, a: 1 },
+  white:       { r: 1, g: 1, b: 1, a: 1 },
+  red:         { r: 1, g: 0, b: 0, a: 1 },
+  green:       { r: 0, g: 0.5019607843137255, b: 0, a: 1 },
+  blue:        { r: 0, g: 0, b: 1, a: 1 },
+  yellow:      { r: 1, g: 1, b: 0, a: 1 },
+  cyan:        { r: 0, g: 1, b: 1, a: 1 },
+  magenta:     { r: 1, g: 0, b: 1, a: 1 },
+  gray:        { r: 0.5019607843137255, g: 0.5019607843137255, b: 0.5019607843137255, a: 1 },
+  grey:        { r: 0.5019607843137255, g: 0.5019607843137255, b: 0.5019607843137255, a: 1 },
+  silver:      { r: 0.7529411764705882, g: 0.7529411764705882, b: 0.7529411764705882, a: 1 },
+};
+
+/** Converts a hex string ('#fff', '#ffffff', '#ffffffff') to normalized RGBA. */
+function parseHex(hex) {
+  let h = hex.replace('#', '');
+  if (h.length === 3) h = h.split('').map(c => c + c).join('');
+  if (h.length === 4) h = h.split('').map(c => c + c).join('');
+  if (h.length !== 6 && h.length !== 8) return null;
+  const r = parseInt(h.substring(0, 2), 16);
+  const g = parseInt(h.substring(2, 4), 16);
+  const b = parseInt(h.substring(4, 6), 16);
+  const a = h.length === 8 ? parseInt(h.substring(6, 8), 16) / 255 : 1;
+  if (isNaN(r) || isNaN(g) || isNaN(b) || isNaN(a)) return null;
+  return { r: r / 255, g: g / 255, b: b / 255, a };
+}
+
+/** Converts HSL to RGB in 0..1. Handles hsl() and hsla() shorthand. */
+function hslToRgb(h, s, l) {
+  h = ((h % 360) + 360) % 360;
+  s = Math.max(0, Math.min(100, s)) / 100;
+  l = Math.max(0, Math.min(100, l)) / 100;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60)       { r = c; g = x; }
+  else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; }
+  else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; }
+  else              { r = c; b = x; }
+  return { r: r + m, g: g + m, b: b + m };
+}
+
+/**
+ * Parses any CSS color value → normalized { r, g, b, a } or null.
+ * Supported formats:
+ *   - 'transparent' / 'none' → null (semantic: "no paint", not "black transparent")
+ *   - named colors (black, white, red, …) → lookup
+ *   - #abc / #aabbcc / #aabbccdd
+ *   - rgb(r, g, b) / rgba(r, g, b, a)
+ *   - rgb(r g b / a) / rgba(r g b / a)  [modern CSS4 space-separated syntax]
+ *   - hsl(h, s%, l%) / hsla(h, s%, l%, a)
+ *
+ * @param {string} css
+ * @param {boolean} [allowZeroAlpha=false]
+ * @returns {{r:number, g:number, b:number, a:number}|null}
+ */
+const _colorCache = new Map();
+function parseColor(css, allowZeroAlpha) {
+  if (!css || typeof css !== 'string') return null;
+  const c = css.trim().toLowerCase();
+  const cacheKey = c + '_' + !!allowZeroAlpha;
+  if (_colorCache.has(cacheKey)) return _colorCache.get(cacheKey);
+
+  let result = null;
+  if (c === 'transparent' || c === 'none') { result = allowZeroAlpha ? { r: 0, g: 0, b: 0, a: 0 } : null; }
+  else if (c === 'currentcolor' || c === 'inherit') { result = null; }
+  else if (NAMED_COLORS[c]) {
+    const nc = NAMED_COLORS[c];
+    result = (!allowZeroAlpha && nc.a < 0.005) ? null : nc;
+  }
+  else if (c.charAt(0) === '#') {
+    const hex = parseHex(c);
+    result = (hex && (allowZeroAlpha || hex.a >= 0.005)) ? hex : null;
+  }
+  else {
+    let m = c.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/);
+    if (!m) m = c.match(/^rgba?\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)$/);
+    if (m) {
+      const a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+      if (allowZeroAlpha || a >= 0.005) result = { r: parseInt(m[1], 10)/255, g: parseInt(m[2], 10)/255, b: parseInt(m[3], 10)/255, a };
+    } else {
+      m = c.match(/^hsla?\(\s*(-?[\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%(?:\s*,\s*([\d.]+))?\s*\)$/);
+      if (!m) m = c.match(/^hsla?\(\s*(-?[\d.]+)\s+([\d.]+)%\s+([\d.]+)%(?:\s*\/\s*([\d.]+))?\s*\)$/);
+      if (m) {
+        const a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+        if (allowZeroAlpha || a >= 0.005) {
+          const rgb = hslToRgb(parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]));
+          result = { r: rgb.r, g: rgb.g, b: rgb.b, a };
+        }
+      }
+    }
+  }
+  _colorCache.set(cacheKey, result);
+  return result;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 4 — CSS VALUE HELPERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Parse a CSS pixel value, returning `fallback` on NaN/empty. */
+function parsePx(value, fallback) {
+  const n = parseFloat(value);
+  return isNaN(n) ? (fallback || 0) : n;
+}
+
+/**
+ * Returns 0 for '0px' / 'auto' / 'none' (min), or MAX_SENTINEL for 'none' (max).
+ * Used for min-width / max-width parsing where 'none' means "no constraint".
+ */
+function parseDimConstraint(v, isMax) {
+  const MAX_SENTINEL = 1e9;
+  const n = parseFloat(v);
+  if (isNaN(n) || n < 0) return isMax ? MAX_SENTINEL : 0;
+  return n;
+}
+
+/** [top, right, bottom, left] in pixels. */
+function parsePadding(cs) {
+  return [
+    parsePx(cs.paddingTop),
+    parsePx(cs.paddingRight),
+    parsePx(cs.paddingBottom),
+    parsePx(cs.paddingLeft),
+  ];
+}
+
+/** { col, row } gap in pixels. */
+function parseGap(cs) {
+  return { col: parsePx(cs.columnGap), row: parsePx(cs.rowGap) };
+}
+
+/** Four corner radii in pixels. */
+function parseBorderRadius(cs) {
+  return {
+    tl: parsePx(cs.borderTopLeftRadius),
+    tr: parsePx(cs.borderTopRightRadius),
+    br: parsePx(cs.borderBottomRightRadius),
+    bl: parsePx(cs.borderBottomLeftRadius),
+  };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 5 — BORDER PARSING
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Returns per-side border data for code.js to apply as strokes.
+ * Each active side: { width, color }; inactive sides: null.
+ * Returns null if all four sides are inactive.
+ * @param {CSSStyleDeclaration} cs
+ * @returns {object|null}
+ */
+function parseBorder(cs) {
+  function side(widthStr, colorStr, styleStr) {
+    const w = parsePx(widthStr);
+    if (w < 0.5 || styleStr === 'none') return null;
+    const color = parseColor(colorStr);
+    return color ? { width: w, color } : null;
+  }
+  const b = {
+    top:    side(cs.borderTopWidth,    cs.borderTopColor,    cs.borderTopStyle),
+    right:  side(cs.borderRightWidth,  cs.borderRightColor,  cs.borderRightStyle),
+    bottom: side(cs.borderBottomWidth, cs.borderBottomColor, cs.borderBottomStyle),
+    left:   side(cs.borderLeftWidth,   cs.borderLeftColor,   cs.borderLeftStyle),
+  };
+  return (b.top || b.right || b.bottom || b.left) ? b : null;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 6 — BOX SHADOW PARSING
+//
+// CSS: `box-shadow: <inset?> <x> <y> <blur> <spread> <color>[, …]`
+// Returns an array of shadows (empty if 'none') so code.js can create multiple
+// DropShadow/InnerShadow effects in a single call.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Splits comma-separated shadow declarations, respecting parentheses.
+ * 'rgba(0,0,0,.5) 0 2px 4px, rgb(0,0,0) 0 4px 8px' → ['rgba(0,0,0,.5) 0 2px 4px', 'rgb(0,0,0) 0 4px 8px']
+ * @private
+ */
+function splitTopLevelCommas(str) {
+  const out = [];
+  let depth = 0, buf = '';
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charAt(i);
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    else if (ch === ',' && depth === 0) {
+      out.push(buf.trim());
+      buf = '';
+      continue;
+    }
+    buf += ch;
+  }
+  if (buf.trim()) out.push(buf.trim());
+  return out;
+}
+
+/**
+ * Parses one box-shadow segment into an IR shadow.
+ * @private
+ */
+function parseOneShadow(segment) {
+  const inset = /\binset\b/i.test(segment);
+  // Color regex: match rgba()/hsla()/hex/named. Named-color branch excludes
+  // CSS keywords (inset, none, inheritance) so `inset 2px 2px #000` doesn't
+  // match 'inset' as the color and drop the shadow. \b anchors prevent
+  // matching partial words (e.g. 'nset' from inside 'inset').
+  const colorM = segment.match(/(rgba?\([^)]+\)|hsla?\([^)]+\)|#[0-9a-fA-F]{3,8}|\b(?!(?:inset|none|initial|inherit|unset|revert)\b)[a-z]{3,}\b)/i);
+  if (!colorM) return null;
+
+  // Extract the color via parseColor (supports rgb, hex, named).
+  const color = parseColor(colorM[0]);
+  if (!color) return null;
+
+  // Strip 'inset' and the color string, leaving just the numeric values.
+  const clean = segment
+    .replace(/\binset\b/gi, '')
+    .replace(colorM[0], '')
+    .trim();
+  const nums = clean.match(/-?[\d.]+(?=px|$|\s)/g) || [];
+
+  return {
+    type:   inset ? 'INNER_SHADOW' : 'DROP_SHADOW',
+    x:      parsePx(nums[0]),
+    y:      parsePx(nums[1]),
+    blur:   parsePx(nums[2]),
+    spread: parsePx(nums[3]),
+    color,
+  };
+}
+
+/**
+ * Parses box-shadow CSS. Always returns an array (possibly empty).
+ * @param {string} css
+ * @returns {object[]}
+ */
+function parseBoxShadows(css) {
+  if (!css || css === 'none') return [];
+  const segments = splitTopLevelCommas(css);
+  const shadows = [];
+  for (const seg of segments) {
+    const s = parseOneShadow(seg);
+    if (s) shadows.push(s);
+  }
+  return shadows;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 7 — FILTER & BACKDROP-FILTER PARSING
+//
+// Extracts blur() and drop-shadow() from filter / backdrop-filter CSS.
+// brightness, contrast, hue-rotate, saturate are visual-only and ignored
+// (Figma has no equivalent properties).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** @returns {number} blur radius in px, or 0 if filter has no blur */
+function parseFilterBlur(css) {
+  if (!css || css === 'none') return 0;
+  // Strip drop-shadow(...) calls first (they may contain their own blur
+  // sub-argument). Use balanced-paren removal to handle rgba() inside them.
+  let stripped = '';
+  let i = 0;
+  while (i < css.length) {
+    const idx = css.toLowerCase().indexOf('drop-shadow(', i);
+    if (idx === -1) { stripped += css.slice(i); break; }
+    stripped += css.slice(i, idx);
+    let depth = 0, j = idx + 'drop-shadow('.length - 1;
+    while (j < css.length) {
+      if (css[j] === '(') depth++;
+      else if (css[j] === ')') { depth--; if (depth === 0) break; }
+      j++;
+    }
+    i = j + 1;
+  }
+  const m = stripped.match(/\bblur\(\s*([\d.]+)px\s*\)/);
+  return m ? parseFloat(m[1]) : 0;
+}
+
+/**
+ * Parses `filter: drop-shadow(x y blur [color])` into shadow descriptors.
+ * Returns an array of shadow objects (same shape as box-shadow parser output)
+ * so applyEffects can merge them with box-shadow effects.
+ * Note: CSS filter drop-shadow has no spread radius and no inset keyword.
+ * @param {string} css - computed filter value
+ * @returns {object[]}
+ */
+function parseFilterDropShadows(css) {
+  if (!css || css === 'none') return [];
+  const shadows = [];
+  // BUG FIX: [^)]+ stops at the first ')' — which is INSIDE rgb()/rgba().
+  // Use a balanced-parentheses extractor instead.
+  // Walk through the string manually to find each drop-shadow(…) call.
+  let i = 0;
+  while (i < css.length) {
+    const idx = css.toLowerCase().indexOf('drop-shadow(', i);
+    if (idx === -1) break;
+    // Walk forward to find the matching closing ')'.
+    let depth = 0, j = idx + 'drop-shadow('.length - 1;
+    while (j < css.length) {
+      if (css[j] === '(') depth++;
+      else if (css[j] === ')') {
+        depth--;
+        if (depth === 0) break;
+      }
+      j++;
+    }
+    const inner = css.slice(idx + 'drop-shadow('.length, j).trim();
+    i = j + 1;
+
+    // Extract length values (px or unitless 0) for x, y, blur.
+    const lenRe  = /([-\d.]+px|(?<![a-z])0(?![a-z%]))/gi;
+    const lengths = [];
+    let lt;
+    while ((lt = lenRe.exec(inner)) !== null) lengths.push(parseFloat(lt[1]));
+    // Color: strip all length tokens to isolate the color part.
+    const colorStr = inner.replace(/([-\d.]+px|(?<![a-z])0(?![a-z%]))/gi, '').trim();
+    const color = parseColor(colorStr) || { r: 0, g: 0, b: 0, a: 0.5 };
+    if (lengths.length >= 2) {
+      shadows.push({
+        type:   'DROP_SHADOW',
+        x:      lengths[0] || 0,
+        y:      lengths[1] || 0,
+        blur:   lengths[2] || 0,
+        spread: 0,
+        color,
+      });
+    }
+  }
+  return shadows;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 8 — TRANSFORM PARSING
+//
+// CSS `transform` resolves to a `matrix(a, b, c, d, tx, ty)` or
+// `matrix3d(...)` value via getComputedStyle. We extract:
+//   - rotation (2D): atan2(b, a) * 180/π
+//   - scale: sqrt(a² + b²) for X, sqrt(c² + d²) for Y
+// skew is ignored (Figma has no direct skew property).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Extracts rotation (degrees) from a 2D transform matrix.
+ * Returns null for 'none' or non-rotation transforms.
+ * @param {string} transformStr
+ * @returns {{rotation:number, scaleX:number, scaleY:number}|null}
+ */
+function extractCSSTransform(transformStr) {
+  if (!transformStr || transformStr === 'none') return null;
+  const m = transformStr.match(/matrix\(\s*([-\d.e]+)\s*,\s*([-\d.e]+)\s*,\s*([-\d.e]+)\s*,\s*([-\d.e]+)/);
+  if (!m) return null;
+  const a = parseFloat(m[1]);  // cos(θ)
+  const b = parseFloat(m[2]);  // sin(θ)
+  const c = parseFloat(m[3]);
+  const d = parseFloat(m[4]);
+  const deg = Math.atan2(b, a) * (180 / Math.PI);
+  const scaleX = Math.sqrt(a * a + b * b);
+  const scaleY = Math.sqrt(c * c + d * d);
+  return {
+    rotation: Math.round(deg * 100) / 100,
+    scaleX,
+    scaleY,
+  };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 9 — GRADIENT & BACKGROUND LAYER PARSING
+//
+// CSS backgroundImage can contain multiple comma-separated layers:
+//   background: url(hero.jpg), linear-gradient(#000, transparent);
+// getComputedStyle returns these as a single string. We split into layers,
+// then classify each as url(), linear-gradient, radial-gradient, or conic.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Splits a backgroundImage string into individual layers, respecting nested
+ * parentheses (so commas inside rgb()/rgba() don't trigger a split).
+ * @param {string} bgImage
+ * @returns {string[]}
+ */
+function splitBackgroundLayers(bgImage) {
+  if (!bgImage || bgImage === 'none') return [];
+  const layers = [];
+  let depth = 0, current = '';
+  for (let i = 0; i < bgImage.length; i++) {
+    const ch = bgImage[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    // Split on top-level commas only when outside all gradient/url parens.
+    // A top-level comma is one at depth 0 that separates layers, e.g.:
+    //   url(...), linear-gradient(rgb(0,0,0), rgb(1,1,1))
+    //                            ^depth1       ^depth1
+    // vs the comma between the url and the gradient: depth 0 → split.
+    if (ch === ',' && depth === 0) {
+      layers.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) layers.push(current.trim());
+  return layers;
+}
+/**
+ * Converts a CSS direction keyword ('to top', 'to bottom right', …) to degrees.
+ * @private
+ */
+function directionToAngle(d) {
+  switch (d.trim()) {
+    case 'top':          return 0;
+    case 'bottom':       return 180;
+    case 'right':        return 90;
+    case 'left':         return 270;
+    case 'top right':    return 45;
+    case 'bottom right': return 135;
+    case 'bottom left':  return 225;
+    case 'top left':     return 315;
+    default:             return 180;
+  }
+}
+
+/**
+ * Splits 'rgb(r,g,b) 0%, rgb(r,g,b) 100%' into stop parts, respecting parens.
+ * @private
+ */
+function splitGradientStops(inner) {
+  return splitTopLevelCommas(inner).map(s => s.trim());
+}
+
+/**
+ * Parses a single gradient stop: 'rgb(r,g,b) 45%' → { position, color }.
+ * @private
+ */
+function parseGradientStop(part, defaultPos) {
+  // Match a trailing percentage or pixel/length value. We extract % for position,
+  // but we must strip ALL lengths so parseColor doesn't choke on "rgba(...) 0px".
+  const lengthMatch = part.match(/\s+([\d.]+)(%|px|em|rem|vw|vh)?\s*$/);
+  const position = (lengthMatch && lengthMatch[2] === '%') 
+    ? parseFloat(lengthMatch[1]) / 100 
+    : defaultPos;
+  
+  const colorStr = lengthMatch 
+    ? part.slice(0, part.lastIndexOf(lengthMatch[0])).trim() 
+    : part;
+    
+  const color = parseColor(colorStr, true); // Allow transparent/zero-alpha for gradient stops
+  return color ? { position, color } : null;
+}
+
+/**
+ * Parses a linear-gradient value: '180deg, rgb(…) 0%, rgb(…) 100%'.
+ * @private
+ */
+function parseLinearGradient(inner) {
+  let angle = 180;
+  let rest  = inner;
+
+  // 'to <direction>' syntax.
+  const dirMatch = rest.match(/^to\s+([a-z ]+?)\s*(?=,)/);
+  if (dirMatch) {
+    angle = directionToAngle(dirMatch[1]);
+    rest  = rest.slice(dirMatch[0].length + 1).trim();
+  } else {
+    // 'Ndeg' syntax.
+    const angMatch = rest.match(/^(-?[\d.]+)deg\s*,\s*/);
+    if (angMatch) {
+      angle = parseFloat(angMatch[1]);
+      rest  = rest.slice(angMatch[0].length);
+    }
+  }
+
+  const parts = splitGradientStops(rest);
+  const stops = [];
+  parts.forEach((part, i) => {
+    const defaultPos = i / Math.max(parts.length - 1, 1);
+    const stop = parseGradientStop(part, defaultPos);
+    if (stop) stops.push(stop);
+  });
+
+  return stops.length >= 2 ? { kind: 'linear', angle, stops } : null;
+}
+
+/**
+ * Parses a radial-gradient value: 'circle at center, rgb(…), rgb(…)'.
+ * Shape/position metadata is stripped; only color stops are preserved.
+ * @private
+ */
+function parseRadialGradient(inner) {
+  let rest = inner.trim();
+
+  // Extract center position: "at X% Y%".
+  // CSS default when omitted is "at 50% 50%" (true centre of the element).
+  // CSS "at X% Y%" provides the center relative to the element. We only
+  // handle percentage-based positions here. Pixel-based positions would need
+  // the element's dimensions to convert to a ratio — not available in this
+  // pure string parser. They fall back to the default center (50% 50%).
+  let cx = 0.5, cy = 0.5;
+  const atMatch = rest.match(/\bat\s+([\d.]+)%\s+([\d.]+)%/i);
+  if (atMatch) {
+    cx = parseFloat(atMatch[1]) / 100;
+    cy = parseFloat(atMatch[2]) / 100;
+  }
+
+  // Extract ellipse/circle size expressed as percentages: "65% 55%" or "circle 50%".
+  // In CSS, these are the semi-axis lengths as a fraction of the element dimension.
+  let rx = 0.5, ry = 0.5;
+  const sizeMatch = rest.match(/^(?:ellipse\s+)?([\d.]+)%\s+([\d.]+)%/i);
+  if (sizeMatch) {
+    rx = parseFloat(sizeMatch[1]) / 100;
+    ry = parseFloat(sizeMatch[2]) / 100;
+  } else {
+    const circleSingle = rest.match(/^(?:circle\s+)([\d.]+)%/i);
+    if (circleSingle) rx = ry = parseFloat(circleSingle[1]) / 100;
+  }
+
+  // Strip the optional shape/size/position prefix up to the first comma.
+  // Heuristic: if the first part before the first top-level comma doesn't
+  // contain a color (rgb/rgba/hex/hsl/named), treat it as a prefix.
+  const firstComma = (() => {
+    let depth = 0;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '(') depth++;
+      else if (rest[i] === ')') depth--;
+      else if (rest[i] === ',' && depth === 0) return i;
+    }
+    return -1;
+  })();
+
+  if (firstComma > 0) {
+    const prefix = rest.slice(0, firstComma).trim();
+    if (!/rgb|hsl|#|rgba|hsla/i.test(prefix) && !parseColor(prefix)) {
+      rest = rest.slice(firstComma + 1).trim();
+    }
+  }
+
+  const parts = splitGradientStops(rest);
+  const stops = [];
+  parts.forEach((part, i) => {
+    const defaultPos = i / Math.max(parts.length - 1, 1);
+    const stop = parseGradientStop(part, defaultPos);
+    if (stop) stops.push(stop);
+  });
+
+  return stops.length >= 2 ? { kind: 'radial', angle: 0, stops, cx, cy, rx, ry } : null;
+}
+
+/**
+ * Extracts gradient data from a single backgroundImage layer string.
+ * Linear → { kind:'linear', angle, stops }
+ * Radial → { kind:'radial', stops }
+ * Conic  → fallback to linear using the color stops (Figma has no conic)
+ * Non-gradient / url() / none → null
+ * @param {string} layer - a single background layer (NOT the full composite)
+ * @returns {object|null}
+ */
+function extractGradientFromLayer(layer) {
+  if (!layer) return null;
+
+  const lg = layer.match(/linear-gradient\((.+)\)/);
+  if (lg)   return parseLinearGradient(lg[1]);
+
+  const rg = layer.match(/radial-gradient\((.+)\)/);
+  if (rg)   return parseRadialGradient(rg[1]);
+
+  const cg = layer.match(/conic-gradient\((.+)\)/);
+  if (cg) {
+    // Conic gradients have no Figma equivalent. Approximate with a linear
+    // gradient using the same color stops. Figma renders this as a sweep
+    // across the element, which at least preserves the color intent.
+    // Strip the optional "from <angle> at <position>" preamble first, then
+    // extract color+position stops (positions may be deg, turn, or %).
+    const inner = cg[1].trim();
+    // Strip "from Xdeg" or "from Xturn" and "at X% Y%" preambles.
+    const body  = inner
+      .replace(/^from\s+[\w.]+(\s+at\s+[^,]+)?[,\s]+/i, '')
+      .replace(/^at\s+[^,]+,\s*/i, '');
+    // Split stops respecting nested parens.
+    const rawParts = splitBackgroundLayers(body);
+    const stops = rawParts.map((part, i) => {
+      // Strip trailing deg/turn/% position to get the color.
+      const posMatch = part.match(/(\s+[\d.]+(?:deg|turn|%))$/i);
+      let pos = i / Math.max(rawParts.length - 1, 1);
+      let colorStr = part;
+      if (posMatch) {
+        const posToken = posMatch[1].trim();
+        if (posToken.endsWith('turn')) pos = parseFloat(posToken);
+        else if (posToken.endsWith('deg')) pos = parseFloat(posToken) / 360;
+        else if (posToken.endsWith('%'))   pos = parseFloat(posToken) / 100;
+        colorStr = part.slice(0, part.length - posMatch[0].length).trim();
+      }
+      const color = parseColor(colorStr, true);
+      return color ? { position: Math.max(0, Math.min(1, pos)), color } : null;
+    }).filter(Boolean);
+    if (stops.length >= 2) return { kind: 'linear', angle: 0, stops };
+    return null;
+  }
+
+  return null;
+}
+
+/**
+ * Extracts all gradients from a composite backgroundImage string.
+ * @param {string} bgImage - full CSS backgroundImage value
+ * @returns {object[]} array of gradient objects (may be empty)
+ */
+function extractGradients(bgImage) {
+  const layers = splitBackgroundLayers(bgImage);
+  const gradients = [];
+  for (const layer of layers) {
+    const g = extractGradientFromLayer(layer);
+    if (g) gradients.push(g);
+  }
+  return gradients;
+}
+
+/** Backward-compatible: returns first gradient or null */
+function extractGradient(bgImage) {
+  const all = extractGradients(bgImage);
+  return all.length ? all[0] : null;
+}
+
+/**
+ * Extracts all raster URLs from a composite backgroundImage string.
+ * @param {string} bgImage
+ * @returns {string[]}
+ */
+function extractBgImageUrls(bgImage) {
+  const layers = splitBackgroundLayers(bgImage);
+  const urls = [];
+  for (const layer of layers) {
+    const m = layer.match(/url\(["']?([^"')]+)["']?\)/);
+    if (m && !layer.match(/gradient/)) urls.push(m[1]);
+  }
+  return urls;
+}
+
+/** Backward-compatible: returns first URL or null */
+function extractBgImageUrl(bgImage) {
+  const all = extractBgImageUrls(bgImage);
+  return all.length ? all[0] : null;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 10 — TYPOGRAPHY EXTRACTOR
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Extracts all text styling properties needed to style a Figma text range.
+ * @param {CSSStyleDeclaration} cs
+ * @returns {object}
+ */
+function extractTextStyles(cs) {
+  const fsPx = parsePx(cs.fontSize, 14);
+  const lhPx = parseFloat(cs.lineHeight);
+  const lsPx = parseFloat(cs.letterSpacing);
+
+  let textDecoration = 'none';
+  const td = cs.textDecorationLine || cs.textDecoration || '';
+  if (td.indexOf('underline')    !== -1) textDecoration = 'underline';
+  else if (td.indexOf('line-through') !== -1) textDecoration = 'line-through';
+
+  // BG-CLIP FIX: Detect gradient-text pattern (background-clip: text).
+  // CSS: background-image: linear-gradient(...); -webkit-background-clip: text;
+  //      -webkit-text-fill-color: transparent; color: transparent
+  // getComputedStyle reports color as rgba(0,0,0,0) and webkitBackgroundClip
+  // as 'text'. We extract the gradient and store it so code.js can apply it
+  // as a Figma gradient fill instead of the invisible transparent color.
+  const bgClip = cs.webkitBackgroundClip || cs.backgroundClip || '';
+  const isGradientText = bgClip === 'text'
+    && cs.backgroundImage && cs.backgroundImage !== 'none';
+  const gradientFill = isGradientText
+    ? (extractGradientFromLayer(splitBackgroundLayers(cs.backgroundImage)[0]) || null)
+    : null;
+
+  // For gradient-text, parseColor('rgba(0,0,0,0)') → null is fine; code.js
+  // will use gradientFill instead. For all other cases, use the solid color.
+  const color = gradientFill ? null : parseColor(cs.color);
+
+  return {
+    color,
+    gradientFill,
+    fontSize:      fsPx,
+    fontFamily:    cs.fontFamily.split(',')[0].trim().replace(/['"]/g, ''),
+    fontWeight:    parseInt(cs.fontWeight, 10) || 400,
+    fontStyle:     cs.fontStyle,
+    // T1 FIX: Use absolute PIXELS instead of PERCENT to avoid rounding
+    // errors when multiple ranges have different font sizes sharing the
+    // same computed line-height (e.g. 28px/13px = 215.38% → round = 215%
+    // → Figma: 0.215*13 = 27.95px ≠ 28px, drifts over multiple lines).
+    lineHeight:    (!isNaN(lhPx) && lhPx > 0)
+                     ? { value: Math.round(lhPx * 100) / 100, unit: 'PIXELS' }
+                     : { unit: 'AUTO' },
+    // T5 FIX: null when ~zero so code.js skips the setter entirely,
+    // avoiding interference with Figma's default letter-spacing.
+    letterSpacing: (!isNaN(lsPx) && Math.abs(lsPx) > 0.01)
+                     ? { value: Math.round(lsPx * 100) / 100, unit: 'PIXELS' }
+                     : null,
+    textTransform:  cs.textTransform,
+    textAlign:      cs.textAlign,
+    textDecoration,
+  };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 11 — FRAME STYLES EXTRACTOR
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Extracts every visual property needed to render a frame: fills, strokes,
+ * corners, effects, opacity, clip, rotation.
+ * @param {CSSStyleDeclaration} cs
+ * @returns {object}
+ */
+function extractFrameStyles(cs) {
+  const shadows = parseBoxShadows(cs.boxShadow);
+
+  // Correct opacity: parseFloat returns NaN, not undefined, so ?? fails.
+  const opRaw = parseFloat(cs.opacity);
+  const opacity = isNaN(opRaw) ? 1 : opRaw;
+
+  // Build a unified ordered layers array that preserves CSS stacking order.
+  // CSS: first layer = topmost. Each entry is { type:'gradient'|'image', data|url }.
+  // applyFills in code.js iterates this in reverse (bottom→top) to match Figma's
+  // fills array semantics (index 0 = bottom, last index = top).
+  const bgLayers = splitBackgroundLayers(cs.backgroundImage);
+  const backgroundLayers = bgLayers.map(layer => {
+    const gradient = extractGradientFromLayer(layer);
+    if (gradient) return { type: 'gradient', data: gradient };
+    const m = layer.match(/url\(["']?([^"')]+)["']?\)/);
+    if (m) return { type: 'image', url: m[1], bytes: null };
+    return null;
+  }).filter(Boolean);
+
+  // CSS outline → Figma stroke OUTSIDE (only when border is absent, since Figma
+  // has a single strokeAlign for all strokes on a node).
+  const outlineW = parseFloat(cs.outlineWidth) || 0;
+  const outlineS = cs.outlineStyle;
+  const outlineC = outlineW > 0 && outlineS !== 'none'
+    ? parseColor(cs.outlineColor)
+    : null;
+  const outline = outlineC ? { width: outlineW, color: outlineC } : null;
+
+  return {
+    background:         parseColor(cs.backgroundColor),
+    gradient:           extractGradient(cs.backgroundImage),
+    gradients:          extractGradients(cs.backgroundImage),
+    backgroundImageUrl: extractBgImageUrl(cs.backgroundImage),
+    backgroundImageUrls: extractBgImageUrls(cs.backgroundImage),
+    backgroundLayers,
+    bgScaleMode:        mapBackgroundSizeToScaleMode(cs.backgroundSize, cs.backgroundRepeat),
+    borderRadius:       parseBorderRadius(cs),
+    border:             parseBorder(cs),
+    outline,
+    shadows,                                    // new: array of shadows
+    shadow:             shadows[0] || null,     // legacy: first shadow (back-compat)
+    // FILTER FIX: filter:drop-shadow() is shape-aware (follows alpha channel).
+    // Merge into the shadows array so code.js can apply them as DROP_SHADOW effects.
+    filterShadows:      parseFilterDropShadows(cs.filter || ''),
+    layerBlur:          parseFilterBlur(cs.filter),
+    backgroundBlur:     parseFilterBlur(cs.backdropFilter || cs.webkitBackdropFilter || ''),
+    opacity,
+    overflow:           cs.overflow === 'hidden' || cs.overflowX === 'hidden' || cs.overflowY === 'hidden',
+    cssTransform:       extractCSSTransform(cs.transform),
+    mixBlendMode:       cs.mixBlendMode || 'normal',
+  };
+}
+
+/**
+ * Maps CSS `background-size` + `background-repeat` to Figma scaleMode.
+ * cover → FILL, contain → FIT, repeat → TILE, otherwise FILL.
+ */
+function mapBackgroundSizeToScaleMode(size, repeat) {
+  if (repeat && repeat !== 'no-repeat' && repeat !== 'repeat-x' && repeat !== 'repeat-y') {
+    if (repeat === 'repeat') return 'TILE';
+  }
+  if (!size || size === 'auto') return 'FILL';
+  if (size === 'cover')   return 'FILL';
+  if (size === 'contain') return 'FIT';
+  return 'FILL';
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 12 — LAYOUT EXTRACTOR (flex, grid, table-polyfill, block)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Extracts the CSS layout mode for an element and returns a layout descriptor
+ * suitable for code.js to convert into a Figma Auto Layout.
+ *
+ * Modes:
+ *   flex      → Auto Layout (HORIZONTAL or VERTICAL + gap + alignment)
+ *   grid      → converted to wrap-capable flex when possible
+ *   table-*   → polyfilled to flex (table → column, tr → row, td → column)
+ *   block     → children positioned by absolute x/y
+ *
+ * @param {CSSStyleDeclaration} cs
+ * @param {Element} [el] - the element itself (used to count children for grid wrap)
+ * @returns {object}
+ */
+function extractLayout(cs, el) {
+  const isFlex = cs.display === 'flex' || cs.display === 'inline-flex';
+  const pad    = parsePadding(cs);
+  const minW   = parseDimConstraint(cs.minWidth,  false);
+  const maxW   = parseDimConstraint(cs.maxWidth,  true);
+  const minH   = parseDimConstraint(cs.minHeight, false);
+  const maxH   = parseDimConstraint(cs.maxHeight, true);
+
+  if (isFlex) {
+    const isRow = cs.flexDirection === 'row' || cs.flexDirection === 'row-reverse';
+    const gap   = parseGap(cs);
+    return {
+      layout:    'flex',
+      direction: isRow ? 'row' : 'column',
+      gap:       isRow ? gap.col : gap.row,
+      gapCross:  isRow ? gap.row : gap.col,
+      justify:   cs.justifyContent,
+      align:     cs.alignItems,
+      wrap:      cs.flexWrap === 'wrap',
+      padding:   pad,
+      minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH,
+    };
+  }
+
+  // Table-to-flex polyfill.
+  const d = cs.display;
+  const isTableGroup = d === 'table' || d === 'inline-table'
+    || d === 'table-row-group' || d === 'table-header-group'
+    || d === 'table-footer-group' || d === 'table-caption';
+  const isTr = d === 'table-row';
+  const isTd = d === 'table-cell';
+
+  if (isTableGroup) {
+    return {
+      layout: 'flex', direction: 'column',
+      gap: 0, gapCross: 0,
+      justify: 'flex-start', align: 'stretch',
+      wrap: false, padding: pad,
+      minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH,
+      _isTable: true,
+    };
+  }
+  if (isTr) {
+    return {
+      layout: 'flex', direction: 'row',
+      gap: 0, gapCross: 0,
+      justify: 'flex-start', align: 'stretch',
+      wrap: false, padding: pad,
+      minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH,
+      _isTr: true,
+    };
+  }
+  if (isTd) {
+    return {
+      layout: 'flex', direction: 'column',
+      gap: 0, gapCross: 0,
+      justify: 'flex-start', align: 'flex-start',
+      wrap: false, padding: pad,
+      minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH,
+      _isTd: true,
+    };
+  }
+
+  // Grid: map to wrap-capable flex. getComputedStyle resolves 1fr etc. to pixel
+  // values, so splitting on whitespace gives the actual track count. Wrap is
+  // enabled when child count exceeds a single row of tracks — CSS grid flows
+  // overflow children into new auto-rows, and Figma layoutWrap reproduces that.
+  if (d === 'grid' || d === 'inline-grid') {
+    const flexGrid = extractSimpleGrid(cs, pad, minW, maxW, minH, maxH, el);
+    if (flexGrid) return flexGrid;
+  }
+
+  return { layout: 'block', padding: pad, minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH };
+}
+
+/**
+ * CSS grid → Figma Auto Layout.
+ * Single row of tracks → HORIZONTAL flex.
+ * Single column of tracks → VERTICAL flex.
+ * Multi-track grids with children that overflow the first row → HORIZONTAL flex with wrap.
+ * Children of a grid get FIXED widths from their DOM bbox, so the layout
+ * reproduces the computed grid geometry even though Figma has no grid primitive.
+ * @private
+ */
+function extractSimpleGrid(cs, pad, minW, maxW, minH, maxH, el) {
+  const cols = (cs.gridTemplateColumns || '').trim();
+  const rows = (cs.gridTemplateRows    || '').trim();
+  const gap  = parseGap(cs);
+
+  const colTracks = cols && cols !== 'none' ? cols.split(/\s+/).length : 1;
+  const rowTracks = rows && rows !== 'none' ? rows.split(/\s+/).length : 1;
+
+  // Count visible direct children so we can decide whether children overflow
+  // into multiple rows (grid auto-flow behaviour).
+  let visibleKidsCount = 0;
+  if (el && el.children) {
+    for (const c of el.children) {
+      if (_GCS(c).display !== 'none') visibleKidsCount++;
+    }
+  }
+
+  // Row-major grid: one row of tracks, possibly wrapped into many rows by auto-flow.
+  if (rowTracks === 1 && colTracks >= 1) {
+    const shouldWrap = colTracks > 1 && visibleKidsCount > colTracks;
+    return {
+      layout: 'flex', direction: 'row',
+      gap: gap.col, gapCross: gap.row,
+      justify: cs.justifyContent || 'flex-start',
+      align:   cs.alignItems     || 'stretch',
+      wrap: shouldWrap, padding: pad,
+      minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH,
+    };
+  }
+  // Column-major grid: one column of tracks.
+  if (colTracks === 1 && rowTracks >= 1) {
+    return {
+      layout: 'flex', direction: 'column',
+      gap: gap.row, gapCross: gap.col,
+      justify: cs.justifyContent || 'flex-start',
+      align:   cs.alignItems     || 'stretch',
+      wrap: false, padding: pad,
+      minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH,
+    };
+  }
+
+  // Multi-row multi-column grid with overflow: still try horizontal wrap.
+  if (colTracks > 1 && visibleKidsCount > colTracks) {
+    return {
+      layout: 'flex', direction: 'row',
+      gap: gap.col, gapCross: gap.row,
+      justify: cs.justifyContent || 'flex-start',
+      align:   cs.alignItems     || 'stretch',
+      wrap: true, padding: pad,
+      minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH,
+    };
+  }
+
+  // G1 FIX: Multi-row multi-col grid WITHOUT overflow (children fill the grid
+  // exactly). Previously returned null → fell to absolute positioning. Now maps
+  // to flex+wrap like overflow grids — each child keeps its DOM-measured width,
+  // so the visual grid reconstructs naturally. Covers dashboards, card grids,
+  // pricing tables, feature sections.
+  if (colTracks > 1 && rowTracks > 1) {
+    return {
+      layout: 'flex', direction: 'row',
+      gap: gap.col, gapCross: gap.row,
+      justify: cs.justifyContent || 'flex-start',
+      align:   cs.alignItems     || 'stretch',
+      wrap: true, padding: pad,
+      minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH,
+    };
+  }
+
+  return null;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 13 — FLEX CHILD EXTRACTOR
+//
+// Captures flex-grow, flex-shrink, align-self for a single element so the
+// builder in code.js can compute correct FILL / HUG / FIXED sizing per axis.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Detects implicit stretch — an element that has align-self:auto/normal but
+ * should be treated as FILL on the cross axis.
+ *
+ * Priority:
+ *   1. CSS — read align-items from the parent (deterministic, no geometry).
+ *      'stretch' → always stretch. 'normal' in flex → spec-equivalent to stretch,
+ *      but only when the child has no explicit cross-axis size (otherwise the
+ *      browser applies the size and stretch has no visual effect).
+ *   2. Geometry fallback — used only when align-items is 'normal' AND the child
+ *      has an explicit size that may or may not fill the parent (ambiguous).
+ *      ±4px tolerance avoids false positives from sub-pixel rounding.
+ * @private
+ */
+function detectGeometricStretch(el, alignSelf, rect, parentCs, parentRect) {
+  if (!el || el.nodeType !== 1 || !el.parentElement || !rect) return alignSelf;
+  if (alignSelf !== 'auto' && alignSelf !== 'normal') return alignSelf;
+
+  const pCs   = parentCs || (el.parentElement ? _GCS(el.parentElement) : null);
+  if (!pCs) return alignSelf;
+  const pDisp = pCs.display;
+  if (pDisp !== 'flex' && pDisp !== 'inline-flex') return alignSelf;
+
+  const parentAlign = pCs.alignItems; // 'stretch' | 'normal' | 'center' | ...
+  const isRow = pCs.flexDirection === 'row' || pCs.flexDirection === 'row-reverse';
+
+  // Explicit CSS intent — most reliable path
+  if (parentAlign === 'stretch') return 'stretch';
+
+  // 'normal' in flex = stretch, but only when child has no explicit cross-axis
+  // size. Check via inline style: if the child declares a fixed cross-axis size
+  // it is not a stretch candidate even if the geometry happens to match.
+  if (parentAlign === 'normal' || parentAlign === '') {
+    const crossInline = isRow ? (el.style && el.style.height) : (el.style && el.style.width);
+    if (!crossInline) return 'stretch'; // no explicit size → browser stretched it
+  }
+
+  // Geometric fallback (last resort): tolerance widened to ±4px to reduce
+  // false positives from sub-pixel layout and scrollbar widths.
+  const pRect = parentRect || (el.parentElement ? el.parentElement.getBoundingClientRect() : null);
+  if (!pRect) return alignSelf;
+  if (isRow) {
+    const pInnerH = pRect.height - parsePx(pCs.paddingTop) - parsePx(pCs.paddingBottom);
+    if (pInnerH > 0 && Math.abs(pInnerH - rect.height) <= 4) return 'stretch';
+  } else {
+    const pInnerW = pRect.width - parsePx(pCs.paddingLeft) - parsePx(pCs.paddingRight);
+    if (pInnerW > 0 && Math.abs(pInnerW - rect.width) <= 4) return 'stretch';
+  }
+  return alignSelf;
+}
+
+/**
+ * H1 FIX: Infers CSS sizing intent from inline styles and geometric comparison.
+ * getComputedStyle resolves width:auto, width:100%, and width:300px all to the
+ * same pixel value — this function recovers the original intent.
+ *
+ * Priority: inline style (el.style.width) → geometric comparison with parent.
+ *
+ * @param {Element} el
+ * @param {DOMRect} rect
+ * @param {'width'|'height'} axis
+ * @returns {'auto'|'fixed'|'fill'|'unknown'}
+ */
+function inferSizingSemantic(el, rect, axis, parentCsArg, parentRectArg) {
+  const inlineVal = (el.style && el.style[axis]) ? el.style[axis].trim() : '';
+
+  if (inlineVal) {
+    if (inlineVal === 'auto')                          return 'auto';
+    if (inlineVal === '100%' || inlineVal === 'fill')  return 'fill';
+    if (inlineVal.endsWith('%')) {
+      return parseFloat(inlineVal) >= 90 ? 'fill' : 'fixed';
+    }
+    if (inlineVal.endsWith('px') || inlineVal.endsWith('em') || inlineVal.endsWith('rem')) {
+      return 'fixed';
+    }
+    if (inlineVal === 'fit-content' || inlineVal === 'max-content') return 'auto';
+  }
+
+  // CSS semantic check: flex-grow > 0 on the main axis is an unambiguous fill.
+  const parent = el.parentElement;
+  if (!parent) return 'unknown';
+  const parentCs   = parentCsArg || _GCS(parent);
+  const parentDisp = parentCs.display;
+  const isFlex     = parentDisp === 'flex' || parentDisp === 'inline-flex';
+
+  if (isFlex) {
+    const cs        = _GCS(el);
+    const parentDir = parentCs.flexDirection || 'row';
+    const parentRow = parentDir === 'row' || parentDir === 'row-reverse';
+    const flexGrow  = parseFloat(cs.flexGrow) || 0;
+    // flex-grow > 0 means the element claims available main-axis space → FILL
+    if (axis === 'width'  && parentRow  && flexGrow > 0) return 'fill';
+    if (axis === 'height' && !parentRow && flexGrow > 0) return 'fill';
+    // align-self: stretch on the cross axis → FILL on that axis
+    const alignSelf = cs.alignSelf;
+    if (axis === 'height' && parentRow  && (alignSelf === 'stretch' || alignSelf === 'normal')) return 'fill';
+    if (axis === 'width'  && !parentRow && (alignSelf === 'stretch' || alignSelf === 'normal')) return 'fill';
+  }
+
+  // Geometric fallback: covers non-flex cases and stylesheet width:100% (which
+  // getComputedStyle resolves to px, erasing the % intent). Only fires when no
+  // CSS signal was found above. Threshold tightened to 99% to reduce false
+  // positives on shrink-wrap containers whose child happens to be wide.
+  const parentRect = parentRectArg || parent.getBoundingClientRect();
+
+  if (axis === 'width') {
+    const pInner = parentRect.width
+      - parsePx(parentCs.paddingLeft) - parsePx(parentCs.paddingRight);
+    if (pInner > 0 && rect.width >= pInner * 0.99) return 'fill';
+  } else {
+    const pInner = parentRect.height
+      - parsePx(parentCs.paddingTop) - parsePx(parentCs.paddingBottom);
+    if (pInner > 0 && rect.height >= pInner * 0.99) return 'fill';
+  }
+
+  return 'unknown';
+}
+
+/**
+ * Extracts flex child properties, with geometric-stretch promotion.
+ * @param {CSSStyleDeclaration} cs
+ * @param {Element} el
+ * @param {DOMRect} rect
+ * @returns {object}
+ */
+function extractFlexChild(cs, el, rect, parentCs, parentRect) {
+  const alignSelf = detectGeometricStretch(el, cs.alignSelf, rect, parentCs, parentRect);
+
+  // Table elements: prevent Auto Layout circular dependencies.
+  // If a table row (TR) defaults to HUG height and its cells (TD) default to
+  // FILL height (stretch), Figma collapses the entire row to 0 height.
+  // Forcing fixed semantics for all table structural elements preserves the
+  // exact browser-calculated dimensions and breaks the HUG/FILL cycle.
+  const isTableElement = cs.display === 'table' || cs.display === 'inline-table'
+    || cs.display === 'table-row-group' || cs.display === 'table-header-group'
+    || cs.display === 'table-footer-group' || cs.display === 'table-row'
+    || cs.display === 'table-cell' || cs.display === 'table-caption';
+
+  if (isTableElement) {
+    return {
+      flexGrow: 0, flexShrink: 0, 
+      alignSelf: cs.display === 'table-cell' ? 'stretch' : 'auto',
+      position: cs.position, 
+      _isTableCell: cs.display === 'table-cell',
+      wSemantic: 'fixed', hSemantic: 'fixed',
+    };
+  }
+
+  // Grid items: size is owned by the grid track, not by content. When we
+  // later convert the grid parent to a flex container (Auto Layout has no
+  // grid), children must stay at their measured width/height — otherwise
+  // HUG sizing collapses them to content.
+  const parent = el.parentElement;
+  let isGridItem = false;
+  if (parent) {
+    const pd = _GCS(parent).display;
+    if (pd === 'grid' || pd === 'inline-grid') isGridItem = true;
+  }
+
+  // H1 FIX: Infer CSS sizing intent (auto/fixed/fill) from inline styles
+  // and geometric comparison. getComputedStyle erases the distinction
+  // between width:auto, width:100%, and width:300px (all resolve to px).
+  const wSemantic = inferSizingSemantic(el, rect, 'width', parentCs, parentRect);
+  const hSemantic = inferSizingSemantic(el, rect, 'height', parentCs, parentRect);
+
+  // G2 FIX: Detect grid items that span multiple rows. Flex+wrap has no
+  // concept of vertical spanning, so these children must be promoted to
+  // absolute positioning within the Figma frame. getComputedStyle resolves
+  // grid-row to concrete line numbers (e.g. "1 / 3" → start:1, end:3).
+  let gridRowSpan = false;
+  if (isGridItem) {
+    const rowStart = parseInt(cs.gridRowStart, 10);
+    const rowEnd   = parseInt(cs.gridRowEnd,   10);
+    if (!isNaN(rowStart) && !isNaN(rowEnd) && (rowEnd - rowStart) > 1) {
+      gridRowSpan = true;
+    }
+    // Column-span: grid-column: 1 / 3 also has no flex+wrap equivalent.
+    // getComputedStyle resolves shorthand (e.g. "span 2") to concrete line numbers.
+    const colStart = parseInt(cs.gridColumnStart, 10);
+    const colEnd   = parseInt(cs.gridColumnEnd,   10);
+    if (!isNaN(colStart) && !isNaN(colEnd) && (colEnd - colStart) > 1) {
+      gridRowSpan = true;
+    }
+  }
+
+  // parseFloat returns NaN (not undefined) — guard with isNaN rather than
+  // relying on `|| undefined` which also coerces 0 to undefined.
+  const fs = parseFloat(cs.flexShrink);
+  return {
+    flexGrow:   parseFloat(cs.flexGrow) || 0,
+    flexShrink: isNaN(fs) ? 1 : fs,
+    alignSelf,
+    position:   cs.position,
+    _gridItem:  isGridItem,
+    _gridRowSpan: gridRowSpan,
+    wSemantic,
+    hSemantic,
+  };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 14 — TEXT LEAF & RICH TEXT BUILDERS
+//
+// A "text leaf" is an element whose direct children are all inline (no block-
+// level descendants). Such elements are converted to rich-text IR instead of
+// recursing into their children.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const BLOCK_DISPLAYS = new Set([
+  'block', 'flex', 'grid', 'inline-block', 'inline-flex', 'inline-grid',
+  'table', 'inline-table', 'table-row', 'table-cell', 'list-item',
+  'table-row-group', 'table-header-group', 'table-footer-group',
+  'table-caption', 'table-column-group', 'table-column',
+]);
+
+/**
+ * True when an element has visible container styling that must be preserved
+ * as a frame — background, border, or box-shadow. Such elements cannot be
+ * flattened to a text leaf, even if all their children are inline.
+ *
+ * Example: `<div class="state-btn" style="background:#B57BFC">Enviar</div>`
+ * — the background and explicit height are part of the design. Flattening to
+ * a text node would drop both.
+ */
+function hasContainerStyling(el, cs) {
+  if (parseColor(cs.backgroundColor)) return true;
+  if (cs.backgroundImage && cs.backgroundImage !== 'none') return true;
+  if (cs.boxShadow && cs.boxShadow !== 'none') return true;
+  // Any non-zero border on any side counts.
+  const sides = ['Top', 'Right', 'Bottom', 'Left'];
+  for (const s of sides) {
+    const w = parsePx(cs['border' + s + 'Width']);
+    if (w > 0 && cs['border' + s + 'Style'] !== 'none' && parseColor(cs['border' + s + 'Color'])) {
+      return true;
+    }
+  }
+  // Visible outline (state-btn variants use outline, not border).
+  if (cs.outlineStyle && cs.outlineStyle !== 'none') {
+    const ow = parsePx(cs.outlineWidth);
+    if (ow > 0 && parseColor(cs.outlineColor)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when an element should be treated as a text leaf — all its children are
+ * inline AND the element has no visible container styling that would need to
+ * be rendered as a frame.
+ */
+function isTextLeaf(el, cs) {
+  if (!el.textContent.trim()) return false;
+  for (const child of el.children) {
+    const d = _GCS(child).display;
+    if (d !== 'none' && d !== 'contents' && BLOCK_DISPLAYS.has(d)) return false;
+  }
+  if (cs && hasContainerStyling(el, cs)) return false;
+  return true;
+}
+
+/**
+ * Builds a rich-text IR from a text-leaf element.
+ *   fullText — complete string (whitespace-collapsed, trailing-trimmed)
+ *   ranges   — [{ start, end, styles }] with pre-clamped indices
+ *
+ * Index contract:
+ *   start = length(fullText) BEFORE the run is appended
+ *   end   = length(fullText) AFTER  the run is appended
+ *   All end values clamped to trimmed length; empty ranges discarded.
+ *
+ * <br> contributes a '\n' character but no range entry — Figma's text model
+ * inherits the preceding run's style for the newline character.
+ *
+ * @param {Element} el
+ * @returns {{fullText:string, ranges:object[], maxLines:number|null}}
+ */
+function buildRichText(el) {
+  let fullText = '';
+  const ranges = [];
+
+  function walk(node) {
+    if (node.nodeType === 3) {
+      // white-space: pre / pre-wrap / break-spaces preserve all whitespace
+      // (including newlines); pre-line collapses horizontal whitespace but
+      // keeps newlines. Default collapses everything to single spaces.
+      const parentCs = _GCS(node.parentElement || el);
+      const ws = parentCs.whiteSpace;
+      let raw;
+      if (ws === 'pre' || ws === 'pre-wrap' || ws === 'break-spaces') {
+        raw = node.textContent;
+      } else if (ws === 'pre-line') {
+        raw = node.textContent.replace(/[ \t]+/g, ' ');
+      } else {
+        raw = node.textContent.replace(/[\n\r]+/g, ' ').replace(/\s+/g, ' ');
+      }
+      if (!raw.trim()) return;
+      const st    = extractTextStyles(parentCs);
+      const start = fullText.length;
+      fullText   += raw;
+      const end   = fullText.length;
+      ranges.push({ start, end, styles: st });
+    } else if (node.nodeType === 1) {
+      if (node.tagName === 'BR') { fullText += '\n'; return; }
+      if (_GCS(node).display === 'none') return;
+      for (const child of node.childNodes) walk(child);
+    }
+  }
+
+  for (const child of el.childNodes) walk(child);
+
+  // Pure-text fallback (elements with no child nodes).
+  if (!ranges.length) {
+    const text = el.textContent.replace(/\s+/g, ' ').trim();
+    if (text) {
+      ranges.push({ start: 0, end: text.length, styles: extractTextStyles(_GCS(el)) });
+      fullText = text;
+    }
+  }
+
+  // Trim trailing ASCII whitespace only. \s would also strip U+00A0 (&nbsp;),
+  // which is semantically meaningful in prices, dates, and formatted numbers
+  // ("R$ 10\u00A0"). Stripping it would misalign range indices downstream.
+  let trimmed = fullText.replace(/[ \t\n\r]+$/, '');
+  const rootCs = _GCS(el);
+  if (rootCs.textTransform === 'uppercase') {
+    trimmed = trimmed.toUpperCase();
+  }
+
+  // Clamp every range end to the trimmed length, discard ranges that are now empty.
+  const trimLen = trimmed.length;
+  const validRanges = ranges
+    .map(r => ({ ...r, start: Math.min(r.start, trimLen), end: Math.min(r.end, trimLen) }))
+    .filter(r => r.start < r.end);
+
+  // line-clamp: -webkit-line-clamp produces textTruncation in Figma.
+  const lineClamp = parseInt(rootCs.webkitLineClamp, 10);
+  const maxLines  = (!isNaN(lineClamp) && lineClamp > 0) ? lineClamp : null;
+
+  return { fullText: trimmed, ranges: validRanges, maxLines };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 15 — PSEUDO-ELEMENT EXTRACTOR
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Extracts ::before or ::after as a synthetic IR node.
+ * Pseudo-elements have no DOM node, so we estimate position from CSS values.
+ *
+ * Skipped cases:
+ *   - content: none / empty
+ *   - display: none / visibility: hidden
+ *   - Zero dimensions with no text content
+ *
+ * Returns either a rich_text IR (content is a quoted string) or rect IR.
+ *
+ * @param {Element} el
+ * @param {string} pseudo - '::before' or '::after'
+ * @param {DOMRect} parentRect
+ * @param {DOMRect} rootRect
+ * @returns {object|null}
+ */
+function extractPseudo(el, pseudo, parentRect, rootRect) {
+  const cs = _GCS(el, pseudo);
+  const content = cs.content;
+  if (!content || content === 'none' || content === 'normal') return null;
+  if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+
+  const w = Math.round(parsePx(cs.width));
+  const h = Math.round(parsePx(cs.height));
+
+  // Position estimate.
+  let x = 0, y = 0;
+  if (cs.position === 'absolute' || cs.position === 'fixed') {
+    const topV  = parseFloat(cs.top);
+    const leftV = parseFloat(cs.left);
+    x = (isNaN(leftV) ? 0 : leftV) + (parentRect.left - rootRect.left);
+    y = (isNaN(topV)  ? 0 : topV)  + (parentRect.top  - rootRect.top);
+  } else {
+    x = parentRect.left - rootRect.left;
+    y = parentRect.top  - rootRect.top;
+  }
+
+  const name = pseudo.replace(/:/g, '') + ' ' + el.tagName.toLowerCase() + (el.id ? '#' + el.id : '');
+  const fxs  = extractFrameStyles(cs);
+  const fc   = { flexGrow: 0, flexShrink: 0, alignSelf: 'auto', position: cs.position };
+  const opRaw = parseFloat(cs.opacity);
+  const op   = isNaN(opRaw) ? 1 : opRaw;
+
+  // Strip surrounding quotes from string content ("text" → text).
+  const isQuoted = /^["']/.test(content);
+  const text = isQuoted ? content.slice(1, -1) : null;
+
+  if (text) {
+    const st = extractTextStyles(cs);
+    const displayText = (st.textTransform === 'uppercase') ? text.toUpperCase() : text;
+    return {
+      type: 'rich_text', name, x, y,
+      width:    Math.max(w || displayText.length * (st.fontSize || 12) * 0.6, 4),
+      height:   Math.max(h || (st.fontSize || 12) * 1.4, 4),
+      opacity:  op,
+      fullText: displayText,
+      ranges:   [{ start: 0, end: displayText.length, styles: st }],
+      _flex:    fc,
+    };
+  }
+
+  if (w < 0.5 && h < 0.5) return null;
+  return { type: 'rect', name, x, y, width: w, height: h, styles: fxs, _flex: fc };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 16 — IMAGE BYTES FETCHING
+//
+// Runs in a post-walk async pass. Each <img> src and each frame with a
+// background-image URL is fetched and converted to Uint8Array for code.js.
+// All failures (CORS, 404, network) are swallowed — the placeholder stays.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Fetches an image URL and returns its bytes as Uint8Array, or null on error.
+ * Supports data: URIs (decoded synchronously) and http(s) URLs.
+ * @param {string} url
+ * @returns {Promise<Uint8Array|null>}
+ */
+async function fetchImageBytes(url) {
+  if (!url) return null;
+  try {
+    const res = await fetch(url, url.startsWith('data:') ? undefined : { mode: 'cors' });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const mime = (blob.type || '').split(';')[0].toLowerCase();
+    const nativeFormat = ['image/png', 'image/jpeg', 'image/gif'].includes(mime);
+
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(blob);
+      if (nativeFormat && bitmap.width <= 4096 && bitmap.height <= 4096) {
+        return new Uint8Array(await blob.arrayBuffer());
+      }
+
+      const scale = Math.min(1, 4096 / bitmap.width, 4096 / bitmap.height);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) return null;
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      return png ? new Uint8Array(await png.arrayBuffer()) : null;
+    } finally {
+      if (bitmap) bitmap.close();
+    }
+  } catch (e) { return null; }
+}
+
+/**
+ * Walks the IR tree and attaches image bytes to every img node and to every
+ * frame with a background-image URL. Fetches happen in parallel via
+ * Promise.allSettled — a slow or failing image never blocks the others, and
+ * total latency is bounded by the single slowest request instead of the sum.
+ * @param {object[]} nodes
+ */
+const _imageMap = {};
+let _imageCounter = 0;
+
+async function postProcessImageNodes(nodes) {
+  const tasks = [];
+
+  function collect(node) {
+    if (!node) return;
+
+    if (node.type === 'img' && node.src) {
+      tasks.push(
+        fetchImageBytes(node.src).then(bytes => {
+          if (bytes) {
+            const ref = 'img_' + (++_imageCounter);
+            _imageMap[ref] = bytes;
+            node._imageRef = ref;
+          }
+        })
+      );
+    }
+
+    if (node.styles) {
+      const s = node.styles;
+      if (s.backgroundLayers && s.backgroundLayers.length) {
+        s.backgroundLayers.forEach(layer => {
+          if (layer.type === 'image' && layer.url) {
+            tasks.push(
+              fetchImageBytes(layer.url).then(bytes => {
+                if (bytes) {
+                  const ref = 'bg_' + (++_imageCounter);
+                  _imageMap[ref] = bytes;
+                  layer._imageRef = ref;
+                }
+              })
+            );
+          }
+        });
+      } else if (s.backgroundImageUrl) {
+        tasks.push(
+          fetchImageBytes(s.backgroundImageUrl).then(bytes => {
+            if (bytes) {
+              const ref = 'bg_' + (++_imageCounter);
+              _imageMap[ref] = bytes;
+              s._bgImageRef = ref;
+            }
+          })
+        );
+      }
+    }
+
+    for (const child of (node.children || [])) collect(child);
+  }
+
+  for (const root of nodes) collect(root);
+
+  await Promise.allSettled(tasks);
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 17 — IMAGE NODE SPECIFICS
+//
+// <img> elements have their own IR type. We capture:
+//   - src (post-processed to imageBytes)
+//   - object-fit → scaleMode
+//   - border-radius (for rounded images)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Maps CSS `object-fit` to Figma scaleMode.
+ *   fill       → FILL   (stretch, may distort)
+ *   cover      → FILL   (crop to fill container — Figma's FILL semantics)
+ *   contain    → FIT
+ *   none       → CROP
+ *   scale-down → FIT
+ */
+function objectFitToScaleMode(objectFit) {
+  switch (objectFit) {
+    case 'fill':       return 'FILL';
+    case 'cover':      return 'FILL';
+    case 'contain':    return 'FIT';
+    case 'none':       return 'CROP';
+    case 'scale-down': return 'FIT';
+    default:           return 'FILL';
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 18 — DOM WALKER (main recursive extractor)
+//
+// Produces the IR tree from a DOM element. Dispatches by tag:
+//   <svg>       → type:'svg' with outerHTML
+//   <img>       → type:'img' with src + scaleMode + border-radius
+//   text leaf   → type:'rich_text' with fullText + ranges
+//   decorative  → type:'rect' (no children, no text)
+//   everything  → type:'frame' with children + layout
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Elements we never attempt to extract. */
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'HEAD', 'NOSCRIPT', 'IFRAME', 'TEMPLATE']);
+
+/** Table-family tags — used for getBoundingClientRect fallback and diagnostics. */
+const TABLE_TAGS = new Set(['TABLE', 'TR', 'TD', 'TH', 'TBODY', 'THEAD', 'TFOOT']);
+
+/**
+ * Walks a single DOM element and returns its IR representation.
+ * Returns null when the element is invisible, zero-size, or in SKIP_TAGS.
+ * @param {Element} el
+ * @param {DOMRect} rootRect - bounding box of the import root (for x/y offsets)
+ * @param {number} depth
+ * @returns {object|null}
+ */
+let _lastYield = performance.now();
+async function walkElement(el, rootRect, depth, parentRect, parentCs) {
+  if (!el || el.nodeType !== 1 || SKIP_TAGS.has(el.tagName)) return null;
+
+  const cs = _GCS(el);
+  if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+
+  // CONTENTS FIX: display:contents — the element itself has no box but its
+  // children participate directly in the grandparent's layout. Walk children
+  // and return their IR nodes aggregated into a flat array marker so the
+  // parent's child-walker can inline them. We return a special {type:'contents'}
+  // sentinel that the parent walker expands in place.
+  if (cs.display === 'contents') {
+    // Walk childNodes (not just el.children) so raw text nodes are also captured.
+    // text nodes inherit the grandparent's styles so they render in place correctly.
+    const contentChildren = [];
+    const opRaw0 = parseFloat(cs.opacity);
+    const op0    = isNaN(opRaw0) ? 1 : opRaw0;
+    for (const child of el.childNodes) {
+      if (child.nodeType === 1) {
+        const ir = await walkElement(child, rootRect, depth, parentRect, parentCs);
+        if (ir) {
+          if (ir.type === 'contents') {
+            for (const c of ir.children) contentChildren.push(c);
+          } else {
+            contentChildren.push(ir);
+          }
+        }
+      } else if (child.nodeType === 3) {
+        const textChild = extractDirectTextNode(child, cs, rootRect, op0);
+        if (textChild) contentChildren.push(textChild);
+      }
+    }
+    if (!contentChildren.length) return null;
+    return { type: 'contents', children: contentChildren };
+  }
+
+  const rect = el.getBoundingClientRect();
+  let w = rect.width;
+  let h = rect.height;
+
+  // Table layout has a two-phase algorithm; getBoundingClientRect() can return
+  // zero before the second phase completes even after a forced reflow.
+  // offsetWidth/offsetHeight are more reliable for block-level table intrinsics.
+  if (w < 1 && h < 1 && TABLE_TAGS.has(el.tagName)) {
+    w = el.offsetWidth  || 0;
+    h = el.offsetHeight || 0;
+  }
+
+  // content-visibility: auto — browser skips rendering off-screen elements,
+  // reporting 0×0 from getBoundingClientRect until scrolled into view.
+  // Force rendering by temporarily overriding the property so we get real dims.
+  if (w < 1 && h < 1 && cs.contentVisibility && cs.contentVisibility !== 'visible') {
+    el.style.setProperty('content-visibility', 'visible', 'important');
+    void el.offsetHeight; // force reflow
+    const forceRect = el.getBoundingClientRect();
+    w = forceRect.width;
+    h = forceRect.height;
+    el.style.removeProperty('content-visibility');
+  }
+
+  if (w < 1 && h < 1 && depth > 0) return null;
+
+  const x = rect.left - rootRect.left;
+  const y = rect.top  - rootRect.top;
+
+  // Name: tagName[.first-class][#id] — deterministic, framework-agnostic,
+  // matches the naming convention used by html.to.design so layers read
+  // cleanly in the Figma layers panel.
+  const nameTag = el.tagName.toLowerCase();
+  const nameCls = (el.classList && el.classList.length) ? '.' + el.classList[0] : '';
+  const nameId  = el.id ? '#' + el.id : '';
+  const name    = nameTag + nameCls + nameId;
+
+  const fc      = extractFlexChild(cs, el, rect, parentCs, parentRect);
+  const zIndex  = parseInt(cs.zIndex, 10) || 0;
+  const opRaw   = parseFloat(cs.opacity);
+  const op      = isNaN(opRaw) ? 1 : opRaw;
+
+  // ── SVG ───────────────────────────────────────────────────────────────────
+  if (el.tagName === 'SVG') {
+    // figma.createNodeFromSvg() parses as XML and requires xmlns on the root
+    // to resolve SVG-namespaced elements (filter, use, mask). Browsers are
+    // inconsistent about auto-adding xmlns to outerHTML — Chrome does, Safari
+    // may not. Inject if missing (regex matches xmlns on the opening <svg>
+    // allowing whitespace, attributes before it, and any case).
+    let svgMarkup = el.outerHTML;
+
+    // Resolve `currentColor` before extracting outerHTML.
+    // Figma's SVG parser treats `currentColor` as black; the browser inherits
+    // from the CSS cascade (typically the icon's parent color). Replace with
+    // the actual computed color so icon strokes/fills render correctly.
+    if (/currentColor/i.test(svgMarkup)) {
+      const parentEl = el.parentElement || el;
+      const inheritedColor = _GCS(parentEl).color;
+      if (inheritedColor && inheritedColor !== 'currentColor' && inheritedColor !== 'initial') {
+        svgMarkup = svgMarkup.replace(/currentColor/gi, inheritedColor);
+      }
+    }
+
+    if (!/<svg\b[^>]*\sxmlns\s*=/i.test(svgMarkup)) {
+      svgMarkup = svgMarkup.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+    return {
+      type: 'svg', name, x, y, width: w, height: h,
+      outerHTML: svgMarkup, opacity: op,
+      _flex: { ...fc, zIndex },
+    };
+  }
+
+  // ── CANVAS ────────────────────────────────────────────────────────────────
+  if (el.tagName === 'CANVAS') {
+    try {
+      const dataUrl = el.toDataURL('image/png');
+      return {
+        type: 'img', name, x, y, width: w, height: h, src: dataUrl, opacity: op,
+        scaleMode: 'FILL',
+        borderRadius: parseBorderRadius(cs),
+        _flex: { ...fc, zIndex },
+      };
+    } catch (e) {
+      console.warn('[easyHTML] Canvas is tainted or empty, falling back to rect');
+    }
+  }
+
+  // ── IMG ───────────────────────────────────────────────────────────────────
+  if (el.tagName === 'IMG') {
+    // Source selection priority:
+    //   1. src attribute if non-empty and not '#' → use el.src (browser-
+    //      resolved absolute form).
+    //   2. el.currentSrc → handles srcset naturally (browser picks the
+    //      right DPR/sizes URL), also the canonical choice when src is
+    //      empty but srcset is set.
+    //   3. '' → placeholder rect downstream.
+    const rawSrc = (el.getAttribute('src') || '').trim();
+    const hasValidSrc = rawSrc && rawSrc !== '#';
+    const src = hasValidSrc ? (el.src || rawSrc) : (el.currentSrc || '');
+    return {
+      type: 'img', name, x, y, width: w, height: h, src, opacity: op,
+      scaleMode:    objectFitToScaleMode(cs.objectFit),
+      borderRadius: parseBorderRadius(cs),
+      _flex: { ...fc, zIndex },
+    };
+  }
+
+  // ── Rich text leaf ────────────────────────────────────────────────────────
+  if (depth > 0 && isTextLeaf(el, cs)) {
+    const rt = buildRichText(el);
+    if (!rt.fullText) return null;
+
+    // autoWidth — geometric detection. Text whose measured width is significantly
+    // smaller than the parent's inner width AND fits on a single line is content-
+    // sized (browser used system fallback fonts). Let Figma compute the natural
+    // width with the loaded font via textAutoResize = 'WIDTH_AND_HEIGHT'.
+    //
+    // Multi-line text is NEVER autoWidth: the wrap is intentional (from max-width,
+    // width, flex sizing, etc). Unwrapping it would inflate the text to its full
+    // natural width on one line — e.g. a paragraph with max-width:360 would become
+    // a single 700+px line.
+    // T4 FIX: Improved autoWidth heuristic with alignment, overflow, and
+    // proportional guards. Old heuristic (w < pInner - 8) was fragile.
+    let autoWidth = false;
+    const textAlign   = cs.textAlign;
+    const hasAlignedText = textAlign === 'right' || textAlign === 'center' || textAlign === 'justify';
+    const hasOverflow    = cs.overflow === 'hidden' || cs.textOverflow === 'ellipsis';
+    const fontSizePx     = parsePx(cs.fontSize) || 14;
+    const lhPx2          = parseFloat(cs.lineHeight);
+    const lineH          = (!isNaN(lhPx2) && lhPx2 > 0) ? lhPx2 : fontSizePx * 1.2;
+    // Do NOT use el.textContent.indexOf('\n') — HTML indentation injects \n into
+    // textContent even for visually single-line elements (e.g. <span>\n  text\n</span>).
+    // Threshold 1.1× matches code.js. Was 1.3×, which caused false negatives for
+    // elements with tall line-height (e.g. line-height:1.8 at 14px → 25.2px height,
+    // above the old 1.3×14×1.2=21.8 threshold → wrongly treated as multi-line).
+    const isSingleLine   = h <= lineH * 1.1;
+
+    // Determine autoWidth by CSS intent, not by arbitrary geometric thresholds.
+    //
+    // white-space: nowrap / pre — text cannot wrap by CSS definition → always
+    // let Figma compute the natural one-line width (WIDTH_AND_HEIGHT).
+    //
+    // white-space: pre-wrap / break-spaces / pre-line — text CAN wrap at the
+    // container boundary, so the width is intentional → never autoWidth.
+    if (cs.whiteSpace === 'pre-wrap' || cs.whiteSpace === 'break-spaces' ||
+        cs.whiteSpace === 'pre-line') {
+      // Wrapping white-space — width is intentional; never auto-size.
+      autoWidth = false;
+    } else if ((cs.whiteSpace === 'nowrap' || cs.whiteSpace === 'pre') && !hasOverflow) {
+      // Non-wrapping white-space with no clipping → let Figma compute the
+      // natural width. Exception: text-overflow:ellipsis or overflow:hidden
+      // means the container CLIPS the text intentionally, so the measured
+      // width is meaningful and must be kept (autoWidth would expand to the
+      // full un-clipped natural width, making the ellipsis disappear).
+      autoWidth = true;
+    } else if (isSingleLine) {
+      // Single-line text without an explicit width constraint is content-sized.
+      // Block auto-width only when CSS unambiguously forces a fixed width:
+      //   • Explicit inline width (el.style.width set to a px/em/rem value)
+      //   • flex-grow > 0 on the main axis (element claims available space → FILL)
+      //   • overflow: hidden + text-overflow: ellipsis (clipped intentionally)
+      //   • text-align: right/center/justify inside a fixed container (alignment
+      //     only makes sense when the container is wider than the text)
+      const hasExplicitWidth = !!(el.style && el.style.width &&
+        !['auto',''].includes(el.style.width.trim()));
+      const parentEl  = el.parentElement;
+      const parentCs  = parentEl ? _GCS(parentEl) : null;
+      const parentRow = parentCs && (parentCs.flexDirection === 'row' ||
+                                     parentCs.flexDirection === 'row-reverse');
+      // flex-grow of the text ELEMENT itself (not the parent)
+      const hasFill   = parentRow && parseFloat(_GCS(el).flexGrow) > 0;
+
+      if (!hasExplicitWidth && !hasFill && !hasOverflow && !hasAlignedText) {
+        autoWidth = true;
+      }
+    }
+
+    return {
+      type: 'rich_text', name, x, y, width: w, height: h, opacity: op, autoWidth,
+      fullText:     rt.fullText,
+      ranges:       rt.ranges,
+      maxLines:     rt.maxLines,
+      mixBlendMode: cs.mixBlendMode || 'normal',
+      _flex: { ...fc, zIndex },
+    };
+  }
+
+  // ── INPUT / TEXTAREA — self-closing form elements ─────────────────────────
+  // Inputs have no child nodes and no textContent, but may have typed value or
+  // placeholder text that the designer needs to see. We create a text child
+  // inside the input's bounding rect so the label is visible in Figma.
+  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+    const inputFxs   = extractFrameStyles(cs);
+    const inputText  = (el.value || el.placeholder || '').trim();
+    const inputChildren = [];
+    if (inputText) {
+      const tSt = extractTextStyles(cs);
+      // Show value in solid color; show placeholder in reduced opacity.
+      if (!el.value && el.placeholder) {
+        tSt.color = tSt.color
+          ? { ...tSt.color, a: (tSt.color.a || 1) * 0.5 }
+          : { r: 0, g: 0, b: 0, a: 0.4 };
+      }
+      const padL = Math.round(parsePx(cs.paddingLeft));
+      const padT = Math.round(parsePx(cs.paddingTop));
+      inputChildren.push({
+        type: 'rich_text',
+        name: inputText.substring(0, 25),
+        x: padL, y: padT,
+        width:  Math.max(1, w - padL - Math.round(parsePx(cs.paddingRight))),
+        height: Math.max(1, h - padT - Math.round(parsePx(cs.paddingBottom))),
+        opacity: 1,
+        autoWidth: false,
+        fullText: inputText,
+        ranges: [{ start: 0, end: inputText.length, styles: tSt }],
+        _flex: { flexGrow: 0, flexShrink: 1, alignSelf: 'auto', position: 'static' },
+        _marginTop: 0, _marginBottom: 0,
+      });
+    }
+    return {
+      type: 'frame', name, x, y, width: w, height: h,
+      styles:   inputFxs,
+      layout:   { layout: 'block', padding: [0,0,0,0], minWidth:0, maxWidth:1e9, minHeight:0, maxHeight:1e9 },
+      children: inputChildren,
+      _flex:    { ...fc, zIndex },
+    };
+  }
+
+  // ── Decorative rect (no visible children, no text) ────────────────────────
+  const hasVisibleKids = Array.from(el.children).some(c => _GCS(c).display !== 'none');
+  if (!hasVisibleKids && !el.textContent.trim()) {
+    return {
+      type: 'rect', name, x, y, width: w, height: h,
+      styles: extractFrameStyles(cs),
+      _flex:  { ...fc, zIndex },
+    };
+  }
+
+  // ── Frame (has children or mixed-content text nodes) ──────────────────────
+  const children = await collectChildren(el, rootRect, depth, cs, op, rect);
+
+  // Pixel-perfect mode bypasses Auto Layout inference for most elements.
+  // Exception: table/table-row/table-cell — these rely on CSS table layout
+  // rules that must be converted to Figma flex so children are positioned
+  // correctly. In block mode, td/tr children would need absolute x/y from
+  // getBoundingClientRect, which can be unreliable even after polling.
+  // Using the existing table→flex polyfill gives correct HORIZONTAL/VERTICAL
+  // Auto Layout with accurate cell dimensions.
+  const isTableDisplay = cs.display === 'table' || cs.display === 'inline-table'
+    || cs.display === 'table-row-group' || cs.display === 'table-header-group'
+    || cs.display === 'table-footer-group' || cs.display === 'table-row'
+    || cs.display === 'table-cell' || cs.display === 'table-caption';
+  const layout = (PIXEL_PERFECT && !isTableDisplay)
+    ? {
+        layout:    'block',
+        padding:   [0, 0, 0, 0],
+        minWidth:  0, maxWidth:  1e9,
+        minHeight: 0, maxHeight: 1e9,
+      }
+    : extractLayout(cs, el);
+
+  // Diagnostic: warn when a non-zero frame ends up with no children
+  // (indicates timing or walk failure). Safe to leave in — fires only in console.
+  if (children.length === 0 && w > 10 && h > 10 && depth > 0) {
+    console.warn('[easyHTML] frame with 0 children:', el.tagName,
+      el.className || '', 'display:', cs.display, 'size:', w, '×', h);
+  }
+
+  // Skip margin spacer injection for table elements — tables have no CSS margins
+  // between rows, and the polyfilled flex layout handles row spacing via Auto Layout.
+  // Running spacers on table frames would misinterpret cell borders/padding as gaps.
+  if (!PIXEL_PERFECT && !isTableDisplay) {
+    injectAutoMarginSpacers(children, el, cs, rect, rootRect, w, layout);
+  }
+
+  // Pseudo-elements as synthetic children at the start/end.
+  const before = extractPseudo(el, '::before', rect, rootRect);
+  const after  = extractPseudo(el, '::after',  rect, rootRect);
+  if (before) children.unshift(before);
+  if (after)  children.push(after);
+
+  // flex-direction: row-reverse / column-reverse inverts visual order. In
+  // pixel-perfect mode absolute positions already reflect the final layout,
+  // so reversing would double-apply. In Auto Layout mode Figma always lays
+  // children out in array order, so we must reorder to match the rendered DOM.
+  if (!PIXEL_PERFECT && (cs.flexDirection === 'row-reverse' || cs.flexDirection === 'column-reverse')) {
+    children.reverse();
+  }
+
+  // Z-Index sorting: block layouts sort all children; Auto Layout only sorts
+  // absolute-positioned children (flow children must stay in DOM order).
+  if (layout.layout === 'block') {
+    sortChildrenByZIndex(children);
+  } else {
+    const flow = children.filter(c => !c._flex || c._flex.position !== 'absolute');
+    const abs  = children.filter(c => c._flex && c._flex.position === 'absolute');
+    abs.sort((a, b) => ((a._flex && a._flex.zIndex) || 0) - ((b._flex && b._flex.zIndex) || 0));
+    children.length = 0;
+    children.push(...flow, ...abs);
+  }
+
+  return {
+    type:   'frame',
+    name, x, y, width: w, height: h,
+    styles:   extractFrameStyles(cs),
+    layout,
+    children,
+    _flex:    { ...fc, zIndex },
+  };
+}
+
+/**
+ * Iterates el.childNodes (not el.children) so direct text nodes alongside
+ * block elements are captured. For text nodes, uses Range API to measure
+ * bounding rect, and extracts typography from the parent element.
+ * @private
+ */
+function inferContextualName(node, cs) {
+  if (node.id) return '#' + node.id;
+  const tag = node.tagName.toLowerCase();
+  const SEMANTIC_TAGS = {
+    header: 'Header', footer: 'Footer', nav: 'Nav', main: 'Main',
+    section: 'Section', article: 'Article', aside: 'Sidebar',
+    form: 'Form', button: 'Button', input: 'Input', img: 'Image',
+    svg: 'Icon', ul: 'List', ol: 'List', li: 'List Item',
+    table: 'Table', thead: 'Table Head', tbody: 'Table Body',
+    tr: 'Row', td: 'Cell', th: 'Cell', h1: 'H1', h2: 'H2', h3: 'H3',
+    h4: 'H4', h5: 'H5', h6: 'H6', p: 'Paragraph', span: 'Text'
+  };
+  if (SEMANTIC_TAGS[tag]) return SEMANTIC_TAGS[tag];
+  
+  const classNames = typeof node.className === 'string' ? node.className.trim() : '';
+  if (classNames) {
+    const ignoreRegex = /^(hover:|focus:|flex|w-|h-|p-|m-|text-|bg-|border-|rounded-|shadow-|grid|items-|justify-|absolute|relative|fixed|z-|hidden|block|inline|opacity-)/;
+    const clsList = classNames.split(/\s+/).filter(Boolean);
+    const semanticCls = clsList.find(c => !ignoreRegex.test(c));
+    
+    if (semanticCls) {
+      return semanticCls
+        .replace(/[-_]/g, ' ')
+        .replace(/\b\w/g, l => l.toUpperCase())
+        .trim();
+    }
+  }
+  
+  return 'Frame';
+}
+
+async function collectChildren(el, rootRect, depth, parentCs, parentOpacity, parentRect) {
+  const out = [];
+  for (const node of el.childNodes) {
+    if (node.nodeType === 1) {
+      try {
+        const nodeCs = _GCS(node);
+        if (performance.now() - _lastYield > 8) { await new Promise(r => setTimeout(r, 0)); _lastYield = performance.now(); }
+        const ir = await walkElement(node, rootRect, depth + 1, parentRect, parentCs);
+        if (ir) {
+          // CONTENTS FIX: expand display:contents sentinels inline so their
+          // children participate directly in this frame's layout — exactly
+          // how the browser treats them.
+          if (ir.type === 'contents') {
+            for (const c of ir.children) out.push(c);
+          } else {
+            ir._marginTop    = Math.round(parsePx(nodeCs.marginTop));
+            ir._marginBottom = Math.round(parsePx(nodeCs.marginBottom));
+            if (OPT_NAMES && (!ir.name || ir.name === 'Frame')) ir.name = inferContextualName(node, nodeCs);
+            out.push(ir);
+          }
+        } else if (TABLE_TAGS.has(node.tagName) || (node.querySelector && node.querySelector('table'))) {
+          // Critical: a table element or a container holding a table was discarded.
+          const nRect = node.getBoundingClientRect();
+          console.error('[easyHTML TABLE DISCARDED]', node.tagName,
+            node.className || '', 'rect:', nRect.width, '×', nRect.height,
+            'display:', nodeCs.display, 'parent:', el.tagName, el.className || '');
+        }
+      } catch (walkErr) {
+        console.warn('[easyHTML] walkElement error on child:', walkErr);
+      }
+    } else if (node.nodeType === 3) {
+      const textChild = extractDirectTextNode(node, parentCs, rootRect, parentOpacity);
+      if (textChild) out.push(textChild);
+    }
+  }
+  return out;
+}
+
+/**
+ * Captures a direct text node living inside a mixed-content element.
+ * Uses Range API to measure bounding rect. Returns a rich_text IR or null.
+ * @private
+ */
+function extractDirectTextNode(textNode, parentCs, rootRect, parentOpacity) {
+  // Respect parent's white-space: pre / pre-wrap / break-spaces preserve
+  // everything; pre-line keeps newlines, collapses horizontal whitespace.
+  const ws = parentCs.whiteSpace;
+  let rawText;
+  if (ws === 'pre' || ws === 'pre-wrap' || ws === 'break-spaces') {
+    rawText = textNode.textContent;
+  } else if (ws === 'pre-line') {
+    rawText = textNode.textContent.replace(/[ \t]+/g, ' ');
+  } else {
+    rawText = textNode.textContent.replace(/[\n\r]+/g, ' ').replace(/\s+/g, ' ');
+  }
+  const text = (ws === 'pre' || ws === 'pre-wrap' || ws === 'break-spaces' || ws === 'pre-line')
+    ? rawText.replace(/[ \t]+$/, '').replace(/^[ \t]+/, '')
+    : rawText.trim();
+  if (!text) return null;
+
+  let tRect;
+  try {
+    const range = _CDOC.createRange();
+    range.selectNode(textNode);
+    tRect = range.getBoundingClientRect();
+  } catch (e) {
+    return null;
+  }
+  if (tRect.width < 1 && tRect.height < 1) return null;
+
+  const st = extractTextStyles(parentCs);
+  const displayText = (st.textTransform === 'uppercase') ? text.toUpperCase() : text;
+  return {
+    type:     'rich_text',
+    name:     text.substring(0, 25),
+    x:        tRect.left - rootRect.left,
+    y:        tRect.top  - rootRect.top,
+    width:    tRect.width,
+    height:   tRect.height,
+    opacity:  parentOpacity,
+    fullText: displayText,
+    ranges:   [{ start: 0, end: displayText.length, styles: st }],
+    _flex:    { flexGrow: 0, flexShrink: 1, alignSelf: 'auto', position: 'static' },
+    _marginTop: 0, _marginBottom: 0,
+  };
+}
+
+/**
+ * Reorders children by computed z-index. Higher z-index comes LAST (drawn on top).
+ * Stable sort — elements with equal z-index keep their DOM order.
+ * No-op when every child has z-index 0.
+ * @private
+ */
+function sortChildrenByZIndex(children) {
+  const hasZOrder = children.some(c => c._flex && (c._flex.zIndex || 0) !== 0);
+  if (!hasZOrder) return;
+  children.sort((a, b) => ((a._flex && a._flex.zIndex) || 0) - ((b._flex && b._flex.zIndex) || 0));
+}
+
+/**
+ * Reifies per-child margins and `margin:auto` spacers as fixed/grow spacer
+ * frames in flex-column parents. Figma's Auto Layout exposes a single
+ * `itemSpacing` for every gap between siblings — there is no per-child margin.
+ * To preserve HTML's per-child margin-top / margin-bottom and flex-grow
+ * spacers (e.g. `margin-top: auto`), we measure each inter-child gap from
+ * the actual layout and insert spacer frames that encode the true gap, then
+ * zero the parent's `layout.gap` so the spacers own the spacing.
+ *
+ * A spacer is grow-1 when the observed gap exceeds the declared margins by
+ * a meaningful amount (margin:auto case); otherwise it is a fixed-height
+ * rectangle matching the observed gap.
+ *
+ * Only runs for flex-column parents with justify-content: flex-start —
+ * other justify modes already distribute free space themselves.
+ * @private
+ */
+function injectAutoMarginSpacers(children, el, cs, rect, rootRect, w, layout) {
+  const isFlex    = cs.display === 'flex' || cs.display === 'inline-flex';
+  const isFlexCol = isFlex && (cs.flexDirection === 'column' || cs.flexDirection === 'column-reverse');
+  if (!isFlexCol || children.length <= 1) return;
+
+  const jc = cs.justifyContent;
+  const isFlexStart = jc === 'flex-start' || jc === 'start' || jc === 'normal' || !jc;
+  if (!isFlexStart) return;
+
+  const padTop     = parsePx(cs.paddingTop);
+  const padLeft    = parsePx(cs.paddingLeft);
+  const padRight   = parsePx(cs.paddingRight);
+  const rowGap     = parsePx(cs.rowGap);
+  const parentRelX = rect.left - rootRect.left;
+  const parentRelY = rect.top  - rootRect.top;
+  const innerW     = Math.max(1, w - padLeft - padRight);
+
+  // In-flow children only — absolute/fixed stay untouched.
+  const isInFlow = (c) => !(c._flex && (c._flex.position === 'absolute' || c._flex.position === 'fixed'));
+
+  // Pass 1: measure the real gap between each consecutive in-flow pair.
+  // Decide up-front whether spacers are needed at all.
+  const pairs = [];
+  let prev = null;
+  let hasNonUniformGap = false;
+
+  for (const child of children) {
+    if (!isInFlow(child)) continue;
+    if (prev) {
+      const prevBottom = (prev.y - parentRelY) + prev.height;
+      const thisTop    = child.y - parentRelY;
+      const observed   = Math.max(0, Math.round(thisTop - prevBottom));
+      const declared   = (prev._marginBottom || 0) + (child._marginTop || 0) + rowGap;
+      const grow       = observed > declared + 4;
+      if (observed !== rowGap) hasNonUniformGap = true;
+      pairs.push({ prev, child, observed, declared, grow });
+    }
+    prev = child;
+  }
+
+  if (!hasNonUniformGap) return;
+
+  // Pass 2: rebuild the children list with spacers for every observed gap.
+  const withSpacers = [];
+  let pairIdx = 0;
+
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    withSpacers.push(child);
+    if (!isInFlow(child)) continue;
+
+    // Locate the pair whose "prev" is this child. If none (last in-flow child),
+    // no trailing spacer is needed.
+    const pair = pairs[pairIdx];
+    if (!pair || pair.prev !== child) continue;
+    pairIdx++;
+
+    const gap = pair.observed;
+    if (gap <= 0 && !pair.grow) continue;
+
+    const spacerH = Math.max(0, gap);
+    const spacerY = (child.y - parentRelY) + child.height;
+
+    withSpacers.push({
+      type:    'frame',
+      name:    'spacer',
+      x:       parentRelX + padLeft,
+      y:       parentRelY + spacerY,
+      width:   innerW,
+      height:  spacerH,
+      styles:  {},
+      layout:  {
+        layout: 'flex', direction: 'column', gap: 0, gapCross: 0,
+        justify: 'flex-start', align: 'flex-start',
+        wrap: false, padding: [0, 0, 0, 0],
+        minWidth: 0, maxWidth: 1e9, minHeight: 0, maxHeight: 1e9,
+      },
+      children: [],
+      _flex:   {
+        flexGrow:   pair.grow ? 1 : 0,
+        flexShrink: pair.grow ? 1 : 0,
+        alignSelf:  'stretch',
+        position:   'static',
+      },
+      _marginTop: 0, _marginBottom: 0,
+      isSpacer: true,
+    });
+  }
+
+  if (withSpacers.length !== children.length) {
+    children.length = 0;
+    withSpacers.forEach(c => children.push(c));
+    // Spacers now own the spacing — the parent must not add its own gap on top.
+    if (layout && layout.layout === 'flex') layout.gap = 0;
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 19 — IFRAME RENDERER
+//
+// Uses an srcdoc iframe instead of Shadow DOM because:
+//   - Shadow DOM can't run <script>, so Tailwind CDN JIT breaks.
+//   - srcdoc iframes execute scripts and share origin with the plugin UI.
+//
+// Resource strategy:
+//   - Preconnect / preload: stripped (except Google Fonts preconnect).
+//   - External stylesheets: kept if Google Fonts or Tailwind; otherwise removed.
+//   - External scripts: kept if Tailwind CDN; otherwise removed.
+//   - Inline <style>: always kept.
+//   - Tailwind CDN: injected when JIT arbitrary-value syntax (w-[…], bg-[#…])
+//     is detected in the source and no Tailwind script is present.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Regex detecting Tailwind arbitrary-value JIT syntax. */
+const TAILWIND_JIT_PATTERN = /class="[^"]*(?:w-\[|h-\[|text-\[|bg-\[|p-\[|gap-\[|rounded-\[|m-\[|px-\[|py-\[|pt-\[|pb-\[|pl-\[|pr-\[)/;
+
+/** URL predicates for resource filtering. */
+function isTailwindUrl(url)    { return url && (url.indexOf('tailwindcss.com') !== -1 || url.indexOf('tailwind.') !== -1); }
+function isGoogleFontsUrl(url) { return url && (url.indexOf('fonts.googleapis.com') !== -1 || url.indexOf('fonts.gstatic.com') !== -1); }
+
+/**
+ * Strips unneeded external resources from the DOMParser document, preserving
+ * only Tailwind CDN, Google Fonts, and inline styles.
+ * @private
+ */
+function stripUnneededResources(doc) {
+  doc.querySelectorAll('link[rel="preconnect"]').forEach(el => {
+    if (!isGoogleFontsUrl(el.href)) el.remove();
+  });
+  doc.querySelectorAll('link[rel="preload"]').forEach(el => el.remove());
+
+  doc.querySelectorAll('link[rel="stylesheet"]').forEach(el => {
+    if (!isTailwindUrl(el.href) && !isGoogleFontsUrl(el.href)) el.remove();
+  });
+
+  // External scripts: keep only Tailwind CDN. Inline scripts are stripped by the parser.
+  // REMOVED BLOCK: Allow all scripts to run natively for High Fidelity rendering.
+  // doc.querySelectorAll('script[src]').forEach(el => {
+  //   if (!isTailwindUrl(el.src)) el.remove();
+  // });
+
+  // Inline <script> tags (no src) — strip for safety. Inline <style> blocks are kept.
+  // REMOVED BLOCK: Allow inline scripts to populate data and charts.
+  // doc.querySelectorAll('script:not([src])').forEach(el => el.remove());
+}
+
+/**
+ * Injects Tailwind CDN when JIT arbitrary-value bracket patterns are detected
+ * in the source and no Tailwind script is already present.
+ * @private
+ */
+function injectTailwindIfNeeded(doc, htmlStr) {
+  const hasTailwindScript = !!doc.querySelector('script[src*="tailwind"]');
+  if (hasTailwindScript) return;
+
+  // Only inject when JIT bracket notation is actually used. A looser heuristic
+  // (class names like 'flex-col') would trigger Tailwind preflight reset and
+  // override the project's own CSS.
+  if (!TAILWIND_JIT_PATTERN.test(htmlStr)) return;
+
+  const tw = doc.createElement('script');
+  tw.src   = 'https://cdn.tailwindcss.com';
+  doc.head.insertBefore(tw, doc.head.firstChild);
+}
+
+/**
+ * Waits for all Google Fonts to load in the iframe, with a 5s hard timeout.
+ * Required for accurate text metrics (system fallbacks have different widths).
+ * @private
+ */
+async function waitForFonts(iDoc) {
+  if (!iDoc || !iDoc.fonts || !iDoc.fonts.ready) return;
+  const bail = new Promise(r => setTimeout(r, 5000));
+  await Promise.race([iDoc.fonts.ready, bail]);
+}
+
+/**
+ * Waits for the iframe's layout to settle via double requestAnimationFrame.
+ * In Figma's sandboxed plugin env, rAF can silently never fire — the 2s race
+ * prevents an infinite hang.
+ * @private
+ */
+async function waitForLayoutSettle(iWin) {
+  const raf = () => new Promise(r => {
+    if (iWin && iWin.requestAnimationFrame) iWin.requestAnimationFrame(r);
+    else r();
+  });
+  const bail = new Promise(r => setTimeout(r, 2000));
+  await Promise.race([raf().then(raf), bail]);
+  await new Promise(r => setTimeout(r, 300));
+}
+
+/**
+ * Renders an HTML string inside a hidden srcdoc iframe and returns the iframe
+ * element + its body. After this returns, _GCS and _CDOC point to the iframe,
+ * so getComputedStyle and createRange calls resolve against iframe styles.
+ *
+ * @param {string} htmlStr
+ * @returns {Promise<{host:HTMLIFrameElement, shadow:HTMLElement}>}
+ */
+async function renderAndExtract(htmlStr) {
+  const parser = new DOMParser();
+  const doc    = parser.parseFromString(htmlStr, 'text/html');
+
+  stripUnneededResources(doc);
+  injectTailwindIfNeeded(doc, htmlStr);
+
+  // Inject a script at the very top to disable Chart.js animations globally
+  // BEFORE the Chart.js library even initializes.
+  const animScript = doc.createElement('script');
+  animScript.textContent = `
+    let _Chart;
+    Object.defineProperty(window, 'Chart', {
+      get: () => _Chart,
+      set: (val) => {
+        if (val && val.defaults) {
+          val.defaults.animation = false;
+          val.defaults.responsiveAnimationDuration = 0;
+        }
+        _Chart = val;
+      },
+      configurable: true
+    });
+  `;
+  if (doc.head) doc.head.insertBefore(animScript, doc.head.firstChild);
+
+  // Off-screen iframe sized to a realistic desktop viewport.
+  // Using 6000x30000 causes any element with height: 100vh to become 30000px tall (giant block bug).
+  const iframe = document.createElement('iframe');
+  iframe.style.cssText = [
+    'position:fixed', 'left:-20000px', 'top:0',
+    'width:1440px',   'height:1024px',
+    'border:none',    'pointer-events:none',
+  ].join(';');
+  document.body.appendChild(iframe);
+
+  // Write + wait for load with a 8s hard timeout.
+  await new Promise((resolve) => {
+    const bail = setTimeout(resolve, 8000);
+    iframe.addEventListener('load', () => { clearTimeout(bail); resolve(); }, { once: true });
+    iframe.srcdoc = doc.documentElement.outerHTML;
+  });
+
+  const iWin = iframe.contentWindow;
+  const iDoc = iframe.contentDocument;
+
+  await waitForFonts(iDoc);
+  await waitForLayoutSettle(iWin);
+
+  // Force disable Chart.js animations and trigger immediate render if any exist
+  try {
+    if (iWin.Chart) {
+      if (iWin.Chart.instances) {
+        for (const key in iWin.Chart.instances) {
+          const chart = iWin.Chart.instances[key];
+          if (chart && chart.options) {
+            chart.options.animation = false;
+            chart.options.responsiveAnimationDuration = 0;
+            chart.update('none'); // Force sync render without animation
+          }
+        }
+      }
+      if (typeof iWin.Chart.getChart === 'function') {
+        const canvases = iDoc.querySelectorAll('canvas');
+        for (const canvas of canvases) {
+          const c = iWin.Chart.getChart(canvas);
+          if (c && typeof c.update === 'function') {
+            c.options.animation = false;
+            c.update('none');
+          }
+        }
+      }
+      await new Promise(r => setTimeout(r, 250));
+    } else {
+      // Even if instances aren't tracked, wait a bit for natural render
+      await new Promise(r => setTimeout(r, 250));
+    }
+  } catch (e) {
+    console.warn('[easyHTML] Failed to force Chart.js update', e);
+  }
+  // Force a synchronous reflow so table cells and flex containers with
+  // percentage widths (which may be deferred) get their final geometry
+  // before walkElement calls getBoundingClientRect().
+  void iDoc.body.offsetHeight;
+  await waitForLayoutSettle(iWin);
+  // Tables use a two-phase layout algorithm. Even after a forced reflow, cell
+  // rects can be zero until the second phase completes.
+  // Active polling: wait up to 1s for at least one td/th to have a positive height.
+  const tableCells = iDoc.querySelectorAll('td, th');
+  if (tableCells.length > 0) {
+    let waited = 0;
+    while (waited < 1000 && tableCells[0].getBoundingClientRect().height < 1) {
+      await new Promise(r => setTimeout(r, 50));
+      waited += 50;
+    }
+    console.log('[easyHTML table-poll] waited', waited, 'ms; first cell h =',
+      Math.round(tableCells[0].getBoundingClientRect().height));
+  }
+
+  // Freeze all CSS animations and transitions before walking the DOM.
+  // Running animations are captured at a random mid-frame state, causing
+  // pulsing rings, glow effects, and transforms to appear at arbitrary sizes
+  // and opacities. Removing animation entirely reverts elements to their base
+  // CSS styles — the design's static, intentional appearance.
+  try {
+    const freezeStyle = iDoc.createElement('style');
+    freezeStyle.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; }';
+    if (iDoc.head) iDoc.head.appendChild(freezeStyle);
+    void iDoc.body.offsetHeight; // force synchronous reflow
+  } catch (e) { /* non-critical — skip if sandbox restricts style injection */ }
+
+  // Rebind style resolver to the iframe's CSSOM.
+  _GCS  = function(el, pseudo) { return iWin.getComputedStyle(el, pseudo || undefined); };
+  _CDOC = iframe.contentDocument;
+
+  return { host: iframe, shadow: iframe.contentDocument.body };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 20 — ROOT SELECTION
+//
+// Decides which elements in the iframe body are "slides" (import roots):
+//   1. Explicit .slide / .slide-frame classes (deterministic)
+//   2. Children of a .page / .page-wrap / .stack / main container
+//   3. Visible top-level children of <body>
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * @param {HTMLElement} container - iframe body
+ * @returns {Element[]}
+ */
+function findRoots(container) {
+  const explicit = Array.from(container.querySelectorAll('.slide-frame, .slide'));
+  if (explicit.length) return explicit;
+  
+  // Dumb Camera: The entire page is a single snapshot.
+  return [container];
+}
+
+function findHiddenScreenContainer(root) {
+  if (detectHiddenScreens(root)) return root;
+  const all = Array.from(root.querySelectorAll('*'));
+  for (const el of all) {
+    if (detectHiddenScreens(el)) return el;
+  }
+  return null;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 20b — HIDDEN SCREEN DETECTION & CAPTURE
+//
+// Handles the "exclusive screen" pattern: a container whose children are all
+// absolutely-positioned full-coverage panels, with exactly one visible and
+// the rest display:none (mobile screens, tab panels, carousel slides).
+//
+// Also detects "companion" sibling groups that toggle in sync (e.g. description
+// cards below a phone frame). Each captured "variation" becomes ONE combined
+// frame: container + matched companion, giving the same output as html.to.design.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Detects if `container` uses the exclusive-screen pattern.
+ * Requirements:
+ *   1. ≥2 absolutely/fixed-positioned children.
+ *   2. Exactly 1 visible; ≥1 hidden (display:none).
+ *   3. The single visible child fills ≥70% of the container on both axes.
+ * @param {Element} container
+ * @returns {Element[]|null} ordered array of all screen children, or null
+ */
+function detectHiddenScreens(container) {
+  const cRect = container.getBoundingClientRect();
+  if (cRect.width < 10 || cRect.height < 10) return null;
+
+  const children = Array.from(container.children);
+  if (children.length < 2) return null;
+
+  const posAbs = children.filter(c => {
+    const pos = _GCS(c).position;
+    return pos === 'absolute' || pos === 'fixed';
+  });
+  if (posAbs.length < 2) return null;
+
+  const visible = posAbs.filter(c => _GCS(c).display !== 'none');
+  const hidden  = posAbs.filter(c => _GCS(c).display === 'none');
+  if (visible.length !== 1 || hidden.length === 0) return null;
+
+  const vRect = visible[0].getBoundingClientRect();
+  if (vRect.width < cRect.width * 0.7 || vRect.height < cRect.height * 0.7) return null;
+
+  return posAbs;
+}
+
+/**
+ * Finds sibling elements of `container` (at the same parent level) that
+ * follow the same exclusive-toggle pattern with exactly `count` members.
+ * The visible companion index must match the visible screen index.
+ * Returns the companion array in DOM order, or [] if not found.
+ * @param {Element}   container
+ * @param {number}    count         - expected count (= number of screens)
+ * @param {number}    visScreenIdx  - index of the currently-visible screen
+ * @returns {Element[]}
+ */
+function findCompanionElements(container, count, visScreenIdx) {
+  const parent = container.parentElement;
+  if (!parent) return [];
+
+  const siblings = Array.from(parent.children).filter(c => c !== container);
+
+  // Group by first non-state CSS class
+  const byClass = {};
+  for (const sib of siblings) {
+    const base = Array.from(sib.classList)
+      .find(c => c !== 'on' && c !== 'active' && c !== 'hidden' && c !== 'show');
+    if (!base) continue;
+    if (!byClass[base]) byClass[base] = [];
+    byClass[base].push(sib);
+  }
+
+  for (const group of Object.values(byClass)) {
+    // Accept groups with AT LEAST `count` members.
+    if (group.length < count) continue;
+    const visIdx   = group.findIndex(g => _GCS(g).display !== 'none');
+    if (visIdx < 0) continue;                     // none visible — skip
+    const hidCount = group.filter(g => _GCS(g).display === 'none').length;
+    if (hidCount === 0) continue;                 // all visible — not a toggle group
+    // Allow index mismatch of ±1 to tolerate JS state not yet executed at
+    // capture time (e.g. default active screen differs from default visible desc).
+    if (Math.abs(visIdx - visScreenIdx) > 1) continue;
+    return group.slice(0, count);                 // take only the N needed
+  }
+  return [];
+}
+
+/**
+ * Captures each variation as a full-page snapshot ("dumb camera" approach).
+ * For each variation: show only screen[i] + companion[i], force reflow, then
+ * walk the entire pageRoot so that Flexbox context and CSS inheritance are
+ * 100% preserved — no synthetic X/Y stitching needed.
+ *
+ * @param {Element}   pageRoot     - iframe body (the supreme root)
+ * @param {Element}   container    - the screen wrapper (e.g. .phone)
+ * @param {Element[]} screens      - all screen children in DOM order
+ * @param {object[]}  result       - IR array to push into
+ * @param {Element[]} [companions] - parallel sibling elements (e.g. .desc cards)
+ * @returns {Set<Element>} companion elements consumed (for skip-list)
+ */
+async function captureAllHiddenScreens(pageRoot, container, screens, result, companions) {
+  companions = companions || [];
+
+  const activeScreen   = screens.find(s => _GCS(s).display !== 'none');
+  const showScreenDisp = activeScreen ? _GCS(activeScreen).display : 'flex';
+  const activeComp     = companions.find(c => _GCS(c).display !== 'none');
+  const showCompDisp   = activeComp ? _GCS(activeComp).display : 'flex';
+
+  const savedScreens = screens.map(s => ({ el: s, val: s.style.display }));
+  const savedComps   = companions.map(c => ({ el: c, val: c.style.display }));
+
+  for (let i = 0; i < screens.length; i++) {
+    const screen    = screens[i];
+    const companion = companions[i] || null;
+
+    // Show only screen[i]
+    screens.forEach(s => { s.style.setProperty('display', 'none', 'important'); });
+    screen.style.setProperty('display', showScreenDisp, 'important');
+
+    // Show only companion[i]
+    if (companions.length > 0) {
+      companions.forEach(c => { c.style.setProperty('display', 'none', 'important'); });
+      if (companion) companion.style.setProperty('display', showCompDisp, 'important');
+    }
+
+    void pageRoot.offsetHeight; // force synchronous reflow
+
+    try {
+      const pageRect = pageRoot.getBoundingClientRect();
+      const ir = await walkElement(pageRoot, pageRect, 0, null, null);
+      if (!ir) continue;
+
+      const cls  = (screen.className || '').split(/\s+/).filter(Boolean).join(' ');
+      const name = cls || screen.id || ('Screen ' + (i + 1));
+      ir.x = 0; ir.y = 0;
+      ir.isRoot = true;
+      ir.name   = name;
+      result.push(ir);
+    } catch (e) {
+      console.warn('[easyHTML] captureAllHiddenScreens: failed for variation', i, ':', e);
+    }
+  }
+
+  savedScreens.forEach(({ el, val }) => {
+    if (val === '') el.style.removeProperty('display'); else el.style.display = val;
+  });
+  savedComps.forEach(({ el, val }) => {
+    if (val === '') el.style.removeProperty('display'); else el.style.display = val;
+  });
+
+  return new Set(companions);
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 21 — PARSE HTML (main entry point)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Parses an HTML string and returns an array of IR root nodes.
+ *
+ * Extended behaviour:
+ *   - Detects "exclusive screen" containers (hidden absolute siblings) and
+ *     captures all variations as full-page snapshots (pageRoot = body), so
+ *     Flexbox context, CSS inheritance and static siblings (e.g. <nav>) are
+ *     preserved 1:1 — no synthetic X/Y stitching needed.
+ *   - After a batch capture all sibling roots are marked as consumed to
+ *     prevent a duplicate frame from the final DOM state.
+ * @param {string} htmlStr
+ * @returns {Promise<object[]>}
+ */
+async function parseHTML(htmlStr) {
+  const oldIframe = document.getElementById('sandbox');
+  if (oldIframe) oldIframe.remove();
+
+  const { host, shadow } = await renderAndExtract(htmlStr);
+  host.id = 'sandbox';
+
+  try {
+    const roots    = findRoots(shadow);
+    const result   = [];
+    let   maxSlideH  = 0;
+    const skipElems  = new Set(); // elements already baked into a batch snapshot
+
+    for (const el of roots) {
+      if (skipElems.has(el)) continue;
+
+      const rootRect = el.getBoundingClientRect();
+      if (rootRect.width < 1 && rootRect.height < 1) continue;
+
+      // ── Hidden-screen pattern ─────────────────────────────────────────
+      const hiddenScreens = detectHiddenScreens(el);
+      if (hiddenScreens && hiddenScreens.length >= 2) {
+        const visIdx     = hiddenScreens.findIndex(s => _GCS(s).display !== 'none');
+        const companions = findCompanionElements(el, hiddenScreens.length, visIdx);
+
+        const beforeLen = result.length;
+        const consumed  = await captureAllHiddenScreens(shadow, el, hiddenScreens, result, companions);
+        consumed.forEach(c => skipElems.add(c));
+
+        // All sibling roots are now baked into each page snapshot — skip them
+        // to prevent a duplicate frame from the final DOM state.
+        roots.forEach(peer => { if (peer !== el) skipElems.add(peer); });
+
+        for (let ri = beforeLen; ri < result.length; ri++) {
+          if ((result[ri].height || 0) > maxSlideH) maxSlideH = result[ri].height;
+        }
+        continue;
+      }
+
+      // ── Normal single-root capture ─────────────────────────────────────
+      try {
+        const ir = await walkElement(el, rootRect, 0, null, null);
+        if (!ir) continue;
+        ir.x = 0; ir.y = 0;
+        ir.isRoot = true;
+        ir.name = host.contentDocument.title || 'Root';
+        result.push(ir);
+      } catch (rootErr) {
+        console.warn('[easyHTML] walkElement threw on root — skipping:', rootErr);
+      }
+    }
+
+    await postProcessImageNodes(result);
+    return result;
+  } finally {
+    // We NO LONGER remove the host here, so the preview can stay visible!
+    _GCS  = function(el, pseudo) { return getComputedStyle(el, pseudo || undefined); };
+    _CDOC = document;
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 22 — UI EVENT HANDLERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+const textarea     = document.getElementById('html-input');
+const importBtn    = document.getElementById('import-btn');
+const previewEl    = document.getElementById('preview');
+const fileInput    = document.getElementById('file-input');
+const textarePanel = document.getElementById('textarea-panel');
+const cardPaste    = document.getElementById('card-paste');
+const successModal = document.getElementById('success-modal');
+const modalSub     = document.getElementById('modal-sub');
+const modalOk      = document.getElementById('modal-ok');
+const previewBtn   = document.getElementById('preview-btn');
+
+let parsing = false;
+let parsedNodes = [];
+let debTimer = null;
+
+const _fontSeen = new Set();
+
+function sendChunkedImport(nodes) {
+  _fontSeen.clear();
+  parent.postMessage({ pluginMessage: { type: 'import-start' } }, '*');
+
+  const jsonStr = JSON.stringify(nodes);
+  const CHUNK_SIZE = 4 * 1024 * 1024; // 4MB
+  const totalChunks = Math.ceil(jsonStr.length / CHUNK_SIZE);
+
+  for (let i = 0; i < totalChunks; i++) {
+    const chunk = jsonStr.substring(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+    parent.postMessage({
+      pluginMessage: { type: 'import-root', chunk, index: i, total: totalChunks }
+    }, '*');
+  }
+
+  // Send images
+  const imgKeys = Object.keys(_imageMap);
+  const IMG_BATCH = 5;
+  for (let i = 0; i < imgKeys.length; i += IMG_BATCH) {
+    const batch = {};
+    for (let j = i; j < i + IMG_BATCH && j < imgKeys.length; j++) {
+      batch[imgKeys[j]] = _imageMap[imgKeys[j]];
+    }
+    parent.postMessage({
+      pluginMessage: { type: 'import-images', images: batch }
+    }, '*');
+  }
+
+  parent.postMessage({ pluginMessage: { type: 'import-end' } }, '*');
+}
+let _pasteOpen  = false;
+let isPreviewVisible = false;
+
+if (previewBtn) {
+  previewBtn.addEventListener('click', () => {
+    const sandbox = document.getElementById('sandbox');
+    if (!sandbox) return;
+    
+    isPreviewVisible = !isPreviewVisible;
+    if (isPreviewVisible) {
+      previewBtn.textContent = 'Ocultar Prévia';
+      previewBtn.style.background = 'var(--primary-bg)';
+      previewBtn.style.color = 'white';
+      
+      sandbox.style.opacity = '1';
+      sandbox.style.pointerEvents = 'auto';
+      sandbox.style.zIndex = '999';
+      sandbox.style.transform = 'scale(0.35)';
+      sandbox.style.transformOrigin = 'top left';
+      sandbox.style.left = '50%';
+      sandbox.style.top = '100px';
+      sandbox.style.marginLeft = '-252px';
+      sandbox.style.border = '2px solid rgba(0,0,0,0.5)';
+      sandbox.style.boxShadow = '0 10px 40px rgba(0,0,0,0.5)';
+      sandbox.style.borderRadius = '8px';
+    } else {
+      previewBtn.textContent = 'Prévia';
+      previewBtn.style.background = 'var(--control-bg)';
+      previewBtn.style.color = 'var(--text-primary)';
+      
+      sandbox.style.opacity = '0.01';
+      sandbox.style.pointerEvents = 'none';
+      sandbox.style.zIndex = '-1';
+      sandbox.style.transform = 'none';
+      sandbox.style.left = '-20000px';
+      sandbox.style.top = '0';
+      sandbox.style.marginLeft = '0';
+    }
+  });
+}
+
+// Textarea toggle from the "Colar código HTML" card.
+cardPaste.addEventListener('click', () => {
+  _pasteOpen = !_pasteOpen;
+  textarePanel.classList.toggle('open', _pasteOpen);
+  cardPaste.classList.toggle('active', _pasteOpen);
+  if (_pasteOpen) setTimeout(() => textarea.focus(), 280);
+});
+
+// Layout mode segmented control.
+const modePixel = document.getElementById('mode-pixel');
+const modeAuto  = document.getElementById('mode-auto');
+function selectMode(pixelPerfect) {
+  PIXEL_PERFECT = !!pixelPerfect;
+  modePixel.classList.toggle('active', PIXEL_PERFECT);
+  modeAuto .classList.toggle('active', !PIXEL_PERFECT);
+  modePixel.setAttribute('aria-selected', PIXEL_PERFECT ? 'true' : 'false');
+  modeAuto .setAttribute('aria-selected', PIXEL_PERFECT ? 'false' : 'true');
+  // Re-parse with the new mode if there is already HTML in the textarea.
+  if (textarea.value.trim()) {
+    clearTimeout(debTimer);
+    debTimer = setTimeout(() => runParse(textarea.value), 50);
+  }
+}
+modePixel.addEventListener('click', () => selectMode(true));
+modeAuto .addEventListener('click', () => selectMode(false));
+
+/**
+ * Parses the pasted HTML and populates the preview panel.
+ * Re-entrant guard via `parsing` flag — prevents concurrent parses from
+ * overlapping iframes.
+ */
+async function runParse(html) {
+  if (parsing) return;
+  parsedNodes = [];
+  _colorCache.clear();
+  importBtn.disabled = true;
+  if (previewBtn) previewBtn.disabled = true;
+
+  if (!html.trim()) {
+    previewEl.innerHTML = '<span class="preview-empty">Aguardando HTML…</span>';
+    setProgress('idle');
+    return;
+  }
+
+  parsing = true;
+  previewEl.innerHTML = '<span class="preview-empty">Processando…</span>';
+  setProgress('indeterminate', 'Calculando layout…');
+
+  try {
+    parsedNodes = await parseHTML(html);
+
+    if (!parsedNodes.length) {
+      previewEl.innerHTML = '<span class="preview-empty">Nenhum frame encontrado.</span>';
+      setProgress('error', 'Nenhum frame (.slide, .slide-frame) encontrado.');
+      return;
+    }
+
+    // Populate the preview rows.
+    previewEl.innerHTML = '';
+    parsedNodes.forEach((n, i) => {
+      const row = document.createElement('div');
+      row.className = 'preview-item';
+      row.innerHTML = `<div class="preview-dot"></div>Frame ${i + 1} &mdash; <span style="color:var(--t3);font-family:monospace">${n.name || 'frame'} &middot; ${Math.round(n.width)}&times;${Math.round(n.height)}</span>`;
+      previewEl.appendChild(row);
+    });
+
+    importBtn.disabled = false;
+    if (previewBtn) previewBtn.disabled = false;
+    setProgress('done', `${parsedNodes.length} frame(s) prontos.`);
+  } catch (e) {
+    previewEl.innerHTML = `<span class="preview-empty" style="color:var(--re)">Erro: ${e.message}</span>`;
+    setProgress('error', e.message);
+    console.error('[easyHTML] parseHTML error:', e);
+  } finally {
+    parsing = false;
+  }
+}
+
+// Textarea debounce — parse 600ms after last keystroke, 200ms after paste.
+textarea.addEventListener('input', () => {
+  clearTimeout(debTimer);
+  debTimer = setTimeout(() => runParse(textarea.value), 600);
+});
+textarea.addEventListener('paste', () => {
+  clearTimeout(debTimer);
+  debTimer = setTimeout(() => runParse(textarea.value), 200);
+});
+
+// File upload via the "Carregar arquivo HTML" card.
+fileInput.addEventListener('change', () => {
+  const file = fileInput.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    _pasteOpen = true;
+    textarePanel.classList.add('open');
+    cardPaste.classList.add('active');
+    textarea.value = e.target.result;
+    clearTimeout(debTimer);
+    runParse(e.target.result);
+  };
+  reader.onerror = () => setProgress('error', 'Não foi possível ler o arquivo.');
+  reader.readAsText(file, 'UTF-8');
+  fileInput.value = '';
+});
+
+// Import button → post IR to code.js.
+importBtn.addEventListener('click', () => {
+  if (!parsedNodes.length) return;
+  importBtn.disabled = true;
+  setProgress('progress', `Enviando ${parsedNodes.length} frame(s)…`, 5);
+  sendChunkedImport(parsedNodes);
+});
+
+// Header removed (close handled by Figma UI)
+
+// Success modal OK.
+modalOk.addEventListener('click', () => {
+  successModal.hidden = true;
+  importBtn.disabled  = !parsedNodes.length;
+  setProgress('idle');
+});
+
+// Messages from code.js (progress updates, completion, errors).
+window.onmessage = (event) => {
+  const msg = event.data?.pluginMessage;
+  if (!msg) return;
+
+  if (msg.type === 'status') {
+    const pct = Math.round(10 + ((msg.i || 0) / Math.max(msg.total || 1, 1)) * 85);
+    setProgress('progress', msg.text, pct);
+  }
+  if (msg.type === 'done') {
+    setProgress('idle');
+    modalSub.textContent = `${msg.count} frame${msg.count === 1 ? '' : 's'} importado${msg.count === 1 ? '' : 's'} com sucesso.`;
+    successModal.hidden = false;
+  }
+  if (msg.type === 'error') {
+    setProgress('error', 'Erro: ' + msg.text);
+    importBtn.disabled = false;
+  }
+};
+
+// ============================================================================
+// IR REFERENCE (what parseHTML produces — what code.js consumes)
+// ----------------------------------------------------------------------------
+// Every IR node is plain JSON:
+//
+//   {
+//     type: 'frame' | 'rich_text' | 'text' | 'rect' | 'svg' | 'img' | 'pseudo',
+//     name:    string,
+//     x, y, width, height: number,
+//     opacity: number (0..1),
+//
+//     // Frame / rect specific:
+//     styles: {
+//       background:    {r,g,b,a} | null,
+//       gradient:      { kind:'linear'|'radial', angle, stops:[{position, color}] } | null,
+//       backgroundImageUrl: string | null,
+//       bgScaleMode:   'FILL' | 'FIT' | 'TILE' | 'CROP',
+//       borderRadius:  { tl, tr, br, bl },
+//       border:        { top, right, bottom, left }  // each { width, color } | null
+//                     | null,
+//       outline:       { width, color } | null,      // CSS outline → stroke OUTSIDE
+//       shadows:       [{ type, x, y, blur, spread, color }, ...],
+//       shadow:        first shadow (legacy),
+//       layerBlur:     number,       // filter: blur()
+//       backgroundBlur:number,       // backdrop-filter: blur()
+//       opacity:       number,
+//       overflow:      boolean,      // true if overflow: hidden
+//       cssTransform:  number | null, // rotation in degrees
+//     },
+//
+//     // Frame-specific:
+//     layout: {
+//       layout:        'flex' | 'block',
+//       direction:     'row' | 'column',
+//       gap, gapCross: number,
+//       justify:       css justify-content value,
+//       align:         css align-items value,
+//       wrap:          boolean,
+//       padding:       [top, right, bottom, left],
+//       minWidth, maxWidth, minHeight, maxHeight: number (sentinels 0 / 1e9),
+//     },
+//     children: IRNode[],
+//
+//     // Rich text:
+//     fullText:  string,
+//     ranges:    [{ start, end, styles:{fontFamily, fontWeight, fontStyle, fontSize, color, …} }],
+//     autoWidth: boolean,
+//     maxLines:  number | null,      // from -webkit-line-clamp
+//
+//     // SVG:
+//     outerHTML: string,
+//
+//     // Image:
+//     src:          string,
+//     imageBytes:   Uint8Array | null,
+//     scaleMode:    'FILL' | 'FIT' | 'TILE' | 'CROP',
+//     borderRadius: { tl, tr, br, bl },
+//
+//     // Flex child state (consumed by code.js for FILL/HUG/FIXED logic):
+//     _flex: {
+//       flexGrow, flexShrink: number,
+//       alignSelf:  'auto' | 'stretch' | 'flex-start' | 'flex-end' | 'center' | 'baseline',
+//       position:   'static' | 'relative' | 'absolute' | 'fixed' | 'sticky',
+//       zIndex:     number,
+//     },
+//   }
+// ============================================================================
+// Options logic
+const settingsBtn = document.getElementById('settings-btn');
+const optionsModal = document.getElementById('options-modal');
+const optCancel = document.getElementById('opt-cancel');
+const optProceed = document.getElementById('opt-proceed');
+const togAuto = document.getElementById('tog-auto');
+const togHyper = document.getElementById('tog-hyper');
+const togNames = document.getElementById('tog-names');
+
+let OPT_NAMES = true;
+
+settingsBtn.addEventListener('click', () => {
+  optionsModal.hidden = false;
+  togAuto.classList.toggle('on', !PIXEL_PERFECT);
+});
+optCancel.addEventListener('click', () => {
+  optionsModal.hidden = true;
+});
+optProceed.addEventListener('click', () => {
+  optionsModal.hidden = true;
+});
+
+function setupToggle(el, onChange) {
+  el.addEventListener('click', () => {
+    const isOn = !el.classList.contains('on');
+    el.classList.toggle('on', isOn);
+    if (onChange) onChange(isOn);
+  });
+}
+
+setupToggle(togAuto, (isOn) => selectMode(!isOn));
+setupToggle(togHyper);
+setupToggle(togNames, (isOn) => { OPT_NAMES = isOn; });
+
+</script>
+</body>
+</html>
