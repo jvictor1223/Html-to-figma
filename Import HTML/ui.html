@@ -225,6 +225,29 @@ body {
 
 #file-input { display: none; }
 
+/* ── Re-import bar (shown when the selection came from an import) ── */
+.reimport-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  background: var(--control-bg);
+  border: var(--control-border);
+  border-radius: 6px;
+  box-shadow: var(--control-shadow);
+}
+.reimport-bar[hidden] { display: none; }
+.reimport-bar .rb-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reimport-bar .rb-text strong { color: var(--text-primary); font-weight: 500; }
+
 /* ── URL panel ── */
 .url-panel {
   display: none;
@@ -747,6 +770,12 @@ textarea::placeholder { color: var(--text-tertiary); }
 
 <!-- Scrollable Content -->
 <div class="scroll-content">
+  <!-- Re-import the selected (previously imported) frame -->
+  <div class="reimport-bar" id="reimport-bar" hidden>
+    <span class="rb-text" id="reimport-text"></span>
+    <button type="button" class="url-go" id="reimport-btn">Re-importar seleção</button>
+  </div>
+
   <!-- Action cards -->
   <div class="action-cards">
     <label class="action-card" for="file-input" id="card-file">
@@ -3747,8 +3776,16 @@ function currentSourceMeta(html) {
     pixelPerfect: PIXEL_PERFECT,
     importedAt: new Date().toISOString(),
   };
+  // Pasted/uploaded HTML has no URL to fetch again: keep the source itself so
+  // "Re-importar" works, unless it is too big for pluginData.
+  if (meta.kind === 'html') {
+    const src = typeof html === 'string' ? html : textarea.value;
+    if (src && src.length <= MAX_STORED_HTML) meta.html = src;
+  }
   return meta;
 }
+/** Largest pasted HTML (chars) stored on the node for re-import. */
+const MAX_STORED_HTML = 500 * 1024;
 
 /**
  * Sends one import to code.js.
@@ -3766,6 +3803,7 @@ function sendChunkedImport(nodes, extra) {
     section:     !!extra.section,
     sectionName: extra.sectionName || null,
     meta:        extra.meta || currentSourceMeta(),
+    replaceNodeId: extra.replaceNodeId || null,
   } } }, '*');
 
   const jsonStr = JSON.stringify(nodes);
@@ -4006,6 +4044,18 @@ window.onmessage = (event) => {
 
   if (msg.type === 'settings') {
     applySettings(msg.settings);
+    return;
+  }
+  if (msg.type === 'selection-source') {
+    showReimportBar(msg.info);
+    return;
+  }
+  if (msg.type === 'reimport') {
+    reimportFromSource(msg);
+    return;
+  }
+  if (msg.type === 'reimport-unavailable') {
+    setProgress('error', 'A seleção não veio de uma importação do easyHTML.');
     return;
   }
   if (msg.type === 'status') {
@@ -4271,6 +4321,107 @@ async function importFromUrl() {
 }
 urlGo.addEventListener('click', importFromUrl);
 urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') importFromUrl(); });
+
+// ── Re-import ("Re-importar" relaunch button / "Re-importar seleção") ──
+// code.js stores the import source (meta) on the imported node. Re-import
+// renders that source again with the viewports/mode it was imported with,
+// then code.js swaps the old node for the new one in place.
+const reimportBar  = document.getElementById('reimport-bar');
+const reimportText = document.getElementById('reimport-text');
+const reimportBtn  = document.getElementById('reimport-btn');
+let _selSource   = null;
+let _reimporting = false;
+
+function escHtml(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function showReimportBar(info) {
+  _selSource = info || null;
+  if (!info) { reimportBar.hidden = true; return; }
+  const from = info.kind === 'url' && info.url ? info.url
+    : info.hasHtml ? 'HTML colado' : 'HTML colado (não guardado)';
+  reimportText.innerHTML = `<strong>${escHtml(info.name)}</strong> · ${escHtml(from)}`;
+  reimportText.title = `${info.name} — ${from}`;
+  reimportBtn.disabled = _reimporting;
+  reimportBar.hidden = false;
+}
+
+reimportBtn.addEventListener('click', () => {
+  if (!_selSource || _reimporting) return;
+  // code.js answers with { type:'reimport', meta (with stored HTML), ... }.
+  parent.postMessage({ pluginMessage: { type: 'reimport-request', nodeId: _selSource.nodeId } }, '*');
+});
+
+/**
+ * msg: { meta, nodeId, nodeType, name, auto } from code.js.
+ * auto = launched from the relaunch button → close the plugin on success.
+ */
+async function reimportFromSource(msg) {
+  if (_reimporting) return;
+  const meta = msg.meta || {};
+  const isUrl = meta.kind === 'url' && meta.url;
+  if (!isUrl && !meta.html) {
+    const text = 'Este frame veio de HTML colado grande demais para ser guardado no arquivo. '
+      + 'Para re-importar, carregue ou cole o HTML original e importe de novo.';
+    setProgress('error', 'Re-importar: HTML original não guardado.');
+    previewEl.innerHTML = `<span class="preview-empty" style="color:var(--re)">${escHtml(text)}</span>`;
+    return;
+  }
+
+  _reimporting = true;
+  reimportBtn.disabled = true;
+  importBtn.disabled = true;
+  // Temporarily use the settings of the original import; the user's own
+  // settings (and the main panel) are restored in `finally`.
+  const saved = { vps: SELECTED_VPS, pp: PIXEL_PERFECT, base: CURRENT_BASE_URL };
+  let ok = false;
+  try {
+    const vps = (Array.isArray(meta.viewports) ? meta.viewports : []).filter(v => VIEWPORTS[v]);
+    SELECTED_VPS = new Set(vps.length ? vps : ['desktop']);
+    if (typeof meta.pixelPerfect === 'boolean') PIXEL_PERFECT = meta.pixelPerfect;
+
+    let html;
+    if (isUrl) {
+      setProgress('indeterminate', 'Re-importar · Baixando página…');
+      const res = await fetchPageHtml(meta.url);
+      CURRENT_BASE_URL = res.finalUrl;
+      html = res.html;
+    } else {
+      CURRENT_BASE_URL = null;
+      html = meta.html;
+    }
+
+    const nodes = await parseAllViewports(html, selectedViewports(), 'Re-importar');
+    if (!nodes.length) throw new Error('Nenhum frame encontrado.');
+    const fresh = currentSourceMeta(html);
+    setProgress('progress', `Re-importar · Enviando ${nodes.length} frame(s)…`, 5);
+    const done = await runImportJob(nodes, {
+      section:       msg.nodeType === 'SECTION',
+      sectionName:   msg.name,
+      meta:          fresh,
+      replaceNodeId: msg.nodeId,
+    });
+    if (!done || !done.count) throw new Error('Nenhum frame foi criado.');
+    ok = true;
+    setProgress('done', done.replaced ? 'Re-importado.' : 'Importado (o frame original não foi encontrado).');
+  } catch (e) {
+    setProgress('error', 'Re-importar: ' + (e && e.message ? e.message : e));
+  } finally {
+    SELECTED_VPS     = saved.vps;
+    PIXEL_PERFECT    = saved.pp;
+    CURRENT_BASE_URL = saved.base;
+    _reimporting = false;
+    reimportBtn.disabled = false;
+    importBtn.disabled = !parsedNodes.length;
+    // parseAllViewports reset the shared image map / CSS tokens: re-parse
+    // whatever the main panel had loaded so "Iniciar" still sends it intact.
+    if (parsedNodes.length) reparseIfLoaded();
+  }
+  if (ok && msg.auto) {
+    setTimeout(() => parent.postMessage({ pluginMessage: { type: 'close' } }, '*'), 800);
+  }
+}
 
 // Load persisted settings from code.js (figma.clientStorage).
 parent.postMessage({ pluginMessage: { type: 'get-settings' } }, '*');

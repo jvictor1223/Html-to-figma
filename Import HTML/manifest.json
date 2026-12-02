@@ -8,6 +8,9 @@
     "figma"
   ],
   "documentAccess": "dynamic-page",
+  "relaunchButtons": [
+    { "command": "reimport", "name": "Re-importar" }
+  ],
   "networkAccess": {
     "allowedDomains": [
       "*"

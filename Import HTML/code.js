@@ -2046,6 +2046,94 @@ var SOURCE_KEY = 'easyhtml-source';
 var SECTION_PADDING = 80;
 let _imageMapSession = {};
 
+// ── Re-import (relaunch button "Re-importar") ─────────────────────────────
+// manifest.json declares relaunchButtons [{ command:'reimport' }]. The top
+// imported node gets setRelaunchData({ reimport }) so Figma shows the button
+// in the properties panel; clicking it runs the plugin with
+// figma.command === 'reimport' (normal launches have figma.command === '').
+var _launchReimportSent = false;
+
+/** Stores the import source on the node + sets the relaunch button. */
+function storeSourceMeta(node, meta) {
+  var stored = meta;
+  try {
+    node.setPluginData(SOURCE_KEY, JSON.stringify(meta));
+  } catch (e) {
+    // Too big for pluginData (embedded HTML): keep the rest of the metadata.
+    stored = Object.assign({}, meta);
+    delete stored.html;
+    try { node.setPluginData(SOURCE_KEY, JSON.stringify(stored)); } catch (e2) { return; }
+  }
+  var desc;
+  if (stored.kind === 'url' && stored.url) {
+    desc = 'Importa de novo a partir de ' + stored.url;
+  } else if (stored.html) {
+    desc = 'Importa de novo a partir do HTML colado';
+  } else {
+    desc = 'HTML grande demais para guardar: re-importar pede o arquivo original';
+  }
+  if (desc.length > 120) desc = desc.slice(0, 119) + '…';
+  try { node.setRelaunchData({ reimport: desc }); } catch (e) {}
+}
+
+/** Reads SOURCE_KEY on node; returns the parsed meta or null. */
+function readSourceMeta(node) {
+  try {
+    var raw = node.getPluginData(SOURCE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+/** node or its nearest ancestor carrying SOURCE_KEY → { node, meta } | null. */
+function findSourceNode(node) {
+  for (var n = node; n && n.type !== 'PAGE' && n.type !== 'DOCUMENT'; n = n.parent) {
+    var meta = readSourceMeta(n);
+    if (meta) return { node: n, meta: meta };
+  }
+  return null;
+}
+
+function postReimport(node, meta, auto) {
+  figma.ui.postMessage({
+    type: 'reimport', meta: meta, nodeId: node.id,
+    nodeType: node.type, name: node.name, auto: !!auto,
+  });
+}
+
+/** Tells the UI whether the selection belongs to an import (no HTML sent). */
+function postSelectionSource() {
+  var sel = figma.currentPage.selection;
+  var found = sel.length === 1 ? findSourceNode(sel[0]) : null;
+  var info = null;
+  if (found) {
+    info = {
+      nodeId: found.node.id, name: found.node.name, nodeType: found.node.type,
+      kind: found.meta.kind, url: found.meta.url || null, hasHtml: !!found.meta.html,
+    };
+  }
+  figma.ui.postMessage({ type: 'selection-source', info: info });
+}
+figma.on('selectionchange', postSelectionSource);
+
+/**
+ * Puts `target` where the node `oldId` was (same parent, same index, same
+ * x/y) and removes the old node. Returns true when it replaced something.
+ */
+async function replaceOldNode(target, oldId) {
+  var old = null;
+  try { old = await figma.getNodeByIdAsync(oldId); } catch (e) {}
+  if (!old || old.removed || old === target || !old.parent) return false;
+  var parent = old.parent;
+  var idx = parent.children.indexOf(old);
+  var x = old.x, y = old.y;
+  if (target.type !== 'SECTION' && old.type !== 'SECTION') target.name = old.name;
+  parent.insertChild(Math.max(0, idx), target);
+  target.x = x;
+  target.y = y;
+  old.remove();
+  return true;
+}
+
 figma.ui.onmessage = async function (msg) {
 
   if (msg.type === 'import-start') {
@@ -2065,6 +2153,29 @@ figma.ui.onmessage = async function (msg) {
       var saved = await figma.clientStorage.getAsync(SETTINGS_KEY);
       figma.ui.postMessage({ type: 'settings', settings: saved || null });
     } catch (e) {}
+    // The UI asks for settings once, right after it loads: a safe moment to
+    // tell it about the selection and, when launched from the relaunch
+    // button, to start the re-import (settings arrive first, so the UI can
+    // restore them afterwards).
+    postSelectionSource();
+    if (figma.command === 'reimport' && !_launchReimportSent) {
+      _launchReimportSent = true;
+      var found = findSourceNode(figma.currentPage.selection[0]);
+      if (found) {
+        postReimport(found.node, found.meta, true);
+      } else {
+        figma.notify('Selecione um frame importado pelo easyHTML para re-importar.');
+      }
+    }
+    return;
+  }
+
+  if (msg.type === 'reimport-request') {
+    var reqNode = null;
+    try { reqNode = msg.nodeId ? await figma.getNodeByIdAsync(msg.nodeId) : null; } catch (e) {}
+    var reqFound = findSourceNode(reqNode || figma.currentPage.selection[0]);
+    if (reqFound) postReimport(reqFound.node, reqFound.meta, false);
+    else figma.ui.postMessage({ type: 'reimport-unavailable' });
     return;
   }
 
@@ -2188,8 +2299,15 @@ figma.ui.onmessage = async function (msg) {
           target = section;
         } catch (e) { console.warn('[easyHTML] section wrap failed:', e); }
       }
-      if (opts0.meta) {
-        try { target.setPluginData(SOURCE_KEY, JSON.stringify(opts0.meta)); } catch (e) {}
+      if (opts0.meta) storeSourceMeta(target, opts0.meta);
+
+      // ── Re-import: take the old node's place, then drop it ────────────
+      // Only reached once the new node was built, so a failed re-import
+      // never destroys the previous version.
+      var replaced = false;
+      if (opts0.replaceNodeId) {
+        try { replaced = await replaceOldNode(target, opts0.replaceNodeId); }
+        catch (e) { console.warn('[easyHTML] replace failed:', e); }
       }
 
       // ── Design-system pass ────────────────────────────────────────────
@@ -2216,7 +2334,8 @@ figma.ui.onmessage = async function (msg) {
 
       figma.currentPage.selection = [target];
       figma.viewport.scrollAndZoomIntoView([target]);
-      figma.ui.postMessage({ type: 'done', count: created.length, summary: summary, nodeId: target.id });
+      if (replaced) figma.notify('Re-importado');
+      figma.ui.postMessage({ type: 'done', count: created.length, summary: summary, nodeId: target.id, replaced: replaced });
 
     } catch (err) {
       figma.ui.postMessage({
