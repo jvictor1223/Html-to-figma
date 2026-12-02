@@ -762,8 +762,9 @@ textarea::placeholder { color: var(--text-tertiary); }
     </div>
     <div class="modal-option-row" id="row-opt-names">
       <div class="toggle-switch on" id="tog-names"></div>
-      HTML layer names
+      Nomes semânticos
     </div>
+    <div class="modal-hint">Lê o código da página (tags, ARIA, classes BEM, data-testid, títulos e textos) para nomear camadas como “Card / Plano Pro” e “Button / Assinar”, e componentes pelo tipo (“Card”). Guarda o seletor CSS de cada camada.</div>
     <div class="modal-option-row">
       <div class="toggle-switch on" id="tog-tokens"></div>
       Create variables &amp; styles
@@ -3641,6 +3642,220 @@ function inferContextualName(node, cs) {
   return 'Frame';
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 25 — NOMES SEMÂNTICOS (camadas e componentes)
+//
+// Reads the page source to name layers the way a designer would, in the
+// Figma convention "Kind / Label":
+//   kind  ← ARIA role › semantic tag › data-component/testid › readable class
+//           (BEM block/element, known UI vocabulary; CSS-in-JS hashes and
+//           utility classes such as Tailwind are ignored)
+//   label ← aria-label › title/alt › first heading inside › own short text ›
+//           placeholder/label[for] › icon id (<use href="#icon-search">)
+// e.g. "Header", "Nav / Menu principal", "Card / Plano Pro",
+//      "Button / Assinar agora", "Image / Foto do produto", "Icon / search".
+// ir.role keeps the kind alone (component names), ir.nodeKey the structural
+// tag.class (component detection), ir.selector a short CSS path.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const SEM_ROLES = {
+  banner: 'Header', navigation: 'Nav', contentinfo: 'Footer', main: 'Main', complementary: 'Sidebar',
+  dialog: 'Modal', alertdialog: 'Modal', tablist: 'Tabs', tab: 'Tab', tabpanel: 'Tab Panel', menu: 'Menu',
+  menubar: 'Menu', menuitem: 'Menu Item', alert: 'Alert', status: 'Status', search: 'Search', tooltip: 'Tooltip',
+  progressbar: 'Progress', slider: 'Slider', switch: 'Toggle', checkbox: 'Checkbox', radio: 'Radio',
+  radiogroup: 'Radio Group', button: 'Button', link: 'Link', listitem: 'List Item', list: 'List',
+  combobox: 'Select', listbox: 'Select', option: 'Option', img: 'Image', figure: 'Figure', form: 'Form',
+  region: 'Section', article: 'Article', grid: 'Grid', table: 'Table', row: 'Row', cell: 'Cell',
+  heading: 'Heading', toolbar: 'Toolbar', separator: 'Divider', feed: 'Feed', log: 'Log', marquee: 'Marquee',
+};
+const SEM_TAGS = {
+  header: 'Header', footer: 'Footer', nav: 'Nav', main: 'Main', aside: 'Sidebar', form: 'Form',
+  button: 'Button', a: 'Link', select: 'Select', textarea: 'Textarea', label: 'Label', img: 'Image',
+  picture: 'Image', video: 'Video', audio: 'Audio', canvas: 'Canvas', ul: 'List', ol: 'List', dl: 'List',
+  li: 'List Item', table: 'Table', thead: 'Table Head', tbody: 'Table Body', tfoot: 'Table Footer', tr: 'Row',
+  td: 'Cell', th: 'Header Cell', blockquote: 'Quote', figure: 'Figure', figcaption: 'Caption', dialog: 'Modal',
+  section: 'Section', article: 'Article', details: 'Accordion', summary: 'Accordion Header', fieldset: 'Fieldset',
+  hr: 'Divider', progress: 'Progress', meter: 'Meter', iframe: 'Embed', address: 'Address', menu: 'Menu',
+  h1: 'Heading 1', h2: 'Heading 2', h3: 'Heading 3', h4: 'Heading 4', h5: 'Heading 5', h6: 'Heading 6',
+  p: 'Paragraph', time: 'Time', code: 'Code', pre: 'Code Block',
+};
+// Known UI vocabulary inside class names → kind (order matters: first match).
+const SEM_VOCAB = [
+  [/^(navbar|nav-?bar|topbar|top-?nav|main-?nav|site-?nav|menu-?bar)$/, 'Nav'],
+  [/^(site-?header|page-?header|masthead|app-?bar|header)$/, 'Header'],
+  [/^(site-?footer|page-?footer|footer)$/, 'Footer'],
+  [/^(hero|jumbotron|masthead-?hero|banner-?hero|splash)$/, 'Hero'],
+  [/^(btn|button|cta|cta-?button)$/, 'Button'],
+  [/^(card|tile|panel|box)$/, 'Card'],
+  [/^(badge|pill|chip|tag|label|lozenge)$/, 'Badge'],
+  [/^(avatar|profile-?pic|user-?photo)$/, 'Avatar'],
+  [/^(modal|dialog|popup|pop-?over|lightbox|drawer|sheet)$/, 'Modal'],
+  [/^(tooltip|tip)$/, 'Tooltip'],
+  [/^(dropdown|select|combobox|picker)$/, 'Dropdown'],
+  [/^(tabs?|tab-?list|segmented)$/, 'Tabs'],
+  [/^(accordion|collapse|disclosure|faq)$/, 'Accordion'],
+  [/^(carousel|slider|swiper|slideshow|gallery)$/, 'Carousel'],
+  [/^(breadcrumbs?)$/, 'Breadcrumb'],
+  [/^(pagination|pager)$/, 'Pagination'],
+  [/^(sidebar|side-?nav|aside)$/, 'Sidebar'],
+  [/^(toolbar|actions|action-?bar)$/, 'Toolbar'],
+  [/^(alert|toast|snackbar|notification|notice|callout|banner)$/, 'Alert'],
+  [/^(input|field|form-?field|form-?control|text-?field|form-?group)$/, 'Input'],
+  [/^(search|search-?bar|search-?box)$/, 'Search'],
+  [/^(logo|brand|logotype)$/, 'Logo'],
+  [/^(icon|ico|svg-?icon)$/, 'Icon'],
+  [/^(price|pricing|plan|pricing-?card|plan-?card)$/, 'Pricing'],
+  [/^(testimonial|review|quote)$/, 'Testimonial'],
+  [/^(feature|benefit)s?$/, 'Feature'],
+  [/^(stat|metric|kpi|counter)s?$/, 'Stat'],
+  [/^(list|menu)$/, 'List'],
+  [/^(item|list-?item|entry|row)$/, 'Item'],
+  [/^(grid|columns|row|cols)$/, 'Grid'],
+  [/^(container|wrapper|wrap|inner|content|layout)$/, 'Container'],
+  [/^(section|block|module|band|strip)$/, 'Section'],
+  [/^(divider|separator|rule)$/, 'Divider'],
+  [/^(thumbnail|thumb|image|img|media|photo|cover)$/, 'Image'],
+  [/^(title|heading|headline)$/, 'Title'],
+  [/^(subtitle|eyebrow|kicker|overline)$/, 'Eyebrow'],
+  [/^(description|desc|body|text|copy|lead|caption)$/, 'Text'],
+  [/^(link|anchor)$/, 'Link'],
+];
+// Utility / generated class names that carry no meaning.
+const SEM_NOISE = /^(css|sc|jsx|emotion|e|tw|svelte|astro|chakra|mui|Mui[A-Z]\w*|makeStyles|styles?)-[\w-]*$|^_?[a-zA-Z]{1,3}\d[\w]*$|^(?=[a-z0-9]*\d)[a-z0-9]{5,8}$|^(hover|focus|active|disabled|group-hover|sm|md|lg|xl|2xl|dark|first|last|odd|even):|^-?(flex|grid|block|inline|hidden|contents|table|absolute|relative|fixed|sticky|static|container|w|h|min|max|p[xytrbl]?|m[xytrbl]?|space|gap|text|font|leading|tracking|bg|border|rounded|shadow|ring|outline|opacity|z|top|left|right|bottom|inset|items|justify|content|self|place|order|col|row|overflow|object|cursor|select|pointer|transition|duration|ease|delay|animate|transform|scale|rotate|translate|skew|origin|fill|stroke|sr|not|underline|uppercase|lowercase|capitalize|truncate|whitespace|break|align|aspect|basis|grow|shrink|float|clear|isolate|mix|blur|brightness|contrast|drop|grayscale|invert|saturate|sepia|backdrop|divide|placeholder|accent|caret|scroll|snap|touch|resize|appearance|columns|decoration|indent|list|visible|invisible|is|has|js|u|l|o|c|d|x|y)(-|$)/;
+
+function semWords(s) {
+  return String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_.:]+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/\b\w/g, c => c.toUpperCase());
+}
+function semClip(s, n = 32) {
+  s = String(s || '').replace(/\s+/g, ' ').trim();
+  return s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+}
+
+/** Kind from classes: BEM block/element, UI vocabulary, else a readable class. */
+function semKindFromClasses(el) {
+  const cls = Array.from(el.classList || []).filter(c => c.length > 1 && !SEM_NOISE.test(c));
+  for (const c of cls) {
+    const bem = /^([a-z][\w-]*?)(?:__([\w-]+?))?(?:--[\w-]+)?$/i.exec(c);
+    const block = bem ? bem[1] : c, elem = bem && bem[2];
+    const probe = (elem || block).toLowerCase();
+    for (const [re, kind] of SEM_VOCAB) if (re.test(probe)) return { kind: elem ? semWords(block) + ' ' + kind : kind, vocab: true };
+    // compound like "product-card", "pricing-table": last word in vocabulary
+    const parts = probe.split(/[-_]/);
+    for (const [re, kind] of SEM_VOCAB) if (re.test(parts[parts.length - 1])) return { kind: semWords(parts.slice(0, -1).join(' ')) + ' ' + kind, vocab: true };
+  }
+  const readable = cls.find(c => /^[a-zA-Z][a-zA-Z-]{2,30}$/.test(c) && !/\d/.test(c));
+  return { kind: readable ? semWords(readable.split('--')[0].split('__').pop()) : '', vocab: false };
+}
+
+function semOwnText(el, max = 40) {
+  let t = '';
+  for (const n of el.childNodes) if (n.nodeType === 3) t += n.textContent;
+  t = t.replace(/\s+/g, ' ').trim();
+  if (!t && el.innerText !== undefined && (el.innerText || '').length <= max) t = el.innerText;
+  return (t || '').replace(/\s+/g, ' ').trim();
+}
+
+function semLabel(el, kind) {
+  const a = (k) => (el.getAttribute(k) || '').trim();
+  let l = a('aria-label') || a('title') || a('alt');
+  if (!l && a('aria-labelledby')) {
+    const ref = el.ownerDocument.getElementById(a('aria-labelledby').split(/\s+/)[0]);
+    if (ref) l = ref.textContent;
+  }
+  const tag = el.localName;
+  if (!l && /^(input|select|textarea)$/.test(tag)) {
+    l = a('placeholder') || a('name');
+    if (el.id) { const lab = el.ownerDocument.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (lab) l = lab.textContent; }
+  }
+  if (!l && tag === 'svg') {
+    const t = el.querySelector('title'); if (t) l = t.textContent;
+    const u = el.querySelector('use'); const h = u && (u.getAttribute('href') || u.getAttribute('xlink:href'));
+    if (!l && h) l = h.replace(/^.*#/, '').replace(/^(icon|ico|i|svg|sprite)[-_]/i, '');
+  }
+  if (!l && tag === 'img') { const src = a('src'); if (src && !/^data:/.test(src)) l = src.split('/').pop().split('?')[0].replace(/\.\w+$/, '').replace(/[-_]+/g, ' '); }
+  if (!l && /^(Button|Link|Tab|Menu Item|Badge|Option|Accordion Header|Label)$/.test(kind)) l = semOwnText(el);
+  if (!l && !/^(Main|Header|Footer|Sidebar|Container|Grid|Row|Stack|Group|List|Table|Table Body|List Item|Item|Cell|Text|Paragraph|Heading \d)$/.test(kind)) {
+    const h = el.querySelector('h1,h2,h3,h4,h5,h6,[role="heading"],legend,caption');
+    // A list of cards has several headings of the same level: no single title.
+    if (h && el.querySelectorAll(h.localName).length === 1) l = h.textContent;
+  }
+  return semClip(l);
+}
+
+function semanticInfo(el) {
+  const tag = el.localName;
+  let kind = '';
+  const role = (el.getAttribute('role') || '').split(/\s+/)[0];
+  if (role && SEM_ROLES[role]) kind = SEM_ROLES[role];
+  if (!kind) {
+    const comp = el.getAttribute('data-component') || el.getAttribute('data-name') || el.getAttribute('data-block')
+      || el.getAttribute('data-testid') || el.getAttribute('data-test') || el.getAttribute('data-cy');
+    if (comp && comp.length < 40) kind = semWords(comp);
+  }
+  if (!kind && tag === 'input') {
+    const t = (el.getAttribute('type') || 'text').toLowerCase();
+    kind = t === 'checkbox' ? 'Checkbox' : t === 'radio' ? 'Radio' : /^(submit|button|reset)$/.test(t) ? 'Button' : t === 'range' ? 'Slider' : 'Input';
+  }
+  if (!kind && tag === 'svg') {
+    const r = el.getBoundingClientRect();
+    kind = Math.max(r.width, r.height) <= 64 ? 'Icon' : 'Illustration';
+  }
+  const fromCls = semKindFromClasses(el);
+  // Landmarks and form controls keep their tag; elsewhere a known class
+  // ("logo", "card", "btn") says more than <a>/<div>/<section>.
+  const STRONG_TAG = /^(header|footer|nav|main|aside|form|button|select|textarea|img|picture|video|table|thead|tbody|tr|td|th|ul|ol|dialog|h[1-6]|p)$/;
+  if (!kind && STRONG_TAG.test(tag)) kind = SEM_TAGS[tag];
+  if (!kind && fromCls.vocab) kind = fromCls.kind;
+  if (!kind && SEM_TAGS[tag]) kind = SEM_TAGS[tag];
+  if (!kind && fromCls.kind) kind = fromCls.kind;
+  if (!kind) {
+    const cs = _GCS(el);
+    kind = cs.display.includes('grid') ? 'Grid' : cs.display.includes('flex') ? (cs.flexDirection.startsWith('column') ? 'Stack' : 'Row') : 'Group';
+  }
+  const label = semLabel(el, kind);
+  const name = label && label.toLowerCase() !== kind.toLowerCase() ? `${kind} / ${label}` : kind;
+  return { kind, name };
+}
+
+/** Short, readable CSS path (stops at the nearest id). */
+function semSelector(el) {
+  const parts = [];
+  for (let n = el, d = 0; n && n.nodeType === 1 && d < 5; n = n.parentElement, d++) {
+    if (n.id && !/\d{3,}/.test(n.id)) { parts.unshift('#' + CSS.escape(n.id)); break; }
+    const tag = n.localName;
+    if (tag === 'body' || tag === 'html') break;
+    const cls = Array.from(n.classList || []).filter(c => !SEM_NOISE.test(c)).slice(0, 2).map(c => '.' + CSS.escape(c)).join('');
+    let part = tag + cls;
+    const p = n.parentElement;
+    if (p) {
+      const same = Array.from(p.children).filter(c => c.localName === tag);
+      if (same.length > 1) part += `:nth-of-type(${same.indexOf(n) + 1})`;
+    }
+    parts.unshift(part);
+  }
+  return parts.join(' > ');
+}
+
+/** Applies the semantic name to an IR node built from `el` (frames, images, icons). */
+function applySemanticName(ir, el) {
+  if (!ir || !el || el.nodeType !== 1) return;
+  try {
+    ir.selector = semSelector(el);
+    if (ir.type === 'pseudo' || ir.name === 'iframe (não capturado)') return; // placeholders keep their explanatory name
+    if (ir.type === 'rich_text' || ir.type === 'text') {
+      // Text layers are named by their content, as Figma does.
+      const t = ir.fullText || ir.text || '';
+      if (t.trim()) { ir.nodeKey = ir.nodeKey || ir.name; ir.name = semClip(t, 40); }
+      return;
+    }
+    const info = semanticInfo(el);
+    ir.nodeKey = ir.nodeKey || ir.name;
+    ir.role = info.kind;
+    ir.name = info.name;
+  } catch (e) { /* naming is cosmetic */ }
+}
+
 /**
  * Child nodes as laid out by the browser: an open shadow root replaces the
  * host's light DOM (Declarative Shadow DOM from extension captures), and a
@@ -3674,7 +3889,8 @@ async function collectChildren(el, rootRect, depth, parentCs, parentOpacity, par
           } else {
             ir._marginTop    = Math.round(parsePx(nodeCs.marginTop));
             ir._marginBottom = Math.round(parsePx(nodeCs.marginBottom));
-            if (OPT_NAMES && (!ir.name || ir.name === 'Frame')) ir.name = inferContextualName(node, nodeCs);
+            if (OPT_NAMES) applySemanticName(ir, node);
+            else if (!ir.name || ir.name === 'Frame') ir.name = inferContextualName(node, nodeCs);
             if (_HOVER_TARGETS && _HOVER_TARGETS.has(node)) await captureHoverState(node, ir, rootRect, depth + 1, parentRect, parentCs);
             protoTagIR(ir, node, el);
             out.push(ir);

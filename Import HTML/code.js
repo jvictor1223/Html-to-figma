@@ -1753,7 +1753,7 @@ function buildImg(ir) {
   if (ir._imageRef && _imageMapSession[ir._imageRef]) {
     var scaleMode = ir.scaleMode || 'FILL';
     r.fills = [{ type: 'IMAGE', imageHash: _imageMapSession[ir._imageRef], scaleMode: scaleMode }];
-    r.name  = label;
+    r.name  = ir.role ? ir.name : label;
     if (ir.borderRadius) applyBorderRadius(r, ir.borderRadius);
     return r;
   } else if (ir.imageBytes && ir.imageBytes.length) {
@@ -1761,7 +1761,7 @@ function buildImg(ir) {
       var img       = figma.createImage(ir.imageBytes);
       var scaleMode = ir.scaleMode || 'FILL';
       r.fills = [{ type: 'IMAGE', imageHash: img.hash, scaleMode: scaleMode }];
-      r.name  = label;
+      r.name  = ir.role ? ir.name : label;
 
       // Inherit border radius from object-fit: cover clipping intent.
       if (ir.borderRadius) applyBorderRadius(r, ir.borderRadius);
@@ -1798,6 +1798,19 @@ async function buildPseudo(ir) {
  */
 async function buildFigmaNode(ir) {
   if (!ir) return null;
+  var built = await buildFigmaNodeInner(ir);
+  if (built && (ir.role || ir.selector)) {
+    // Semantic metadata from the page source (ui.html SECTION 25): the
+    // element kind ("Card", "Button") and a CSS selector to find it again.
+    try {
+      if (ir.role) built.setPluginData('easyhtml-role', ir.role);
+      if (ir.selector) built.setPluginData('easyhtml-selector', ir.selector);
+    } catch (e) {}
+  }
+  return built;
+}
+
+async function buildFigmaNodeInner(ir) {
   if (ir.hover && !ir._hoverQueued) return await buildAndQueueHover(ir);
   if (ir.type === 'rich_text') return await buildRichText(ir);
   if (ir.type === 'text')      return await buildText(ir);
@@ -1857,7 +1870,7 @@ function irSignature(ir) {
     var kids = (ir.children || []).map(irSignature).join(',');
     var s = ir.styles || {};
     var bg = s.background ? [s.background.r, s.background.g, s.background.b].map(function (v) { return Math.round(v * 255); }).join('.') : '-';
-    sig = 'f:' + (ir.name || '') + ':' + (l.layout || '') + ':' + (l.direction || '') + ':' + w + ':' + bg + '[' + kids + ']';
+    sig = 'f:' + (ir.nodeKey || ir.name || '') + ':' + (l.layout || '') + ':' + (l.direction || '') + ':' + w + ':' + bg + '[' + kids + ']';
   }
   ir._sig = sig;
   return sig;
@@ -1981,7 +1994,36 @@ async function replaceWithInstance(node, main) {
   return true;
 }
 
+/**
+ * Component name from the semantic role shared by its copies ("Card",
+ * "Button / Primary"), so the Assets panel reads like a design system:
+ * the copy-specific label ("Card / Plano Pro") stays on the instances.
+ * The description keeps where it came from (selector + page).
+ */
+function nameComponent(main, copies, firstName) {
+  var role = '';
+  try { role = main.getPluginData('easyhtml-role'); } catch (e) {}
+  var base = role || String(firstName || main.name).split(' / ')[0];
+  if (base) {
+    var nm = base, n = 2;
+    while (_usedComponentNames[nm]) nm = base + ' ' + (n++);
+    _usedComponentNames[nm] = true;
+    main.name = nm;
+  }
+  try {
+    var sel = main.getPluginData('easyhtml-selector');
+    var url = (_session && _session.options && _session.options.meta && _session.options.meta.url) || '';
+    var desc = [];
+    desc.push(copies.length + ' ocorrência(s) na página importada.');
+    if (sel) desc.push('Seletor: ' + sel);
+    if (url) desc.push('Origem: ' + url);
+    main.description = desc.join('\n');
+  } catch (e) {}
+}
+var _usedComponentNames = {};
+
 async function componentizeRepeated() {
+  _usedComponentNames = {};
   var groups = [];
   Object.keys(_sigNodes).forEach(function (sig) {
     var nodes = _sigNodes[sig];
@@ -1998,9 +2040,11 @@ async function componentizeRepeated() {
     });
     if (alive.length < 2) continue;
     var main;
+    var instName = alive[0].name;
     try { main = figma.createComponentFromNode(alive[0]); }
     catch (e) { console.warn('[easyHTML] createComponentFromNode failed:', e); continue; }
     made++;
+    nameComponent(main, alive, instName);
     for (var k = 1; k < alive.length; k++) {
       try { if (await replaceWithInstance(alive[k], main)) instances++; }
       catch (e) { console.warn('[easyHTML] instance swap failed:', e); }
@@ -2869,7 +2913,9 @@ async function makeHoverComponentSet(node, ir, section) {
   hovComp.name = 'State=Hover';
 
   var set = figma.combineAsVariants([defComp, hovComp], section);
-  set.name = inst.name;
+  var hrole = '';
+  try { hrole = defComp.getPluginData('easyhtml-role'); } catch (e) {}
+  set.name = hrole || inst.name;
   styleComponentSet(set);
 
   await defComp.setReactionsAsync([{
