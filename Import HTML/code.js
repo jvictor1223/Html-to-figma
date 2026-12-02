@@ -26,6 +26,23 @@
 
 figma.showUI(__html__, { width: 520, height: 640, title: 'easyHTML - by JoCalix' });
 
+// Quick actions: "easyHTML" + a URL typed in the parameter field imports it
+// straight away (html.to.design offers the same from Figma's quick actions).
+// The UI may not be listening yet when 'run' fires, so the URL is held until
+// the UI asks for its settings (its first message).
+var _pendingQuickUrl = null;
+var _uiReady = false;
+figma.on('run', function (event) {
+  var url = event && event.parameters && event.parameters.url;
+  if (!url) return;
+  if (_uiReady) figma.ui.postMessage({ type: 'quick-import-url', url: String(url) });
+  else _pendingQuickUrl = String(url);
+});
+figma.parameters.on('input', function (ev) {
+  var q = (ev.query || '').trim();
+  ev.result.setSuggestions(q ? [q] : []);
+});
+
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SECTION 1 — CONSTANTS & MAPPINGS
@@ -266,12 +283,188 @@ function resolveStyle(family, weight, fontStyle) {
  * @param {string} fontStyle
  * @returns {Promise<{family:string, style:string}>}
  */
-async function ensureFont(family, weight, fontStyle) {
+// ── Font resolution against the fonts Figma actually has ────────────────────
+// html.to.design maps missing fonts to available ones; we do the same:
+//   1. user mapping (UI "Fontes ausentes" panel, saved per site)
+//   2. first family of the CSS font-family stack that Figma has installed
+//   3. CSS generic families (sans-serif, serif, monospace…) → common fonts
+//   4. Inter
+// Styles are matched by nearest weight + italic instead of exact names, so a
+// family that only ships "Medium" and "Bold" still gets the closest one.
+
+/** lowercased family → { family, styles: [style names] } */
+var _availFonts = null;
+/** requested family (lowercase) → family actually used, for the summary. */
+var _fontSubstitutions = {};
+/** user mapping from the UI: lowercased CSS family → Figma family. */
+var _fontMap = {};
+
+var GENERIC_FAMILIES = {
+  'sans-serif':         ['Inter', 'Roboto', 'Arial', 'Helvetica'],
+  'system-ui':          ['Inter', 'SF Pro Text', 'Segoe UI', 'Roboto'],
+  '-apple-system':      ['SF Pro Text', 'Inter'],
+  'blinkmacsystemfont': ['SF Pro Text', 'Inter'],
+  'ui-sans-serif':      ['Inter', 'Roboto'],
+  'serif':              ['Noto Serif', 'Georgia', 'Times New Roman', 'Merriweather', 'PT Serif'],
+  'ui-serif':           ['Noto Serif', 'Georgia'],
+  'monospace':          ['JetBrains Mono', 'Roboto Mono', 'Source Code Pro', 'IBM Plex Mono', 'Courier New'],
+  'ui-monospace':       ['JetBrains Mono', 'Roboto Mono', 'SF Mono', 'Menlo'],
+  'cursive':            ['Caveat', 'Dancing Script', 'Comic Neue'],
+  'fantasy':            ['Bebas Neue', 'Impact'],
+  'emoji':              ['Noto Color Emoji', 'Apple Color Emoji'],
+};
+
+/** Scripts Inter and most Latin fonts don't cover → Noto family per script. */
+var SCRIPT_FONTS = [
+  { re: /[぀-ヿㇰ-ㇿ]/, fonts: ['Noto Sans JP'] },
+  { re: /[가-힯ᄀ-ᇿ㄰-㆏]/, fonts: ['Noto Sans KR'] },
+  { re: /[一-鿿㐀-䶿]/, fonts: ['Noto Sans SC', 'Noto Sans TC', 'Noto Sans JP'] },
+  { re: /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/, fonts: ['Noto Sans Arabic', 'Noto Naskh Arabic'] },
+  { re: /[֐-׿]/, fonts: ['Noto Sans Hebrew'] },
+  { re: /[฀-๿]/, fonts: ['Noto Sans Thai'] },
+  { re: /[ऀ-ॿ]/, fonts: ['Noto Sans Devanagari'] },
+  { re: /[ঀ-৿]/, fonts: ['Noto Sans Bengali'] },
+  { re: /[஀-௿]/, fonts: ['Noto Sans Tamil'] },
+];
+
+async function loadAvailableFonts() {
+  if (_availFonts) return _availFonts;
+  _availFonts = {};
+  try {
+    var list = await figma.listAvailableFontsAsync();
+    for (var i = 0; i < list.length; i++) {
+      var fn = list[i].fontName;
+      var k = fn.family.toLowerCase();
+      if (!_availFonts[k]) _availFonts[k] = { family: fn.family, styles: [] };
+      _availFonts[k].styles.push(fn.style);
+    }
+  } catch (e) { /* keep empty map → old behaviour (try-load) */ }
+  return _availFonts;
+}
+
+function cleanFamily(name) {
+  return String(name || '').trim().replace(/^['"]|['"]$/g, '').trim();
+}
+
+function availableFamily(name) {
+  if (!_availFonts) return null;
+  var e = _availFonts[cleanFamily(name).toLowerCase()];
+  return e ? e.family : null;
+}
+
+function firstAvailable(names) {
+  for (var i = 0; i < names.length; i++) {
+    var f = availableFamily(names[i]);
+    if (f) return f;
+  }
+  return null;
+}
+
+/** Figma style name → { weight, italic }. */
+function parseStyleName(style) {
+  var s = String(style).toLowerCase().replace(/[\s_-]+/g, '');
+  var italic = /italic|oblique/.test(s);
+  var w = 400;
+  if (/hairline|thin/.test(s)) w = 100;
+  else if (/extralight|ultralight/.test(s)) w = 200;
+  else if (/light/.test(s)) w = 300;
+  else if (/medium/.test(s)) w = 500;
+  else if (/semibold|demibold/.test(s)) w = 600;
+  else if (/extrabold|ultrabold/.test(s)) w = 800;
+  else if (/black|heavy/.test(s)) w = 900;
+  else if (/bold/.test(s)) w = 700;
+  var m = s.match(/(\d{3})/);
+  if (m) w = parseInt(m[1], 10);
+  var odd = /condensed|narrow|compressed|expanded|extended|wide|display|caption|text$|small/.test(s);
+  return { weight: w, italic: italic, odd: odd };
+}
+
+/** Nearest available style for a CSS weight / italic flag. */
+function pickStyle(family, weight, italic) {
+  var e = _availFonts && _availFonts[family.toLowerCase()];
+  if (!e || !e.styles.length) return weightToStyle(weight, italic);
+  var target = parseInt(weight, 10) || 400;
+  var best = null, bestScore = Infinity;
+  for (var i = 0; i < e.styles.length; i++) {
+    var p = parseStyleName(e.styles[i]);
+    var score = Math.abs(p.weight - target) + (p.italic !== italic ? 1000 : 0) + (p.odd ? 60 : 0);
+    // CSS rule: for weights > 500 prefer heavier on ties, otherwise lighter.
+    if (p.weight !== target) score += (target > 500 ? (p.weight < target ? 1 : 0) : (p.weight > target ? 1 : 0));
+    if (score < bestScore) { bestScore = score; best = e.styles[i]; }
+  }
+  return best;
+}
+
+/**
+ * CSS (family stack, weight, style) → Figma { family, style } that exists.
+ * Records substitutions so the UI can report them.
+ */
+function resolveFontName(family, weight, fontStyle, stack) {
+  var italic = fontStyle === 'italic' || fontStyle === 'oblique';
+  var names = (stack && stack.length ? stack : [family || 'Inter']).map(cleanFamily).filter(Boolean);
+  var requested = names[0] || 'Inter';
+  var chosen = null;
+
+  // 1. explicit user mapping for any family in the stack (first wins)
+  for (var i = 0; i < names.length && !chosen; i++) {
+    var mapped = _fontMap[names[i].toLowerCase()];
+    if (mapped && (!_availFonts || availableFamily(mapped))) chosen = availableFamily(mapped) || mapped;
+  }
+  // 2/3. installed family or generic keyword, in stack order
+  for (var j = 0; j < names.length && !chosen; j++) {
+    chosen = availableFamily(names[j]);
+    if (!chosen && GENERIC_FAMILIES[names[j].toLowerCase()]) chosen = firstAvailable(GENERIC_FAMILIES[names[j].toLowerCase()]);
+  }
+  // Old behaviour when the font list is unavailable: trust the first name.
+  if (!chosen && (!_availFonts || !Object.keys(_availFonts).length)) chosen = requested;
+  if (!chosen) chosen = availableFamily('Inter') || 'Inter';
+
+  if (chosen.toLowerCase() !== requested.toLowerCase() && !GENERIC_FAMILIES[requested.toLowerCase()]) {
+    _fontSubstitutions[requested] = chosen;
+  }
+  return { family: chosen, style: FAMILY_STYLES[chosen] ? resolveStyle(chosen, weight, fontStyle) : pickStyle(chosen, weight, italic) };
+}
+
+/** After characters are set: give non-Latin runs a font that has the glyphs. */
+async function applyScriptFallbacks(t) {
+  var text = t.characters;
+  if (!text || /^[\u0000-׿Ḁ-⃏]*$/.test(text)) return; // Latin/Greek/Cyrillic only
+  // Han ideographs follow the language around them: Japanese when the text
+  // has kana, Korean when it has Hangul, Chinese otherwise.
+  var hasKana = SCRIPT_FONTS[0].re.test(text), hasHangul = SCRIPT_FONTS[1].re.test(text);
+  for (var si = 0; si < SCRIPT_FONTS.length; si++) {
+    var sf = SCRIPT_FONTS[si];
+    if (!sf.re.test(text)) continue;
+    var candidates = sf.fonts;
+    if (si === 2 && hasKana)   candidates = ['Noto Sans JP'].concat(sf.fonts);
+    if (si === 2 && hasHangul) candidates = ['Noto Sans KR'].concat(sf.fonts);
+    var fam = firstAvailable(candidates);
+    if (!fam) continue;
+    var i = 0;
+    while (i < text.length) {
+      if (!sf.re.test(text.charAt(i))) { i++; continue; }
+      var start = i;
+      while (i < text.length && (sf.re.test(text.charAt(i)) || /[\s\d.,!?:;、。・ー]/.test(text.charAt(i)))) i++;
+      try {
+        var cur = t.getRangeFontName(start, start + 1);
+        if (cur !== figma.mixed && cur.family.toLowerCase().indexOf('noto') === 0) continue;
+        var w = cur !== figma.mixed ? parseStyleName(cur.style) : { weight: 400, italic: false };
+        var fn = { family: fam, style: pickStyle(fam, w.weight, false) };
+        await figma.loadFontAsync(fn);
+        t.setRangeFontName(start, i, fn);
+      } catch (e) {}
+    }
+  }
+}
+
+async function ensureFont(family, weight, fontStyle, stack) {
+  var resolved = resolveFontName(family, weight, fontStyle, stack);
   var resolvedStyle = resolveStyle(family || 'Inter', weight, fontStyle);
 
   var candidates = [
+    [resolved.family,   resolved.style],
     [family || 'Inter', resolvedStyle],
-    [family || 'Inter', 'Regular'],
+    [resolved.family,   'Regular'],
     ['Inter',           resolvedStyle],
     ['Inter',           'Regular'],
   ];
@@ -304,7 +497,7 @@ function collectFontsFromIR(node, seen) {
   if (node.type === 'rich_text' && node.ranges) {
     for (var i = 0; i < node.ranges.length; i++) {
       var st = node.ranges[i].styles || {};
-      var key = (st.fontFamily || 'Inter') + '\x01'
+      var key = (st.fontStack ? st.fontStack.join(',') : (st.fontFamily || 'Inter')) + '\x01'
               + (st.fontWeight || 400)     + '\x01'
               + (st.fontStyle  || 'normal');
       if (!seen[key]) {
@@ -312,6 +505,7 @@ function collectFontsFromIR(node, seen) {
           family:    st.fontFamily,
           weight:    st.fontWeight,
           fontStyle: st.fontStyle,
+          stack:     st.fontStack,
         };
       }
     }
@@ -978,7 +1172,7 @@ async function buildRichText(ir) {
   // Pre-load every font referenced in this node's ranges.
   for (var pi = 0; pi < ranges.length; pi++) {
     var ps = ranges[pi].styles || {};
-    await ensureFont(ps.fontFamily, ps.fontWeight, ps.fontStyle);
+    await ensureFont(ps.fontFamily, ps.fontWeight, ps.fontStyle, ps.fontStack);
   }
 
   var t  = figma.createText();
@@ -986,7 +1180,7 @@ async function buildRichText(ir) {
 
   // Base style = first range — must be applied before characters are written.
   var base     = ranges.length ? (ranges[0].styles || {}) : {};
-  var baseFont = await ensureFont(base.fontFamily, base.fontWeight, base.fontStyle);
+  var baseFont = await ensureFont(base.fontFamily, base.fontWeight, base.fontStyle, base.fontStack);
   t.fontName   = baseFont;
   t.fontSize   = Math.max(1, safeNumber(base.fontSize, 14));
   // Default to black (browser's initial text color) when no color is resolvable.
@@ -1012,7 +1206,7 @@ async function buildRichText(ir) {
     if (s >= e) continue;
 
     var st   = range.styles || {};
-    var font = await ensureFont(st.fontFamily, st.fontWeight, st.fontStyle);
+    var font = await ensureFont(st.fontFamily, st.fontWeight, st.fontStyle, st.fontStack);
 
     try { t.setRangeFontName(s, e, font); }                                    catch (err) {}
     try { t.setRangeFontSize(s, e, Math.max(1, safeNumber(st.fontSize, 14))); }catch (err) {}
@@ -1041,6 +1235,9 @@ async function buildRichText(ir) {
       try { t.setRangeHyperlink(s, e, { type: 'URL', value: range.href }); } catch (err) {}
     }
   }
+
+  // Non-Latin scripts (CJK, Arabic, Hebrew, Thai, Indic) → Noto per script.
+  await applyScriptFallbacks(t);
 
   // Step 5 + 6: horizontal sizing + textAutoResize.
   // Read base font size from IR (not t.fontSize — which returns figma.mixed
@@ -1824,14 +2021,26 @@ function textStyleKey(seg) {
   return [seg.fontName.family, seg.fontName.style, Math.round(seg.fontSize * 100) / 100, lh, ls, seg.textCase || 'ORIGINAL'].join('|');
 }
 
-async function applyTokens(roots, cssTokens) {
+async function applyTokens(roots, cssTokens, extra) {
+  extra = extra || {};
+  var themeOf = extra.themes || {};          // root id → 'dark' | 'light' | 'auto'
   var all = [];
-  for (var r = 0; r < roots.length; r++) all = all.concat(flattenTree(roots[r]));
+  var isDarkNode = {};                       // node id → true when under a dark root
+  for (var r = 0; r < roots.length; r++) {
+    var nodesOfRoot = flattenTree(roots[r]);
+    var dark = themeOf[roots[r].id] === 'dark';
+    for (var nr = 0; nr < nodesOfRoot.length; nr++) if (dark) isDarkNode[nodesOfRoot[nr].id] = true;
+    all = all.concat(nodesOfRoot);
+  }
   // Instance sublayers inherit from their main component; touching them
   // would only create redundant overrides.
   all = all.filter(function (n) { return n.type === 'INSTANCE' || !isInsideInstanceOrComponent(n); });
+  var hasDarkRoots = Object.keys(isDarkNode).length > 0;
+  var hasLightRoots = roots.some(function (rt) { return themeOf[rt.id] !== 'dark'; });
 
   // ── 1. Colors → variables ───────────────────────────────────────────────
+  // Usage is counted on light/auto frames; dark frames reuse the same
+  // variables through a "Dark" mode when the page declares dark tokens.
   var usage = {};          // key → { color, count }
   function countPaints(paints) {
     if (!paints || paints === figma.mixed) return;
@@ -1845,6 +2054,7 @@ async function applyTokens(roots, cssTokens) {
   }
   for (var i = 0; i < all.length; i++) {
     var n = all[i];
+    if (hasLightRoots && isDarkNode[n.id]) continue;
     if (n.type === 'TEXT') {
       var segs = n.getStyledTextSegments(['fills']);
       for (var si = 0; si < segs.length; si++) countPaints(segs[si].fills);
@@ -1854,11 +2064,14 @@ async function applyTokens(roots, cssTokens) {
     }
   }
 
-  var cssByKey = {};
+  var cssByKey = {};       // light color key → token name
+  var darkByName = {};     // token name → dark color
   (cssTokens || []).forEach(function (t) {
     if (!t || !t.color) return;
-    var k = colorKey(t.color);
-    if (!cssByKey[k]) cssByKey[k] = cssTokenToVarName(t.name);
+    var k = colorKey(hasLightRoots ? t.color : (t.dark || t.color));
+    var nm = cssTokenToVarName(t.name);
+    if (!cssByKey[k]) cssByKey[k] = nm;
+    if (t.dark) darkByName[nm] = t.dark;
   });
 
   // Reuse local COLOR variables with an identical value.
@@ -1877,9 +2090,10 @@ async function applyTokens(roots, cssTokens) {
 
   var keys = Object.keys(usage);
   var varByKey = {};
-  var created = { variables: 0, textStyles: 0, effectStyles: 0, reused: 0 };
+  var created = { variables: 0, textStyles: 0, effectStyles: 0, colorStyles: 0, reused: 0, darkMode: false };
   var targetColl = null;
   var usedNames = {};
+  var namedVars = {};      // token name → variable created for it
   for (var ki = 0; ki < keys.length; ki++) {
     var key = keys[ki];
     if (existingByKey[key]) { varByKey[key] = existingByKey[key]; created.reused++; continue; }
@@ -1899,36 +2113,124 @@ async function applyTokens(roots, cssTokens) {
       nv.setValueForMode(targetColl.defaultModeId, { r: c.r, g: c.g, b: c.b, a: 1 });
       try { nv.scopes = ['ALL_FILLS', 'STROKE_COLOR', 'EFFECT_COLOR']; } catch (e) {}
       varByKey[key] = nv;
+      if (cssByKey[key]) namedVars[cssByKey[key]] = nv;
       created.variables++;
     } catch (e) { console.warn('[easyHTML] createVariable failed for', name, e); }
   }
 
-  function bindPaints(paints) {
+  // ── Dark mode: a second mode on the collection, filled from dark tokens ──
+  var darkModeId = null;
+  var darkVarByKey = {};
+  if (hasDarkRoots && hasLightRoots && targetColl && Object.keys(darkByName).length) {
+    try {
+      var existingDark = targetColl.modes.filter(function (m) { return /dark|escuro/i.test(m.name); })[0];
+      darkModeId = existingDark ? existingDark.modeId : targetColl.addMode('Dark');
+      var defMode = targetColl.modes.filter(function (m) { return m.modeId === targetColl.defaultModeId; })[0];
+      if (defMode && /^mode 1$/i.test(defMode.name)) targetColl.renameMode(defMode.modeId, 'Light');
+      created.darkMode = true;
+    } catch (e) {
+      darkModeId = null; // e.g. plan limited to one mode per collection
+      created.darkModeError = String(e && e.message || e);
+    }
+    if (darkModeId) {
+      Object.keys(darkByName).forEach(function (nm) {
+        var dv = namedVars[nm];
+        if (!dv) return;
+        var dc = darkByName[nm];
+        try { dv.setValueForMode(darkModeId, { r: dc.r, g: dc.g, b: dc.b, a: 1 }); } catch (e) {}
+        darkVarByKey[colorKey(dc)] = darkVarByKey[colorKey(dc)] || dv;
+      });
+    }
+  }
+
+  function bindPaints(paints, dark) {
     var changed = false;
     var out = paints.map(function (p) {
       if (p.type !== 'SOLID' || p.boundVariables && p.boundVariables.color) return p;
-      var vv = varByKey[colorKey(p.color)];
+      var k = colorKey(p.color);
+      var vv = dark ? (darkModeId ? darkVarByKey[k] : null) || (varByKey[k] && !darkByNameHasVar(varByKey[k]) ? varByKey[k] : null)
+                    : varByKey[k];
       if (!vv) return p;
       changed = true;
       return figma.variables.setBoundVariableForPaint(p, 'color', vv);
     });
     return changed ? out : null;
   }
+  // A themed variable must not bind a dark-frame color that merely equals
+  // its light value (it would flip to the dark value under the Dark mode).
+  function darkByNameHasVar(vr) {
+    return Object.keys(darkByName).some(function (nm) { return namedVars[nm] === vr; });
+  }
 
   for (var bi = 0; bi < all.length; bi++) {
     var bn = all[bi];
+    var dk = !!isDarkNode[bn.id] && hasLightRoots;
     try {
       if (bn.type === 'TEXT') {
         var fsegs = bn.getStyledTextSegments(['fills']);
         for (var fs = 0; fs < fsegs.length; fs++) {
-          var nf = bindPaints(fsegs[fs].fills);
+          var nf = bindPaints(fsegs[fs].fills, dk);
           if (nf) bn.setRangeFills(fsegs[fs].start, fsegs[fs].end, nf);
         }
       } else {
-        if ('fills' in bn && bn.fills !== figma.mixed) { var f2 = bindPaints(bn.fills); if (f2) bn.fills = f2; }
-        if ('strokes' in bn) { var s2 = bindPaints(bn.strokes); if (s2) bn.strokes = s2; }
+        if ('fills' in bn && bn.fills !== figma.mixed) { var f2 = bindPaints(bn.fills, dk); if (f2) bn.fills = f2; }
+        if ('strokes' in bn) { var s2 = bindPaints(bn.strokes, dk); if (s2) bn.strokes = s2; }
       }
     } catch (e) {}
+  }
+  if (darkModeId) {
+    for (var dr = 0; dr < roots.length; dr++) {
+      if (themeOf[roots[dr].id] !== 'dark') continue;
+      try { roots[dr].setExplicitVariableModeForCollection(targetColl, darkModeId); } catch (e) {}
+    }
+  }
+
+  // ── 1b. Color styles: reuse local ones, optionally create from variables ──
+  var styleByKey = {}, styleByVar = {};
+  var localPaint = await figma.getLocalPaintStylesAsync();
+  for (var ps = 0; ps < localPaint.length; ps++) {
+    var pst = localPaint[ps];
+    if (pst.paints.length !== 1 || pst.paints[0].type !== 'SOLID') continue;
+    var pp = pst.paints[0];
+    if (pp.boundVariables && pp.boundVariables.color) styleByVar[pp.boundVariables.color.id] = styleByVar[pp.boundVariables.color.id] || pst;
+    else if ((pp.opacity === undefined || pp.opacity > 0.99)) styleByKey[colorKey(pp.color)] = styleByKey[colorKey(pp.color)] || pst;
+  }
+  if (extra.colorStyles) {
+    Object.keys(varByKey).forEach(function (k) {
+      var vr = varByKey[k];
+      if (styleByVar[vr.id] || styleByKey[k]) return;
+      try {
+        var st = figma.createPaintStyle();
+        st.name = vr.name;
+        st.paints = [figma.variables.setBoundVariableForPaint({ type: 'SOLID', color: usage[k] ? usage[k].color : { r: 0, g: 0, b: 0 } }, 'color', vr)];
+        styleByVar[vr.id] = st;
+        created.colorStyles++;
+      } catch (e) {}
+    });
+  }
+  function styleFor(paints) {
+    if (!paints || paints === figma.mixed || paints.length !== 1 || paints[0].type !== 'SOLID') return null;
+    var p0 = paints[0];
+    if (p0.boundVariables && p0.boundVariables.color) return styleByVar[p0.boundVariables.color.id] || null;
+    if (p0.opacity !== undefined && p0.opacity < 0.99) return null;
+    return styleByKey[colorKey(p0.color)] || null;
+  }
+  if (Object.keys(styleByKey).length || Object.keys(styleByVar).length) {
+    for (var ci = 0; ci < all.length; ci++) {
+      var cn = all[ci];
+      try {
+        if (cn.type === 'TEXT') {
+          var csegs = cn.getStyledTextSegments(['fills']);
+          for (var cs2 = 0; cs2 < csegs.length; cs2++) {
+            var ts1 = styleFor(csegs[cs2].fills);
+            if (ts1) await cn.setRangeFillStyleIdAsync(csegs[cs2].start, csegs[cs2].end, ts1.id);
+          }
+        } else {
+          if ('fills' in cn) { var fs1 = styleFor(cn.fills); if (fs1) await cn.setFillStyleIdAsync(fs1.id); }
+          if ('strokes' in cn) { var ss1 = styleFor(cn.strokes); if (ss1) await cn.setStrokeStyleIdAsync(ss1.id); }
+        }
+      } catch (e) {}
+    }
   }
 
   // ── 2. Typography → Text Styles ─────────────────────────────────────────
@@ -2056,10 +2358,33 @@ figma.ui.onmessage = async function (msg) {
     return;
   }
 
+  if (msg.type === 'check-fonts') {
+    await loadAvailableFonts();
+    var fams = msg.families || [];
+    var missing = [];
+    for (var cf = 0; cf < fams.length; cf++) {
+      var name = cleanFamily(fams[cf]);
+      if (!name || GENERIC_FAMILIES[name.toLowerCase()] || availableFamily(name)) continue;
+      var sug = resolveFontName(name, 400, 'normal', msg.stacks && msg.stacks[name] ? msg.stacks[name] : [name]);
+      missing.push({ family: name, suggestion: sug.family });
+    }
+    figma.ui.postMessage({
+      type: 'font-check',
+      missing: missing,
+      families: Object.keys(_availFonts || {}).map(function (k) { return _availFonts[k].family; }).sort(),
+    });
+    return;
+  }
+
   if (msg.type === 'get-settings') {
+    _uiReady = true;
     try {
       var saved = await figma.clientStorage.getAsync(SETTINGS_KEY);
       figma.ui.postMessage({ type: 'settings', settings: saved || null });
+      if (_pendingQuickUrl) {
+        figma.ui.postMessage({ type: 'quick-import-url', url: _pendingQuickUrl });
+        _pendingQuickUrl = null;
+      }
     } catch (e) {}
     return;
   }
@@ -2103,6 +2428,7 @@ figma.ui.onmessage = async function (msg) {
     try {
       var total   = roots.length;
       var created = [];
+      var createdThemes = {};
 
       // ── Progress: font loading ────────────────────────────────────────────
       figma.ui.postMessage({ type: 'status', text: 'Carregando fontes\u2026', i: 0, total: 1 });
@@ -2115,6 +2441,13 @@ figma.ui.onmessage = async function (msg) {
       try { await figma.loadFontAsync({ family: 'DM Serif Display', style: 'Regular' }); _fontCache['DM Serif Display\x00Regular'] = true; } catch (e) {}
       try { await figma.loadFontAsync({ family: 'DM Serif Display', style: 'Italic'  }); _fontCache['DM Serif Display\x00Italic']  = true; } catch (e) {}
 
+      // Font resolution: what Figma has installed + the user's mapping.
+      await loadAvailableFonts();
+      _fontSubstitutions = {};
+      _fontMap = {};
+      var fm = (_session.options && _session.options.fontMap) || {};
+      Object.keys(fm).forEach(function (k) { if (fm[k]) _fontMap[k.toLowerCase()] = fm[k]; });
+
       // Pre-scan: collect every (family, weight, fontStyle) triple.
       var seenFonts = {};
       for (var r = 0; r < roots.length; r++) collectFontsFromIR(roots[r], seenFonts);
@@ -2122,7 +2455,7 @@ figma.ui.onmessage = async function (msg) {
       var fontKeys = Object.keys(seenFonts);
       for (var fi = 0; fi < fontKeys.length; fi++) {
         var fd = seenFonts[fontKeys[fi]];
-        await ensureFont(fd.family, fd.weight, fd.fontStyle);
+        await ensureFont(fd.family, fd.weight, fd.fontStyle, fd.stack);
       }
 
       // ── Build each root frame with per-root error boundary ────────────────
@@ -2138,6 +2471,7 @@ figma.ui.onmessage = async function (msg) {
           var n = await buildFigmaNode(roots[i]);
           if (!n) continue;
           n.name = roots[i].name || ('Frame ' + (i + 1));
+          createdThemes[n.id] = roots[i].theme || 'auto';
           created.push(n);
         } catch (rootErr) {
           console.error('[easyHTML] Failed to build root ' + (i + 1) + ':', rootErr);
@@ -2182,7 +2516,11 @@ figma.ui.onmessage = async function (msg) {
       if (opts.tokens) {
         figma.ui.postMessage({ type: 'status', text: 'Criando vari\u00e1veis e estilos\u2026', i: total, total: total });
         try {
-          var tres = await applyTokens(created.map(function (c) { return c.removed ? null : c; }).filter(Boolean), opts.cssTokens);
+          var tres = await applyTokens(created.map(function (c) { return c.removed ? null : c; }).filter(Boolean), opts.cssTokens,
+            { themes: createdThemes, colorStyles: !!opts.colorStyles });
+          summary.colorStyles  = tres.colorStyles;
+          summary.darkMode     = tres.darkMode;
+          summary.darkModeError = tres.darkModeError;
           summary.variables    = tres.variables;
           summary.textStyles   = tres.textStyles;
           summary.effectStyles = tres.effectStyles;
@@ -2192,6 +2530,7 @@ figma.ui.onmessage = async function (msg) {
 
       figma.currentPage.selection = [target];
       figma.viewport.scrollAndZoomIntoView([target]);
+      summary.fontSubstitutions = _fontSubstitutions;
       figma.ui.postMessage({ type: 'done', count: created.length, summary: summary });
 
     } catch (err) {

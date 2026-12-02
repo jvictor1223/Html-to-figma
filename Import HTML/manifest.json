@@ -13,5 +13,15 @@
       "*"
     ],
     "reasoning": "O plugin importa páginas e imagens de qualquer link informado pelo usuário, e as folhas de estilo e fontes que essas páginas referenciam."
-  }
+  },
+  "parameters": [
+    {
+      "name": "Link da página",
+      "key": "url",
+      "description": "URL para importar (ex.: https://exemplo.com)",
+      "allowFreeform": true,
+      "optional": true
+    }
+  ],
+  "parameterOnly": false
 }

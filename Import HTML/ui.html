@@ -486,6 +486,11 @@ textarea::placeholder { color: var(--text-tertiary); }
 
 /* ── Preview ── */
 .preview-section { flex-shrink: 0; }
+.fonts-section { flex-shrink: 0; }
+.fonts-box { display: flex; flex-direction: column; gap: 6px; }
+.font-row { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-primary); }
+.font-row .font-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: line-through; color: var(--text-secondary); }
+.font-row select { flex: 1; min-width: 0; height: 24px; font-family: inherit; font-size: 11px; color: var(--text-primary); background: var(--input-bg); border: var(--input-border); border-radius: 6px; }
 .preview-label {
   font-size: 11px;
   font-weight: 500;
@@ -657,6 +662,14 @@ textarea::placeholder { color: var(--text-tertiary); }
       <button type="button" class="vp-chip" data-vp="mobile">Mobile 375</button>
     </div>
 
+    <div class="modal-section-title" style="margin-top: 8px;">Tema</div>
+    <div class="vp-chips" id="theme-chips">
+      <button type="button" class="vp-chip on" data-theme-pass="auto">Auto</button>
+      <button type="button" class="vp-chip" data-theme-pass="light">Claro</button>
+      <button type="button" class="vp-chip" data-theme-pass="dark">Escuro</button>
+      <button type="button" class="vp-chip" data-theme-pass="both">Ambos</button>
+    </div>
+
     <div class="modal-section-title" style="margin-top: 8px;">Options</div>
     <div class="modal-option-row" id="row-opt-auto">
       <div class="toggle-switch on" id="tog-auto"></div>
@@ -677,6 +690,10 @@ textarea::placeholder { color: var(--text-tertiary); }
       Create variables &amp; styles
     </div>
     <div class="modal-hint">Cores viram variáveis (nomes do :root quando existirem), tipografia vira Text Styles e sombras viram Effect Styles. Reaproveita estilos locais iguais.</div>
+    <div class="modal-option-row">
+      <div class="toggle-switch" id="tog-colorstyles"></div>
+      Also create color styles
+    </div>
     <div class="modal-option-row">
       <div class="toggle-switch on" id="tog-components"></div>
       Components for repeated elements
@@ -777,7 +794,7 @@ textarea::placeholder { color: var(--text-tertiary); }
       </div>
       <span class="ac-label">Importar<br>por link</span>
     </button>
-    <input type="file" id="file-input" accept=".html,.htm">
+    <input type="file" id="file-input" accept=".html,.htm,.zip,.mhtml,.mht,.eml,.emlx">
   </div>
 
   <!-- URL input (collapsed by default) -->
@@ -790,9 +807,16 @@ textarea::placeholder { color: var(--text-tertiary); }
   <div class="textarea-panel" id="textarea-panel">
     <div style="font-size: 11px; font-weight: 500; color: rgba(0,0,0,0.5); margin-bottom: 4px;">HTML</div>
     <textarea id="html-input" placeholder="Cole o HTML aqui." spellcheck="false"></textarea>
+    <div style="font-size: 11px; font-weight: 500; color: rgba(0,0,0,0.5); margin: 8px 0 4px;">CSS (opcional)</div>
+    <textarea id="css-input" placeholder="Cole aqui o CSS que acompanha o HTML." spellcheck="false" style="min-height: 64px;"></textarea>
   </div>
 
   <!-- Frames preview -->
+  <div class="fonts-section" id="fonts-section" hidden>
+    <div class="preview-label">Fontes ausentes no Figma</div>
+    <div class="fonts-box" id="fonts-box"></div>
+  </div>
+
   <div class="preview-section">
     <div class="preview-label">Frames detectados</div>
     <div class="preview-box" id="preview">
@@ -924,6 +948,19 @@ let OPT_LINKS      = false;
 let OPT_TOKENS     = true;
 let OPT_COMPONENTS = true;
 let CORS_PROXY     = '';
+let OPT_COLOR_STYLES = false;
+/** 'auto' (as the browser renders) | 'light' | 'dark' | 'both' */
+let OPT_THEME      = 'auto';
+let CURRENT_THEME_PASS = 'auto';
+/** Set when the plugin was launched from quick actions with a URL. */
+let AUTO_IMPORT_AFTER_PARSE = false;
+/** CSS family (as written) → Figma family chosen in the "Fontes ausentes" panel. */
+let FONT_MAP       = {};
+/** Every setting ever saved: { ...global, sites: { hostname: {...} } }. */
+let _allSettings   = { sites: {} };
+function siteKey() {
+  try { return CURRENT_BASE_URL ? new URL(CURRENT_BASE_URL).hostname : null; } catch (e) { return null; }
+}
 /** Page URL when the HTML came from "Importar por link" (drives <base href>). */
 let CURRENT_BASE_URL = null;
 /** CSS custom properties from :root that resolve to colors: [{name, color}]. */
@@ -973,12 +1010,20 @@ function collectCssColorTokens(iDoc, iWin) {
     if (rootCs[i].startsWith('--')) names.add(rootCs[i]);
   }
   const seen = new Set(_cssTokens.map(t => t.name));
+  // Second pass of a light+dark import: record the dark value of each token
+  // so code.js can fill a "Dark" variable mode.
+  const darkPass = CURRENT_THEME_PASS === 'dark' && OPT_THEME === 'both';
   for (const name of names) {
-    if (seen.has(name)) continue;
     const raw = rootCs.getPropertyValue(name).trim();
     if (!raw || raw.length > 60 || /var\(/.test(raw)) continue;
     const color = parseColor(raw);
     if (!color) continue;
+    if (darkPass) {
+      const tok = _cssTokens.find(t => t.name === name);
+      if (tok) tok.dark = color;
+      continue;
+    }
+    if (seen.has(name)) continue;
     _cssTokens.push({ name, color });
     seen.add(name);
     if (_cssTokens.length >= 300) break;
@@ -1101,6 +1146,88 @@ function hslToRgb(h, s, l) {
  * @param {boolean} [allowZeroAlpha=false]
  * @returns {{r:number, g:number, b:number, a:number}|null}
  */
+// ── CSS Color 4: oklch(), oklab(), lab(), lch(), color(display-p3 …) ────────
+// Chrome keeps these notations in computed styles, so without this they were
+// dropped (no fill). Converted to sRGB and clamped to gamut, which is what a
+// Figma document in the default sRGB profile can hold.
+function _num(tok, pctScale) {
+  if (tok === undefined || tok === 'none') return 0;
+  if (/%$/.test(tok)) return parseFloat(tok) / 100 * (pctScale === undefined ? 1 : pctScale);
+  return parseFloat(tok);
+}
+function _hue(tok) {
+  if (!tok || tok === 'none') return 0;
+  const v = parseFloat(tok);
+  if (/rad$/.test(tok)) return v * 180 / Math.PI;
+  if (/turn$/.test(tok)) return v * 360;
+  if (/grad$/.test(tok)) return v * 0.9;
+  return v;
+}
+function _gammaEncode(v) {
+  const s = v < 0 ? -1 : 1, a = Math.abs(v);
+  return s * (a <= 0.0031308 ? 12.92 * a : 1.055 * Math.pow(a, 1 / 2.4) - 0.055);
+}
+function _gammaDecode(v) {
+  const s = v < 0 ? -1 : 1, a = Math.abs(v);
+  return s * (a <= 0.04045 ? a / 12.92 : Math.pow((a + 0.055) / 1.055, 2.4));
+}
+function _mul(m, v) {
+  return [m[0][0]*v[0] + m[0][1]*v[1] + m[0][2]*v[2],
+          m[1][0]*v[0] + m[1][1]*v[1] + m[1][2]*v[2],
+          m[2][0]*v[0] + m[2][1]*v[1] + m[2][2]*v[2]];
+}
+const _XYZ65_TO_LSRGB = [[3.2409699419045226, -1.537383177570094, -0.4986107602930034],
+                         [-0.9692436362808796, 1.8759675015077202, 0.04155505740717559],
+                         [0.05563007969699366, -0.20397695888897652, 1.0569715142428786]];
+const _D50_TO_D65 = [[0.9554734527042182, -0.023098536874261423, 0.0632593086610217],
+                     [-0.028369706963208136, 1.0099954580058226, 0.021041398966943008],
+                     [0.012314001688319899, -0.020507696433477912, 1.3303659366080753]];
+const _LP3_TO_XYZ65 = [[0.4865709486482162, 0.26566769316909306, 0.1982172852343625],
+                       [0.2289745640697488, 0.6917385218365064, 0.079286914093745],
+                       [0, 0.04511338185890264, 1.043944368900976]];
+function _oklabToLinear(L, a, b) {
+  const l = Math.pow(L + 0.3963377774 * a + 0.2158037573 * b, 3);
+  const m = Math.pow(L - 0.1055613458 * a - 0.0638541728 * b, 3);
+  const s = Math.pow(L - 0.0894841775 * a - 1.2914855480 * b, 3);
+  return [ 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+          -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+          -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s];
+}
+function _labToLinear(L, a, b) {
+  const k = 24389 / 27, e = 216 / 24389;
+  const fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
+  const inv = t => (t * t * t > e ? t * t * t : (116 * t - 16) / k);
+  const xyz50 = [inv(fx) * 0.96422, (L > k * e ? Math.pow(fy, 3) : L / k), inv(fz) * 0.82521];
+  return _mul(_XYZ65_TO_LSRGB, _mul(_D50_TO_D65, xyz50));
+}
+function parseModernColor(c) {
+  const m = c.match(/^(oklch|oklab|lch|lab|color)\(\s*(.*?)\s*\)$/);
+  if (!m) return null;
+  const fn = m[1];
+  let body = m[2], alpha = 1;
+  const slash = body.split('/');
+  if (slash.length === 2) { body = slash[0].trim(); alpha = _num(slash[1].trim(), 1); }
+  const t = body.split(/\s+/);
+  let lin;
+  if (fn === 'oklab') lin = _oklabToLinear(_num(t[0], 1), _num(t[1], 0.4), _num(t[2], 0.4));
+  else if (fn === 'oklch') {
+    const C = _num(t[1], 0.4), h = _hue(t[2]) * Math.PI / 180;
+    lin = _oklabToLinear(_num(t[0], 1), C * Math.cos(h), C * Math.sin(h));
+  } else if (fn === 'lab') lin = _labToLinear(_num(t[0], 100), _num(t[1], 125), _num(t[2], 125));
+  else if (fn === 'lch') {
+    const C = _num(t[1], 150), h = _hue(t[2]) * Math.PI / 180;
+    lin = _labToLinear(_num(t[0], 100), C * Math.cos(h), C * Math.sin(h));
+  } else {
+    const space = t.shift();
+    const v = [_num(t[0], 1), _num(t[1], 1), _num(t[2], 1)];
+    if (space === 'display-p3') lin = _mul(_XYZ65_TO_LSRGB, _mul(_LP3_TO_XYZ65, v.map(_gammaDecode)));
+    else if (space === 'srgb-linear') lin = v;
+    else lin = v.map(_gammaDecode); // srgb and anything unknown
+  }
+  const clamp = x => Math.max(0, Math.min(1, x));
+  return { r: clamp(_gammaEncode(lin[0])), g: clamp(_gammaEncode(lin[1])), b: clamp(_gammaEncode(lin[2])), a: clamp(alpha) };
+}
+
 const _colorCache = new Map();
 function parseColor(css, allowZeroAlpha) {
   if (!css || typeof css !== 'string') return null;
@@ -1120,11 +1247,14 @@ function parseColor(css, allowZeroAlpha) {
     result = (hex && (allowZeroAlpha || hex.a >= 0.005)) ? hex : null;
   }
   else {
-    let m = c.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/);
-    if (!m) m = c.match(/^rgba?\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)$/);
-    if (m) {
-      const a = m[4] !== undefined ? parseFloat(m[4]) : 1;
-      if (allowZeroAlpha || a >= 0.005) result = { r: parseInt(m[1], 10)/255, g: parseInt(m[2], 10)/255, b: parseInt(m[3], 10)/255, a };
+    const modern = parseModernColor(c);
+    let m = modern ? null : c.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+%?))?\s*\)$/);
+    if (!m && !modern) m = c.match(/^rgba?\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/);
+    if (modern) {
+      if (allowZeroAlpha || modern.a >= 0.005) result = modern;
+    } else if (m) {
+      const a = m[4] !== undefined ? (/%$/.test(m[4]) ? parseFloat(m[4]) / 100 : parseFloat(m[4])) : 1;
+      if (allowZeroAlpha || a >= 0.005) result = { r: parseFloat(m[1])/255, g: parseFloat(m[2])/255, b: parseFloat(m[3])/255, a };
     } else {
       m = c.match(/^hsla?\(\s*(-?[\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%(?:\s*,\s*([\d.]+))?\s*\)$/);
       if (!m) m = c.match(/^hsla?\(\s*(-?[\d.]+)\s+([\d.]+)%\s+([\d.]+)%(?:\s*\/\s*([\d.]+))?\s*\)$/);
@@ -1258,7 +1388,7 @@ function parseOneShadow(segment) {
   // CSS keywords (inset, none, inheritance) so `inset 2px 2px #000` doesn't
   // match 'inset' as the color and drop the shadow. \b anchors prevent
   // matching partial words (e.g. 'nset' from inside 'inset').
-  const colorM = segment.match(/(rgba?\([^)]+\)|hsla?\([^)]+\)|#[0-9a-fA-F]{3,8}|\b(?!(?:inset|none|initial|inherit|unset|revert)\b)[a-z]{3,}\b)/i);
+  const colorM = segment.match(/((?:oklch|oklab|lch|lab|color)\([^)]+\)|rgba?\([^)]+\)|hsla?\([^)]+\)|#[0-9a-fA-F]{3,8}|\b(?!(?:inset|none|initial|inherit|unset|revert)\b)[a-z]{3,}\b)/i);
   if (!colorM) return null;
 
   // Extract the color via parseColor (supports rgb, hex, named).
@@ -1584,7 +1714,7 @@ function parseRadialGradient(inner) {
 
   if (firstComma > 0) {
     const prefix = rest.slice(0, firstComma).trim();
-    if (!/rgb|hsl|#|rgba|hsla/i.test(prefix) && !parseColor(prefix)) {
+    if (!/rgb|hsl|#|rgba|hsla|oklch|oklab|lch|lab|color\(/i.test(prefix) && !parseColor(prefix)) {
       rest = rest.slice(firstComma + 1).trim();
     }
   }
@@ -1738,6 +1868,8 @@ function extractTextStyles(cs) {
     gradientFill,
     fontSize:      fsPx,
     fontFamily:    cs.fontFamily.split(',')[0].trim().replace(/['"]/g, ''),
+    // Whole CSS stack: code.js picks the first family Figma has installed.
+    fontStack:     cs.fontFamily.split(',').map(f => f.trim().replace(/['"]/g, '')).filter(Boolean).slice(0, 6),
     fontWeight:    parseInt(cs.fontWeight, 10) || 400,
     fontStyle:     cs.fontStyle,
     // T1 FIX: Use absolute PIXELS instead of PERCENT to avoid rounding
@@ -3229,6 +3361,95 @@ function injectAutoMarginSpacers(children, el, cs, rect, rootRect, w, layout) {
 //     is detected in the source and no Tailwind script is present.
 // ═══════════════════════════════════════════════════════════════════════════
 
+// ── Theme emulation (html.to.design: "import in light and dark modes") ──
+const ALWAYS_TRUE_MQ  = '(min-width: 0px)';
+const ALWAYS_FALSE_MQ = '(max-width: 0.001px)';
+function rewriteSchemeQuery(text, theme) {
+  return text
+    .replace(/\(\s*prefers-color-scheme\s*:\s*dark\s*\)/gi,  theme === 'dark' ? ALWAYS_TRUE_MQ : ALWAYS_FALSE_MQ)
+    .replace(/\(\s*prefers-color-scheme\s*:\s*light\s*\)/gi, theme === 'dark' ? ALWAYS_FALSE_MQ : ALWAYS_TRUE_MQ);
+}
+
+function absolutizeCssUrls(css, baseHref) {
+  return css
+    .replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (m, q, u) => {
+      if (/^(data:|blob:|#|https?:|\/\/)/i.test(u.trim())) return m;
+      try { return `url("${new URL(u.trim(), baseHref).href}")`; } catch (e) { return m; }
+    })
+    .replace(/@import\s+(['"])([^'"]+)\1/g, (m, q, u) => {
+      try { return `@import "${new URL(u, baseHref).href}"`; } catch (e) { return m; }
+    });
+}
+
+async function fetchText(url) {
+  try {
+    const r = await fetch(url, { mode: 'cors' });
+    if (r.ok) return await r.text();
+  } catch (e) {}
+  if (CORS_PROXY) {
+    try {
+      const r = await fetch(proxiedUrl(url));
+      if (r.ok) return await r.text();
+    } catch (e) {}
+  }
+  return null;
+}
+
+/** Replaces <link rel=stylesheet> by <style> with the sheet's text. */
+async function inlineExternalStylesheets(doc) {
+  const links = Array.from(doc.querySelectorAll('link[rel="stylesheet"][href]'));
+  await Promise.all(links.slice(0, 40).map(async (link) => {
+    let href;
+    try { href = new URL(link.getAttribute('href'), CURRENT_BASE_URL || undefined).href; } catch (e) { return; }
+    if (!/^https?:/i.test(href) || isGoogleFontsUrl(href)) return;
+    const css = await fetchText(href);
+    if (css == null || css.length > 4 * 1024 * 1024) return;
+    const st = doc.createElement('style');
+    if (link.media) st.media = link.media;
+    st.setAttribute('data-href', href);
+    st.textContent = absolutizeCssUrls(css, href);
+    link.replaceWith(st);
+  }));
+}
+
+/** Attribute/class conventions used by Tailwind, Bootstrap and most themes. */
+function forceThemeAttributes(doc, theme) {
+  const root = doc.documentElement;
+  if (!root) return;
+  doc.querySelectorAll('link[media], style[media], source[media]').forEach(el => {
+    el.setAttribute('media', rewriteSchemeQuery(el.getAttribute('media'), theme));
+  });
+  if (theme === 'dark') {
+    root.classList.add('dark');
+    root.setAttribute('data-theme', 'dark');
+    root.setAttribute('data-bs-theme', 'dark');
+    root.setAttribute('data-color-mode', 'dark');
+  } else {
+    root.classList.remove('dark');
+    root.classList.add('light');
+    if (root.getAttribute('data-theme') === 'dark') root.setAttribute('data-theme', 'light');
+    root.setAttribute('data-bs-theme', 'light');
+    root.setAttribute('data-color-mode', 'light');
+  }
+  root.style.colorScheme = theme;
+}
+
+/** Rewrites @media (prefers-color-scheme) in every readable stylesheet. */
+function emulateColorScheme(iDoc, theme) {
+  const walk = (rules) => {
+    for (const rule of Array.from(rules)) {
+      if (rule.media && rule.media.mediaText && /prefers-color-scheme/i.test(rule.media.mediaText)) {
+        rule.media.mediaText = rewriteSchemeQuery(rule.media.mediaText, theme);
+      }
+      if (rule.cssRules) { try { walk(rule.cssRules); } catch (e) {} }
+    }
+  };
+  for (const sheet of Array.from(iDoc.styleSheets)) {
+    try { walk(sheet.cssRules); } catch (e) { /* cross-origin: inlined beforehand when possible */ }
+  }
+  void iDoc.body && iDoc.body.offsetHeight;
+}
+
 /** Regex detecting Tailwind arbitrary-value JIT syntax. */
 const TAILWIND_JIT_PATTERN = /class="[^"]*(?:w-\[|h-\[|text-\[|bg-\[|p-\[|gap-\[|rounded-\[|m-\[|px-\[|py-\[|pt-\[|pb-\[|pl-\[|pr-\[)/;
 
@@ -3322,10 +3543,26 @@ async function waitForLayoutSettle(iWin) {
  * @param {string} htmlStr
  * @returns {Promise<{host:HTMLIFrameElement, shadow:HTMLElement}>}
  */
-async function renderAndExtract(htmlStr, viewport) {
+async function renderAndExtract(htmlStr, viewport, theme) {
   const vp     = viewport || VIEWPORTS.desktop;
   const parser = new DOMParser();
   const doc    = parser.parseFromString(htmlStr, 'text/html');
+
+  // "CSS (opcional)" field: appended after the page's own styles.
+  const extraCss = (document.getElementById('css-input') || {}).value || '';
+  if (extraCss.trim() && doc.head) {
+    const st = doc.createElement('style');
+    st.setAttribute('data-easyhtml', 'extra-css');
+    st.textContent = extraCss;
+    doc.head.appendChild(st);
+  }
+
+  // Forced theme: external sheets are inlined so their media rules can be
+  // rewritten (cross-origin CSSOM is read-only).
+  if (theme && theme !== 'auto') {
+    try { await inlineExternalStylesheets(doc); } catch (e) { console.warn('[easyHTML] inline CSS failed:', e); }
+    forceThemeAttributes(doc, theme);
+  }
 
   // Link imports: resolve relative CSS / images / scripts against the page URL.
   if (CURRENT_BASE_URL && doc.head && !doc.querySelector('base[href]')) {
@@ -3375,6 +3612,10 @@ async function renderAndExtract(htmlStr, viewport) {
 
   const iWin = iframe.contentWindow;
   const iDoc = iframe.contentDocument;
+
+  if (theme && theme !== 'auto') {
+    try { emulateColorScheme(iDoc, theme); } catch (e) { console.warn('[easyHTML] theme emulation failed:', e); }
+  }
 
   await waitForFonts(iDoc);
   await waitForLayoutSettle(iWin);
@@ -3649,11 +3890,12 @@ async function captureAllHiddenScreens(pageRoot, container, screens, result, com
  * @param {string} htmlStr
  * @returns {Promise<object[]>}
  */
-async function parseHTML(htmlStr, viewport) {
+async function parseHTML(htmlStr, viewport, theme) {
   const oldIframe = document.getElementById('sandbox');
   if (oldIframe) oldIframe.remove();
 
-  const { host, shadow } = await renderAndExtract(htmlStr, viewport);
+  CURRENT_THEME_PASS = theme || 'auto';
+  const { host, shadow } = await renderAndExtract(htmlStr, viewport, theme);
   host.id = 'sandbox';
   try { collectCssColorTokens(host.contentDocument, host.contentWindow); } catch (e) {
     console.warn('[easyHTML] token extraction failed:', e);
@@ -3743,6 +3985,8 @@ function sendChunkedImport(nodes) {
     tokens:     OPT_TOKENS,
     components: OPT_COMPONENTS,
     cssTokens:  _cssTokens,
+    fontMap:    FONT_MAP,
+    colorStyles: OPT_COLOR_STYLES,
   } } }, '*');
 
   const jsonStr = JSON.stringify(nodes);
@@ -3863,14 +4107,21 @@ async function runParse(html) {
   try {
     _cssTokens = [];
     const vps = selectedViewports();
+    const themes = OPT_THEME === 'both' ? ['light', 'dark'] : [OPT_THEME];
+    const THEME_LABEL = { light: 'Claro', dark: 'Escuro' };
     const multi = vps.length > 1;
-    for (const vp of vps) {
-      setProgress('indeterminate', multi ? `Calculando layout (${vp.label})…` : 'Calculando layout…');
-      const roots = await parseHTML(html, vp);
-      for (const r of roots) {
-        if (multi || vp.id !== 'desktop') r.name = `${r.name || 'Frame'} — ${vp.label} ${vp.width}`;
-        r.viewport = vp.id;
-        parsedNodes.push(r);
+    for (const theme of themes) {
+      for (const vp of vps) {
+        const label = [multi || vp.id !== 'desktop' ? `${vp.label} ${vp.width}` : '', THEME_LABEL[theme] && OPT_THEME !== 'light' ? THEME_LABEL[theme] : '']
+          .filter(Boolean).join(' · ');
+        setProgress('indeterminate', label ? `Calculando layout (${label})…` : 'Calculando layout…');
+        const roots = await parseHTML(html, vp, theme);
+        for (const r of roots) {
+          if (label) r.name = `${r.name || 'Frame'} — ${label}`;
+          r.viewport = vp.id;
+          r.theme = theme;
+          parsedNodes.push(r);
+        }
       }
     }
 
@@ -3892,6 +4143,11 @@ async function runParse(html) {
     importBtn.disabled = false;
     if (previewBtn) previewBtn.disabled = false;
     setProgress('done', `${parsedNodes.length} frame(s) prontos.`);
+    requestFontCheck(parsedNodes);
+    if (AUTO_IMPORT_AFTER_PARSE) {
+      AUTO_IMPORT_AFTER_PARSE = false;
+      importBtn.click();
+    }
   } catch (e) {
     previewEl.innerHTML = `<span class="preview-empty" style="color:var(--re)">Erro: ${e.message}</span>`;
     setProgress('error', e.message);
@@ -3913,22 +4169,250 @@ textarea.addEventListener('paste', () => {
 });
 
 // File upload via the "Carregar arquivo HTML" card.
-fileInput.addEventListener('change', () => {
-  const file = fileInput.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = (e) => {
-    CURRENT_BASE_URL = null;
-    _pasteOpen = true;
-    textarePanel.classList.add('open');
-    cardPaste.classList.add('active');
-    textarea.value = e.target.result;
-    clearTimeout(debTimer);
-    runParse(e.target.result);
+// ── Packaged pages: .zip, .mhtml/.mht, e-mail (.eml/.emlx) ─────────────
+// Everything is turned into ONE self-contained HTML string: CSS inlined,
+// images and fonts as data: URIs, so the srcdoc iframe needs no file access.
+
+const MIME_BY_EXT = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  svg: 'image/svg+xml', avif: 'image/avif', ico: 'image/x-icon', bmp: 'image/bmp',
+  woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
+  css: 'text/css', js: 'text/javascript', html: 'text/html', htm: 'text/html', json: 'application/json',
+};
+function mimeOf(path) { return MIME_BY_EXT[(path.split('.').pop() || '').toLowerCase()] || 'application/octet-stream'; }
+
+function bytesToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function bytesToDataUrl(bytes, mime) { return `data:${mime};base64,${bytesToBase64(bytes)}`; }
+const _utf8 = new TextDecoder('utf-8');
+
+/** Minimal ZIP reader (stored + deflate) using the browser's DecompressionStream. */
+async function readZip(buffer) {
+  const dv = new DataView(buffer);
+  const u8 = new Uint8Array(buffer);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('ZIP inválido.');
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const files = {};
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize  = dv.getUint32(p + 20, true);
+    const nameLen = dv.getUint16(p + 28, true), extraLen = dv.getUint16(p + 30, true), cmtLen = dv.getUint16(p + 32, true);
+    const local = dv.getUint32(p + 42, true);
+    const name = _utf8.decode(u8.subarray(p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + extraLen + cmtLen;
+    if (name.endsWith('/')) continue;
+    const lNameLen = dv.getUint16(local + 26, true), lExtraLen = dv.getUint16(local + 28, true);
+    const start = local + 30 + lNameLen + lExtraLen;
+    const raw = u8.subarray(start, start + csize);
+    let data;
+    if (method === 0) data = raw;
+    else if (method === 8) {
+      const ds = new DecompressionStream('deflate-raw');
+      data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(ds)).arrayBuffer());
+    } else continue;
+    files[name.replace(/\\/g, '/')] = data;
+  }
+  return files;
+}
+
+function resolvePath(from, rel) {
+  if (/^(data:|https?:|\/\/|#|mailto:|tel:|javascript:)/i.test(rel)) return null;
+  const clean = rel.split('#')[0].split('?')[0];
+  try {
+    const u = new URL(clean, 'http://zip.local/' + from);
+    return decodeURIComponent(u.pathname.replace(/^\//, ''));
+  } catch (e) { return null; }
+}
+
+/** Inlines a page that lives inside a {path → bytes} map. */
+function inlinePackagedHtml(files, htmlPath) {
+  const dataUrlFor = (fromPath, ref) => {
+    const p = resolvePath(fromPath, ref);
+    if (!p || !files[p]) return null;
+    return bytesToDataUrl(files[p], mimeOf(p));
   };
-  reader.onerror = () => setProgress('error', 'Não foi possível ler o arquivo.');
-  reader.readAsText(file, 'UTF-8');
+  const inlineCss = (css, cssPath) => css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (m, q, u) => {
+    const d = dataUrlFor(cssPath, u.trim());
+    return d ? `url("${d}")` : m;
+  });
+  const doc = new DOMParser().parseFromString(_utf8.decode(files[htmlPath]), 'text/html');
+  doc.querySelectorAll('link[rel="stylesheet"][href]').forEach(l => {
+    const p = resolvePath(htmlPath, l.getAttribute('href'));
+    if (!p || !files[p]) return;
+    const st = doc.createElement('style');
+    if (l.media) st.media = l.media;
+    st.textContent = inlineCss(_utf8.decode(files[p]), p);
+    l.replaceWith(st);
+  });
+  doc.querySelectorAll('style').forEach(st => { st.textContent = inlineCss(st.textContent, htmlPath); });
+  doc.querySelectorAll('script[src]').forEach(sc => {
+    const p = resolvePath(htmlPath, sc.getAttribute('src'));
+    if (!p || !files[p]) return;
+    sc.removeAttribute('src');
+    sc.textContent = _utf8.decode(files[p]);
+  });
+  doc.querySelectorAll('[src], [poster], image[href], use[href]').forEach(el => {
+    ['src', 'poster', 'href'].forEach(attr => {
+      const v = el.getAttribute(attr);
+      if (!v) return;
+      const d = dataUrlFor(htmlPath, v);
+      if (d) el.setAttribute(attr, d);
+    });
+  });
+  doc.querySelectorAll('[srcset]').forEach(el => el.removeAttribute('srcset'));
+  doc.querySelectorAll('[style]').forEach(el => el.setAttribute('style', inlineCss(el.getAttribute('style'), htmlPath)));
+  return '<!doctype html>\n' + doc.documentElement.outerHTML;
+}
+
+async function htmlFromZip(buffer) {
+  const files = await readZip(buffer);
+  const htmls = Object.keys(files).filter(p => /\.html?$/i.test(p) && !/(^|\/)__MACOSX\//.test(p));
+  if (!htmls.length) throw new Error('Nenhum arquivo .html dentro do ZIP.');
+  htmls.sort((a, b) => (a.split('/').length - b.split('/').length) || (/index\.html?$/i.test(b) - /index\.html?$/i.test(a)));
+  return inlinePackagedHtml(files, htmls[0]);
+}
+
+// MIME (MHTML and RFC 822 e-mail share the same multipart format).
+function decodeQuotedPrintable(str) {
+  const bytes = [];
+  const s = str.replace(/=\r?\n/g, '');
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '=' && /^[0-9A-F]{2}$/i.test(s.substr(i + 1, 2))) { bytes.push(parseInt(s.substr(i + 1, 2), 16)); i += 2; }
+    else bytes.push(s.charCodeAt(i) & 0xff);
+  }
+  return new Uint8Array(bytes);
+}
+function parseHeaders(block) {
+  const h = {};
+  block.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/).forEach(line => {
+    const i = line.indexOf(':');
+    if (i > 0) h[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+  });
+  return h;
+}
+function splitHeadBody(text) {
+  const m = text.match(/\r?\n\r?\n/);
+  return m ? [text.slice(0, m.index), text.slice(m.index + m[0].length)] : [text, ''];
+}
+function mimeParts(text, out) {
+  const [head, body] = splitHeadBody(text);
+  const h = parseHeaders(head);
+  const type = h['content-type'] || 'text/plain';
+  const bm = type.match(/boundary="?([^";]+)"?/i);
+  if (/^multipart\//i.test(type) && bm) {
+    const chunks = body.split('--' + bm[1]);
+    for (let i = 1; i < chunks.length; i++) {
+      const c = chunks[i];
+      if (c.startsWith('--')) break;
+      mimeParts(c.replace(/^\r?\n/, ''), out);
+    }
+    return out;
+  }
+  const enc = (h['content-transfer-encoding'] || '').toLowerCase();
+  let bytes;
+  if (enc === 'base64') {
+    const bin = atob(body.replace(/[^A-Za-z0-9+/=]/g, ''));
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } else if (enc === 'quoted-printable') bytes = decodeQuotedPrintable(body);
+  else { bytes = new Uint8Array(body.length); for (let i = 0; i < body.length; i++) bytes[i] = body.charCodeAt(i) & 0xff; }
+  const cs = (type.match(/charset="?([^";]+)"?/i) || [])[1] || 'utf-8';
+  out.push({
+    type: type.split(';')[0].trim().toLowerCase(),
+    location: h['content-location'] || '',
+    cid: (h['content-id'] || '').replace(/[<>]/g, ''),
+    bytes, charset: cs,
+  });
+  return out;
+}
+
+function htmlFromMime(rawText) {
+  const parts = mimeParts(rawText, []);
+  const htmlPart = parts.find(p => p.type === 'text/html');
+  if (!htmlPart) {
+    const txt = parts.find(p => p.type === 'text/plain');
+    if (!txt) throw new Error('Nenhuma parte HTML encontrada.');
+    const t = new TextDecoder(txt.charset).decode(txt.bytes);
+    return `<!doctype html><html><body><pre style="font-family:inherit;white-space:pre-wrap">${t.replace(/</g, '&lt;')}</pre></body></html>`;
+  }
+  let dec;
+  try { dec = new TextDecoder(htmlPart.charset); } catch (e) { dec = new TextDecoder('utf-8'); }
+  let html = dec.decode(htmlPart.bytes);
+  const byRef = {};
+  for (const p of parts) {
+    if (p === htmlPart) continue;
+    const d = /^text\/css$/.test(p.type) ? null : bytesToDataUrl(p.bytes, p.type);
+    if (p.location) byRef[p.location] = { d, p };
+    if (p.cid) byRef['cid:' + p.cid] = { d, p };
+  }
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const lookup = (ref) => {
+    if (!ref) return null;
+    if (byRef[ref]) return byRef[ref];
+    try { const abs = new URL(ref, htmlPart.location || undefined).href; return byRef[abs] || null; } catch (e) { return null; }
+  };
+  const cssText = (p) => _utf8.decode(p.bytes).replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (m, q, u) => {
+    const hit = lookup(u.trim());
+    return hit && hit.d ? `url("${hit.d}")` : m;
+  });
+  doc.querySelectorAll('link[rel="stylesheet"][href]').forEach(l => {
+    const hit = lookup(l.getAttribute('href'));
+    if (!hit) return;
+    const st = doc.createElement('style');
+    st.textContent = cssText(hit.p);
+    l.replaceWith(st);
+  });
+  doc.querySelectorAll('[src], [background]').forEach(el => {
+    ['src', 'background'].forEach(attr => {
+      const hit = lookup(el.getAttribute(attr));
+      if (hit && hit.d) el.setAttribute(attr, hit.d);
+    });
+  });
+  // MHTML snapshots carry the page URL: keep it so remaining links resolve.
+  if (htmlPart.location && /^https?:/i.test(htmlPart.location)) CURRENT_BASE_URL = htmlPart.location;
+  return '<!doctype html>\n' + doc.documentElement.outerHTML;
+}
+
+/** File picker entry point: returns HTML text for any supported file. */
+async function htmlFromFile(file) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.zip')) return htmlFromZip(await file.arrayBuffer());
+  if (/\.(mhtml|mht|eml|emlx)$/.test(name)) {
+    // Byte-exact binary string (TextDecoder('latin1') is really windows-1252
+    // and remaps 0x80–0x9F, which corrupts UTF-8 bodies).
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let text = '';
+    for (let i = 0; i < buf.length; i += 0x8000) text += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    if (name.endsWith('.emlx')) text = text.replace(/^\s*\d+\s*\r?\n/, ''); // Apple Mail byte-count line
+    return htmlFromMime(text);
+  }
+  return await file.text();
+}
+
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files[0];
   fileInput.value = '';
+  if (!file) return;
+  CURRENT_BASE_URL = null;
+  setProgress('indeterminate', 'Lendo arquivo…');
+  let html;
+  try { html = await htmlFromFile(file); }
+  catch (e) { setProgress('error', 'Não foi possível ler o arquivo: ' + (e && e.message ? e.message : e)); return; }
+  _pasteOpen = true;
+  textarePanel.classList.add('open');
+  cardPaste.classList.add('active');
+  textarea.value = html;
+  clearTimeout(debTimer);
+  runParse(html);
 });
 
 // Import button → post IR to code.js.
@@ -3953,6 +4437,20 @@ window.onmessage = (event) => {
   const msg = event.data?.pluginMessage;
   if (!msg) return;
 
+  if (msg.type === 'quick-import-url') {
+    // Started from Figma quick actions with a URL parameter.
+    _urlOpen = true;
+    urlPanel.classList.add('open');
+    cardUrl.classList.add('active');
+    urlInput.value = msg.url || '';
+    AUTO_IMPORT_AFTER_PARSE = true;
+    importFromUrl();
+    return;
+  }
+  if (msg.type === 'font-check') {
+    renderMissingFonts(msg.missing || [], msg.families || []);
+    return;
+  }
   if (msg.type === 'settings') {
     applySettings(msg.settings);
     return;
@@ -3970,6 +4468,9 @@ window.onmessage = (event) => {
     if (sm.reused)       extras.push(`${sm.reused} variável(is) reaproveitada(s)`);
     if (sm.textStyles)   extras.push(`${sm.textStyles} estilo(s) de texto`);
     if (sm.effectStyles) extras.push(`${sm.effectStyles} estilo(s) de efeito`);
+    if (sm.colorStyles)  extras.push(`${sm.colorStyles} estilo(s) de cor`);
+    const subs = Object.keys(sm.fontSubstitutions || {});
+    if (subs.length)     extras.push('fontes trocadas: ' + subs.map(k => `${k} → ${sm.fontSubstitutions[k]}`).join(', '));
     modalSub.textContent = `${msg.count} frame${msg.count === 1 ? '' : 's'} importado${msg.count === 1 ? '' : 's'} com sucesso.`
       + (extras.length ? ' ' + extras.join(' · ') + '.' : '');
     successModal.hidden = false;
@@ -4081,11 +4582,22 @@ const togTokens     = document.getElementById('tog-tokens');
 const togComponents = document.getElementById('tog-components');
 const proxyInput    = document.getElementById('proxy-input');
 
-function saveSettings() {
-  parent.postMessage({ pluginMessage: { type: 'save-settings', settings: {
+function currentSnapshot() {
+  return {
     hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS,
-    names: OPT_NAMES, proxy: CORS_PROXY, viewports: Array.from(SELECTED_VPS),
-  } } }, '*');
+    names: OPT_NAMES, viewports: Array.from(SELECTED_VPS), pixelPerfect: PIXEL_PERFECT,
+    colorStyles: OPT_COLOR_STYLES, theme: OPT_THEME, fontMap: FONT_MAP,
+  };
+}
+
+/** Saves globally and, for link imports, under the site's hostname too. */
+function saveSettings() {
+  const snap = currentSnapshot();
+  const sites = Object.assign({}, _allSettings.sites || {});
+  const key = siteKey();
+  if (key) sites[key] = snap;
+  _allSettings = Object.assign({}, snap, { proxy: CORS_PROXY, sites });
+  parent.postMessage({ pluginMessage: { type: 'save-settings', settings: _allSettings } }, '*');
 }
 
 function reparseIfLoaded() {
@@ -4100,6 +4612,28 @@ setupToggle(togHyper, (isOn) => { OPT_LINKS = isOn; saveSettings(); });
 setupToggle(togNames, (isOn) => { OPT_NAMES = isOn; saveSettings(); reparseIfLoaded(); });
 setupToggle(togTokens, (isOn) => { OPT_TOKENS = isOn; saveSettings(); });
 setupToggle(togComponents, (isOn) => { OPT_COMPONENTS = isOn; saveSettings(); });
+
+const togColorStyles = document.getElementById('tog-colorstyles');
+setupToggle(togColorStyles, (isOn) => { OPT_COLOR_STYLES = isOn; saveSettings(); });
+
+function syncExtraOptionsUI() {
+  togColorStyles.classList.toggle('on', OPT_COLOR_STYLES);
+  document.querySelectorAll('[data-theme-pass]').forEach(c => c.classList.toggle('on', c.dataset.themePass === OPT_THEME));
+}
+document.querySelectorAll('[data-theme-pass]').forEach(chip => {
+  chip.addEventListener('click', () => {
+    OPT_THEME = chip.dataset.themePass;
+    syncExtraOptionsUI();
+    saveSettings();
+    reparseIfLoaded();
+  });
+});
+
+const cssInput = document.getElementById('css-input');
+cssInput.addEventListener('input', () => {
+  clearTimeout(debTimer);
+  debTimer = setTimeout(() => runParse(textarea.value), 600);
+});
 
 proxyInput.addEventListener('change', () => {
   CORS_PROXY = proxyInput.value.trim();
@@ -4124,6 +4658,17 @@ document.querySelectorAll('.vp-chip').forEach(chip => {
 
 function applySettings(st) {
   if (!st) return;
+  if (st.sites) _allSettings = st;
+  if (st.fontMap && typeof st.fontMap === 'object') FONT_MAP = Object.assign({}, st.fontMap);
+  if (typeof st.colorStyles === 'boolean') OPT_COLOR_STYLES = st.colorStyles;
+  if (typeof st.theme === 'string')        OPT_THEME = st.theme;
+  if (typeof st.pixelPerfect === 'boolean' && st.pixelPerfect !== PIXEL_PERFECT) {
+    PIXEL_PERFECT = st.pixelPerfect;
+    modePixel.classList.toggle('active', PIXEL_PERFECT);
+    modeAuto .classList.toggle('active', !PIXEL_PERFECT);
+    togAuto.classList.toggle('on', !PIXEL_PERFECT);
+  }
+  if (typeof syncExtraOptionsUI === 'function') syncExtraOptionsUI();
   if (typeof st.hyperlinks === 'boolean') OPT_LINKS = st.hyperlinks;
   if (typeof st.tokens === 'boolean')     OPT_TOKENS = st.tokens;
   if (typeof st.components === 'boolean') OPT_COMPONENTS = st.components;
@@ -4198,6 +4743,9 @@ async function importFromUrl() {
   try {
     const { html, finalUrl } = await fetchPageHtml(url);
     CURRENT_BASE_URL = finalUrl;
+    // Saved configuration for this site (options + font mapping), if any.
+    const saved = _allSettings.sites && _allSettings.sites[siteKey()];
+    if (saved) applySettings(saved);
     textarea.value = html;
     clearTimeout(debTimer);
     await runParse(html);
@@ -4210,6 +4758,49 @@ async function importFromUrl() {
 }
 urlGo.addEventListener('click', importFromUrl);
 urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') importFromUrl(); });
+
+// ── Missing fonts (html.to.design-style font mapping) ─────────────────
+const fontsSection = document.getElementById('fonts-section');
+const fontsBox     = document.getElementById('fonts-box');
+
+function requestFontCheck(nodes) {
+  const families = new Set();
+  const stacks = {};
+  (function walk(n) {
+    if (!n) return;
+    for (const r of (n.ranges || [])) {
+      const st = r.styles || {};
+      if (st.fontFamily) {
+        families.add(st.fontFamily);
+        if (st.fontStack && !stacks[st.fontFamily]) stacks[st.fontFamily] = st.fontStack;
+      }
+    }
+    (n.children || []).forEach(walk);
+  })({ children: nodes });
+  parent.postMessage({ pluginMessage: { type: 'check-fonts', families: Array.from(families), stacks } }, '*');
+}
+
+function renderMissingFonts(missing, families) {
+  fontsBox.innerHTML = '';
+  fontsSection.hidden = !missing.length;
+  if (!missing.length) return;
+  const optionsHtml = families.map(f => `<option value="${f.replace(/"/g, '&quot;')}">${f.replace(/</g, '&lt;')}</option>`).join('');
+  for (const m of missing) {
+    const row = document.createElement('div');
+    row.className = 'font-row';
+    const name = document.createElement('span');
+    name.className = 'font-name';
+    name.textContent = m.family;
+    name.title = m.family + ' não está instalada no Figma';
+    const sel = document.createElement('select');
+    sel.innerHTML = optionsHtml;
+    sel.value = FONT_MAP[m.family] || m.suggestion;
+    FONT_MAP[m.family] = sel.value;
+    sel.addEventListener('change', () => { FONT_MAP[m.family] = sel.value; saveSettings(); });
+    row.append(name, document.createTextNode('→'), sel);
+    fontsBox.appendChild(row);
+  }
+}
 
 // Load persisted settings from code.js (figma.clientStorage).
 parent.postMessage({ pluginMessage: { type: 'get-settings' } }, '*');
