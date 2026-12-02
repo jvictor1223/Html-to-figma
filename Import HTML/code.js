@@ -1374,6 +1374,7 @@ async function buildFrame(ir) {
     await buildBlockFrame(f, ir);
   }
 
+  applyScrollFrame(f, ir);
   return f;
 }
 
@@ -1443,7 +1444,9 @@ async function buildFlexFrame(f, ir, layout, pad) {
         childNode.y = Math.round(safeNumber(childIR.y - ir.y, 0));
       } else {
         applyFlexChildSizing(childNode, childIR, layout, f, ir);
+        if (childIR.scroll) lockScrollFrameSize(childNode, childIR);
       }
+      registerStickNode(childNode, childIR);
     } catch (e) {
       console.warn('[easyHTML] Failed to apply sizing/position for flex child ' + i + ' in "' + (ir.name || '?') + '":', e);
     }
@@ -1684,6 +1687,7 @@ async function buildBlockFrame(f, ir) {
     try {
       childNode.x = Math.round(safeNumber(childIR.x - ir.x, 0));
       childNode.y = Math.round(safeNumber(childIR.y - ir.y, 0));
+      registerStickNode(childNode, childIR);
     } catch (e) {
       console.warn('[easyHTML] Failed to set x/y for block child ' + i + ' in "' + (ir.name || '?') + '":', e);
     }
@@ -1776,6 +1780,7 @@ async function buildPseudo(ir) {
  */
 async function buildFigmaNode(ir) {
   if (!ir) return null;
+  if (ir.hover && !ir._hoverQueued) return await buildAndQueueHover(ir);
   if (ir.type === 'rich_text') return await buildRichText(ir);
   if (ir.type === 'text')      return await buildText(ir);
   if (ir.type === 'rect')      return buildRect(ir);
@@ -1951,6 +1956,7 @@ async function replaceWithInstance(node, main) {
       if (s.visible !== d.visible) d.visible = s.visible;
     } catch (e) {}
   }
+  protoCarryOver(srcList, dstList); // SECTION 12: keep prototype link tags
   node.remove();
   return true;
 }
@@ -1968,7 +1974,7 @@ async function componentizeRepeated() {
   var made = 0, instances = 0;
   for (var g = 0; g < groups.length; g++) {
     var alive = groups[g].filter(function (n) {
-      return !n.removed && n.type === 'FRAME' && !isInsideInstanceOrComponent(n);
+      return !n.removed && n.type === 'FRAME' && !isInsideInstanceOrComponent(n) && !isInsideComponentSet(n);
     });
     if (alive.length < 2) continue;
     var main;
@@ -2375,6 +2381,450 @@ function tagImageSource(node, sources, scaleMode) {
 
 
 // ═══════════════════════════════════════════════════════════════════════════
+// SECTION 8b — PROTÓTIPO: OVERFLOW SCROLL & FIXED/STICKY
+//
+// Consome os campos de IR gerados pela SECTION 18b do ui.html:
+//   ir.scroll   { x, y }          → clipsContent + overflowDirection, e o frame
+//                                   mantém o tamanho da caixa visível (FIXED no
+//                                   eixo rolável) enquanto os filhos mantêm o
+//                                   tamanho real.
+//   ir.stickPos 'fixed'           → o nó vira filho direto do root (posição
+//                                   relativa ao viewport = topo do root), por
+//                                   cima, dentro da seção de "fixed children"
+//                                   (numberOfFixedChildren).
+//   ir.stickPos 'sticky'          → usa node.scrollBehavior = 'STICKY_SCROLLS'
+//                                   se o runtime expuser a propriedade (não está
+//                                   nas typings oficiais). Senão, quando
+//                                   ir.stickPin (sticky que fica grudado do
+//                                   início ao fim), vira fixed no scroller
+//                                   (com um espaçador no lugar, para não mexer
+//                                   no fluxo do auto layout). Os demais sticky
+//                                   rolam normalmente (limitação da API).
+//
+// No Figma, fixed children só têm efeito em frames de topo (soltos na página
+// ou dentro de uma Section) ou em frames com overflow scroll.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Fila de nós com ir.stickPos, preenchida pelos builders e consumida por root. */
+var _stickQueue = [];
+
+/** Gancho dos builders: registra um filho com ir.stickPos. @private */
+function registerStickNode(node, ir) {
+  if (node && ir && ir.stickPos) _stickQueue.push({ node: node, ir: ir });
+}
+
+/**
+ * Frame com overflow rolável: clip + overflowDirection + tamanho travado.
+ * Chamado no fim de buildFrame.
+ */
+function applyScrollFrame(f, ir) {
+  var sc = ir && ir.scroll;
+  if (!sc || !(sc.x || sc.y)) return;
+  try { f.clipsContent = true; } catch (e) {}
+  var dir = (sc.x && sc.y) ? 'BOTH' : (sc.x ? 'HORIZONTAL' : 'VERTICAL');
+  try { f.overflowDirection = dir; } catch (e) {}
+  lockScrollFrameSize(f, ir);
+}
+
+/**
+ * Garante que o frame rolável fique com o tamanho da caixa visível nos eixos
+ * roláveis: HUG cresceria até o conteúdo e acabaria com a rolagem. FILL é
+ * mantido (o tamanho vem do pai, não do conteúdo). Chamado de novo pelo pai
+ * auto layout depois de applyFlexChildSizing, que pode ter posto HUG.
+ */
+function lockScrollFrameSize(f, ir) {
+  var sc = ir && ir.scroll;
+  if (!sc || !f) return;
+  var w = f.width, h = f.height, changed = false;
+  if (sc.x) {
+    var sh = null;
+    try { sh = f.layoutSizingHorizontal; } catch (e) {}
+    if (sh !== 'FILL') {
+      if (sh === 'HUG') setSizingH(f, 'FIXED');
+      w = ir.width; changed = true;
+    }
+  }
+  if (sc.y) {
+    var sv = null;
+    try { sv = f.layoutSizingVertical; } catch (e) {}
+    if (sv !== 'FILL') {
+      if (sv === 'HUG') setSizingV(f, 'FIXED');
+      h = ir.height; changed = true;
+    }
+  }
+  if (changed) safeResize(f, w, h);
+}
+
+/** Tenta a propriedade (não documentada nas typings) scrollBehavior. @private */
+function trySetScrollBehavior(node, value) {
+  try {
+    if (!('scrollBehavior' in node)) return false;
+    node.scrollBehavior = value;
+    return node.scrollBehavior === value;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** True se `node` está dentro de `root` (ou é o próprio root). @private */
+function isInside(node, root) {
+  for (var p = node; p; p = p.parent) {
+    if (p === root) return true;
+    if (p.type === 'PAGE' || p.type === 'DOCUMENT') return false;
+  }
+  return false;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 12 — HOVER COMPONENTS (protótipo)
+//
+// O walker (ui.html) anexa `ir.hover = { ir, transition, key }` aos elementos
+// que têm regra CSS :hover que muda algo visível. Aqui, depois do build e
+// antes de componentizeRepeated:
+//   1. o nó Default vira componente (no lugar) e é trocado por uma instância,
+//      preservando posição/tamanho/props de auto layout;
+//   2. o estado Hover é construído do IR e também vira componente;
+//   3. os dois são combinados num component set com a propriedade
+//      "State" = Default / Hover;
+//   4. a variante Default ganha a reação ON_HOVER (While hovering) →
+//      CHANGE_TO Hover, com SMART_ANIMATE (duração/easing da transition CSS)
+//      ou instantânea quando não há transition.
+// Os component sets ficam numa Section "Hover components" ao lado do import,
+// fora dos frames da página. Alvos com o mesmo seletor :hover e a mesma
+// estrutura compartilham um único component set (várias instâncias).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Fila de { node, ir } preenchida em buildFigmaNode para IR com `hover`. */
+var _hoverQueue = [];
+
+/** Constrói o nó normalmente e o enfileira para o pass de hover. */
+async function buildAndQueueHover(ir) {
+  ir._hoverQueued = true;
+  var node = await buildFigmaNode(ir);
+  if (node && _session && _session.options && _session.options.hover !== false) {
+    _hoverQueue.push({ node: node, ir: ir });
+  }
+  return node;
+}
+
+/** Easing do IR ('EASE_OUT' ou {x1,y1,x2,y2}) → Easing do Figma. */
+function hoverEasing(e) {
+  if (e && typeof e === 'object') {
+    return {
+      type: 'CUSTOM_CUBIC_BEZIER',
+      easingFunctionCubicBezier: {
+        x1: safeNumber(e.x1, 0.25), y1: safeNumber(e.y1, 0.1),
+        x2: safeNumber(e.x2, 0.25), y2: safeNumber(e.y2, 1),
+      },
+    };
+  }
+  if (e === 'EASE_IN' || e === 'EASE_OUT' || e === 'EASE_IN_AND_OUT' || e === 'LINEAR') return { type: e };
+  return { type: 'EASE_IN_AND_OUT' };
+}
+
+/** transition do IR → Transition do Figma (null = mudança instantânea). */
+function hoverTransition(t) {
+  if (!t) return null;
+  var d = safeNumber(t.duration, 0);
+  if (!(d > 0)) return null;
+  return { type: 'SMART_ANIMATE', easing: hoverEasing(t.easing), duration: Math.min(10, d) };
+}
+
+/** Tira props de "filho de auto layout" que não fazem sentido dentro do set. */
+function resetVariantChildProps(comp) {
+  try { comp.layoutPositioning = 'AUTO'; } catch (e) {}
+  try { comp.layoutGrow = 0; } catch (e) {}
+  try { comp.layoutAlign = 'INHERIT'; } catch (e) {}
+}
+
+function isInsideComponentSet(node) {
+  var p = node.parent;
+  while (p && p.type !== 'PAGE') {
+    if (p.type === 'COMPONENT_SET') return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+/** Frame rolável mais próximo acima de `node` (até o root). @private */
+function nearestScrollFrame(node, root) {
+  for (var p = node.parent; p && p !== root; p = p.parent) {
+    var od = 'NONE';
+    try { od = p.overflowDirection || 'NONE'; } catch (e) {}
+    if (od !== 'NONE') return p;
+  }
+  return root;
+}
+
+/**
+ * Move `node` para o fim de `target` (seção de fixed children), mantendo a
+ * posição visual. Se o nó estava no fluxo de um auto layout, deixa um
+ * espaçador transparente do mesmo tamanho no lugar.
+ * @private
+ */
+function pinNodeToFrame(node, target) {
+  var parent = node.parent;
+  var nt = node.absoluteTransform;
+  var tt = target.absoluteTransform;
+  var relX = nt[0][2] - tt[0][2];
+  var relY = nt[1][2] - tt[1][2];
+  var w = node.width, h = node.height;
+
+  var inFlow = false;
+  try {
+    inFlow = parent && parent.layoutMode && parent.layoutMode !== 'NONE'
+      && node.layoutPositioning !== 'ABSOLUTE';
+  } catch (e) {}
+
+  if (inFlow) {
+    var sp = figma.createFrame();
+    sp.name  = (node.name || 'sticky') + ' (espaço)';
+    sp.fills = [];
+    try { sp.clipsContent = false; } catch (e) {}
+    safeResize(sp, w, h);
+    parent.insertChild(parent.children.indexOf(node), sp);
+    var sh = 'FIXED', sv = 'FIXED';
+    try { sh = node.layoutSizingHorizontal; } catch (e) {}
+    try { sv = node.layoutSizingVertical; } catch (e) {}
+    setSizingH(sp, sh === 'FILL' ? 'FILL' : 'FIXED');
+    setSizingV(sp, sv === 'FILL' ? 'FILL' : 'FIXED');
+    try { sp.layoutGrow  = node.layoutGrow;  } catch (e) {}
+    try { sp.layoutAlign = node.layoutAlign; } catch (e) {}
+  }
+
+  target.appendChild(node);
+  if (target.layoutMode && target.layoutMode !== 'NONE') {
+    try { node.layoutPositioning = 'ABSOLUTE'; } catch (e) {}
+  }
+  if (node.type !== 'TEXT' && (Math.abs(node.width - w) > 0.5 || Math.abs(node.height - h) > 0.5)) {
+    safeResize(node, w, h);
+  }
+  node.x = Math.round(safeNumber(relX, 0));
+  node.y = Math.round(safeNumber(relY, 0));
+}
+
+/**
+ * Pós-processamento de um root recém-construído: aplica fixed/sticky aos nós
+ * registrados durante o build. Chamado no import-end para cada root.
+ * @param {FrameNode|null} root
+ * @returns {{fixed:number, sticky:number, stickyAsFixed:number, stickyIgnored:number}}
+ */
+function applyScrollBehaviors(root) {
+  var queue = _stickQueue;
+  _stickQueue = [];
+  var stats = { fixed: 0, sticky: 0, stickyAsFixed: 0, stickyIgnored: 0 };
+  if (!root || !queue.length) return stats;
+
+  var pins = [];
+  for (var i = 0; i < queue.length; i++) {
+    var it = queue[i];
+    if (!it.node || it.node.removed || !isInside(it.node, root) || it.node === root) continue;
+    if (it.ir.stickPos === 'fixed') {
+      pins.push({ node: it.node, ir: it.ir, target: root });
+    } else if (it.ir.stickPos === 'sticky') {
+      if (trySetScrollBehavior(it.node, 'STICKY_SCROLLS')) { stats.sticky++; continue; }
+      if (it.ir.stickPin) {
+        pins.push({ node: it.node, ir: it.ir, target: nearestScrollFrame(it.node, root), sticky: true });
+      } else {
+        stats.stickyIgnored++;
+        try { it.node.setPluginData('easyhtml.stickPos', 'sticky'); } catch (e) {}
+      }
+    }
+  }
+
+  // Só o ancestral mais externo é movido (o descendente vai junto).
+  var pinnedIds = {};
+  for (var a = 0; a < pins.length; a++) pinnedIds[pins[a].node.id] = true;
+  pins = pins.filter(function (p) {
+    for (var q = p.node.parent; q && q !== root; q = q.parent) {
+      if (pinnedIds[q.id]) return false;
+    }
+    return true;
+  });
+
+  // Ordem estável por z-index: o maior fica por cima.
+  pins.forEach(function (p, idx) { p.order = idx; });
+  pins.sort(function (a, b) {
+    var za = (a.ir._flex && a.ir._flex.zIndex) || 0;
+    var zb = (b.ir._flex && b.ir._flex.zIndex) || 0;
+    return (za - zb) || (a.order - b.order);
+  });
+
+  var perTarget = [];
+  for (var k = 0; k < pins.length; k++) {
+    var p = pins[k];
+    try {
+      pinNodeToFrame(p.node, p.target);
+    } catch (e) {
+      console.warn('[easyHTML] Falha ao fixar "' + (p.node.name || '?') + '":', e);
+      continue;
+    }
+    var entry = null;
+    for (var t = 0; t < perTarget.length; t++) if (perTarget[t].frame === p.target) entry = perTarget[t];
+    if (!entry) {
+      var prev = 0;
+      try { prev = p.target.numberOfFixedChildren || 0; } catch (e) {}
+      entry = { frame: p.target, count: prev };
+      perTarget.push(entry);
+    }
+    entry.count++;
+    if (p.sticky) stats.stickyAsFixed++; else stats.fixed++;
+  }
+  for (var m = 0; m < perTarget.length; m++) {
+    try {
+      perTarget[m].frame.numberOfFixedChildren = Math.min(perTarget[m].count, perTarget[m].frame.children.length);
+    } catch (e) {
+      console.warn('[easyHTML] numberOfFixedChildren falhou:', e);
+    }
+  }
+
+  console.log('[easyHTML] scroll behaviors:', JSON.stringify(stats));
+  return stats;
+}
+
+
+/** Section ao lado do import que recebe os component sets de hover. */
+function createHoverSection(target) {
+  var sec = figma.createSection();
+  sec.name = 'Hover components';
+  figma.currentPage.appendChild(sec);
+  sec.x = Math.round(target.x + target.width + 200);
+  sec.y = Math.round(target.y);
+  return sec;
+}
+
+function layoutHoverSection(sec, sets) {
+  var PAD = 80, GAP = 64, y = PAD, maxW = 0;
+  for (var i = 0; i < sets.length; i++) {
+    sets[i].x = PAD;
+    sets[i].y = y;
+    y += sets[i].height + GAP;
+    maxW = Math.max(maxW, sets[i].width);
+  }
+  try { sec.resizeWithoutConstraints(Math.max(400, maxW + PAD * 2), Math.max(200, y - GAP + PAD)); } catch (e) {}
+}
+
+/** Visual padrão de component set do Figma (contorno roxo tracejado). */
+function styleComponentSet(set) {
+  try {
+    set.layoutMode = 'HORIZONTAL';
+    set.primaryAxisSizingMode = 'AUTO';
+    set.counterAxisSizingMode = 'AUTO';
+    set.counterAxisAlignItems = 'MIN';
+    set.itemSpacing = 40;
+    set.paddingTop = set.paddingRight = set.paddingBottom = set.paddingLeft = 20;
+  } catch (e) {}
+  try {
+    set.fills = [];
+    set.strokes = [{ type: 'SOLID', color: { r: 0x97 / 255, g: 0x47 / 255, b: 1 } }];
+    set.strokeWeight = 1;
+    set.dashPattern = [10, 5];
+    set.cornerRadius = 5;
+  } catch (e) {}
+}
+
+/**
+ * Transforma um nó com hover em: instância (no lugar) + component set
+ * Default/Hover (na section). Retorna { set, main } ou null.
+ */
+async function makeHoverComponentSet(node, ir, section) {
+  var parent = node.parent;
+  if (!parent) return null;
+
+  // Estado Hover: construído do IR capturado pelo walker. Os frames dele não
+  // entram no pass de componentes repetidos (filtro isInsideComponentSet).
+  var hoverNode = await buildFigmaNode(ir.hover.ir);
+  if (!hoverNode) return null;
+  section.appendChild(hoverNode);
+  // Mesmo nome de camada nos dois estados (Smart Animate casa por nome).
+  hoverNode.name = node.name;
+
+  var defComp;
+  try {
+    // Marcas de link de protótipo (pluginData) do subtree, para a instância.
+    var protoMarks = flattenTree(node).map(function (n) {
+      var m = {};
+      ['protoHref', 'protoAnchor', 'anchorId'].forEach(function (k) {
+        try { var v = n.getPluginData(k); if (v) m[k] = v; } catch (e) {}
+      });
+      return m;
+    });
+    defComp = figma.createComponentFromNode(node);   // fica no lugar de `node`
+  } catch (e) { hoverNode.remove(); throw e; }
+  var inst = defComp.createInstance();
+  flattenTree(inst).forEach(function (n, i) {
+    var m = protoMarks[i] || {};
+    Object.keys(m).forEach(function (k) { try { n.setPluginData(k, m[k]); } catch (e) {} });
+  });
+  parent.insertChild(parent.children.indexOf(defComp), inst);
+  copyLayoutChildProps(defComp, inst);
+  inst.name = defComp.name;
+
+  var hovComp = figma.createComponentFromNode(hoverNode);
+  section.appendChild(defComp);
+  resetVariantChildProps(defComp);
+  resetVariantChildProps(hovComp);
+  defComp.name = 'State=Default';
+  hovComp.name = 'State=Hover';
+
+  var set = figma.combineAsVariants([defComp, hovComp], section);
+  set.name = inst.name;
+  styleComponentSet(set);
+
+  await defComp.setReactionsAsync([{
+    trigger: { type: 'ON_HOVER' },
+    actions: [{
+      type: 'NODE',
+      destinationId: hovComp.id,
+      navigation: 'CHANGE_TO',
+      transition: hoverTransition(ir.hover.transition),
+    }],
+  }]);
+  return { set: set, main: defComp };
+}
+
+/**
+ * Pass de hover. `target` é o nó colocado na página (usado para posicionar
+ * a section). Processa do mais profundo para o mais raso: um botão com hover
+ * dentro de um card com hover vira instância antes do card virar componente.
+ */
+async function buildHoverComponents(target) {
+  var queue = _hoverQueue.filter(function (q) { return q.node && !q.node.removed; });
+  _hoverQueue = [];
+  if (!queue.length) return { sets: 0, instances: 0 };
+  queue.sort(function (a, b) { return nodeDepth(b.node) - nodeDepth(a.node); });
+
+  var section = createHoverSection(target);
+  var byKey = {};
+  var sets = [];
+  var instances = 0;
+
+  for (var i = 0; i < queue.length; i++) {
+    var q = queue[i];
+    if (q.node.removed || !q.node.parent || isInsideComponentSet(q.node)) continue;
+    var h = q.ir.hover || {};
+    var key = (h.key || '') + '|' + irSignature(q.ir) + '|' + irSignature(h.ir) + '|' + JSON.stringify(h.transition || null);
+    try {
+      // Mesmo seletor + mesma estrutura → reaproveita o component set.
+      if (byKey[key] && await replaceWithInstance(q.node, byKey[key].main)) { instances++; continue; }
+      var res = await makeHoverComponentSet(q.node, q.ir, section);
+      if (!res) continue;
+      if (!byKey[key]) byKey[key] = res;
+      sets.push(res.set);
+      instances++;
+    } catch (e) {
+      console.warn('[easyHTML] hover component failed for "' + (q.ir.name || '?') + '":', e);
+    }
+  }
+
+  if (!sets.length) { section.remove(); return { sets: 0, instances: 0 }; }
+  layoutHoverSection(section, sets);
+  return { sets: sets.length, instances: instances };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
 // SECTION 9 — MASTER CONTAINER
 //
 // When the import yields multiple root frames, they're wrapped in a horizontal
@@ -2408,6 +2858,317 @@ function createMasterContainer(frames) {
 
   return master;
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 12 — PROTOTYPE LINKS (sections, anchors, links between pages)
+//
+// Multi-viewport imports are placed in a Section (frames side by side) so
+// every root stays a top-level prototype screen. After the build:
+//   1. Every root remembers where it came from (pluginData `sourceUrl` +
+//      `viewport`), so later imports can link to it.
+//   2. Same-page anchors (`<a href="#id">`) → ON_CLICK · Scroll to the target.
+//   3. Links whose URL matches a root on the current page with the SAME
+//      viewport → ON_CLICK · Navigate to that frame. Unresolved links keep
+//      their URL (pluginData `protoHref`) and are wired when the destination
+//      page is imported later.
+//   4. The first frame of each viewport becomes a flow starting point.
+// Link nodes are tagged at build time through a thin wrapper around
+// buildFigmaNode (see bottom of this section).
+// ═══════════════════════════════════════════════════════════════════════════
+
+var PROTO_SECTION_GAP = 100;
+var PROTO_SECTION_PAD = 80;
+
+/** Root node id → { sourceUrl, viewport } of the import in progress. */
+var _protoRootIRs = {};
+
+/**
+ * Places several root frames side by side inside a Section.
+ * @param {FrameNode[]} frames
+ * @returns {SectionNode|FrameNode}
+ */
+function protoCreateSection(frames) {
+  var section;
+  try { section = figma.createSection(); }
+  catch (e) { return createMasterContainer(frames); } // very old API: keep the legacy wrapper
+  var first = frames[0];
+  var nm = (first && first.name) || 'Página';
+  section.name = nm.split(' — ')[0] || nm;
+  var x = PROTO_SECTION_PAD, maxH = 0;
+  for (var i = 0; i < frames.length; i++) {
+    var f = frames[i];
+    section.appendChild(f);
+    f.x = x;
+    f.y = PROTO_SECTION_PAD;
+    x += f.width + PROTO_SECTION_GAP;
+    maxH = Math.max(maxH, f.height);
+  }
+  var w = x - PROTO_SECTION_GAP + PROTO_SECTION_PAD;
+  var h = maxH + PROTO_SECTION_PAD * 2;
+  try { section.resizeWithoutConstraints(Math.max(1, w), Math.max(1, h)); } catch (e) {}
+  return section;
+}
+
+/**
+ * Canonical form of a URL for page matching: no hash, no default port, no
+ * "www.", http ≡ https, no trailing slash, "/index.html" ≡ "/".
+ * @param {string} href
+ * @returns {string} '' when the value is not an http(s) URL
+ */
+function protoNormUrl(href) {
+  if (!href || typeof href !== 'string') return '';
+  var m = /^(https?):\/\/([^\/?#]+)([^?#]*)(\?[^#]*)?/i.exec(href.trim());
+  if (!m) return '';
+  var host = m[2].toLowerCase().replace(/^www\./, '').replace(/:(80|443)$/, '');
+  var path = m[3] || '';
+  try { path = decodeURI(path); } catch (e) {}
+  path = path.replace(/\/(index|default)\.(html?|php|aspx?)$/i, '/').replace(/\/+$/, '');
+  var query = m[4] && m[4] !== '?' ? m[4] : '';
+  return host + path + query;
+}
+
+function protoKey(url, viewport) {
+  var u = protoNormUrl(url);
+  return u ? u + '|' + (viewport || 'desktop') : '';
+}
+
+/** Tags a freshly built node with the link/anchor info its IR carries. */
+function protoTagNode(ir, node) {
+  if (!node || !ir || typeof node.setPluginData !== 'function') return;
+  try {
+    if (ir.anchorId) node.setPluginData('anchorId', String(ir.anchorId));
+    var pl = ir.protoLink;
+    if (!pl) return;
+    if (pl.anchor) node.setPluginData('protoAnchor', String(pl.anchor));
+    if (pl.href && protoNormUrl(pl.href)) node.setPluginData('protoHref', pl.href);
+  } catch (e) {}
+}
+
+/**
+ * Components hook (replaceWithInstance): copies the link tags of the
+ * original subtree onto the matching instance layers.
+ */
+function protoCarryOver(srcList, dstList) {
+  var keys = ['protoHref', 'protoAnchor', 'anchorId'];
+  for (var i = 0; i < srcList.length && i < dstList.length; i++) {
+    for (var k = 0; k < keys.length; k++) {
+      try {
+        var v = srcList[i].getPluginData(keys[k]);
+        if (v) dstList[i].setPluginData(keys[k], v);
+      } catch (e) {}
+    }
+  }
+}
+
+function protoIsInInstance(node) {
+  var p = node.parent;
+  while (p && p.type !== 'PAGE' && p.type !== 'DOCUMENT') {
+    if (p.type === 'INSTANCE') return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+function protoNavigate(destId) {
+  return [{
+    trigger: { type: 'ON_CLICK' },
+    actions: [{ type: 'NODE', destinationId: destId, navigation: 'NAVIGATE', transition: null }],
+  }];
+}
+
+function protoScrollTo(destId) {
+  return [{
+    trigger: { type: 'ON_CLICK' },
+    actions: [{
+      type: 'NODE', destinationId: destId, navigation: 'SCROLL_TO',
+      transition: { type: 'SCROLL_ANIMATE', easing: { type: 'EASE_OUT' }, duration: 0.3 },
+    }],
+  }];
+}
+
+async function protoSetReactions(node, reactions) {
+  // Mantém as reações que não são de clique (ex.: ON_HOVER herdado de um
+  // componente de hover): trocar `reactions` numa instância substitui tudo.
+  try {
+    var keep = (node.reactions || []).filter(function (r) {
+      return !(r && r.trigger && r.trigger.type === 'ON_CLICK');
+    });
+    reactions = keep.concat(reactions);
+  } catch (e) {}
+  try { await node.setReactionsAsync(reactions); return true; }
+  catch (e) { console.warn('[easyHTML] setReactionsAsync failed:', e); return false; }
+}
+
+/** Nearest ancestor (or self) that is an imported root (has `viewport`). */
+function protoRootOf(node) {
+  var n = node;
+  while (n && n.type !== 'PAGE' && n.type !== 'DOCUMENT') {
+    try { if (n.getPluginData('viewport')) return n; } catch (e) {}
+    n = n.parent;
+  }
+  return null;
+}
+
+/** Nodes of `root` (root included) carrying any of the given pluginData keys. */
+function protoFindTagged(root, keys) {
+  var out = [];
+  try { if (keys.some(function (k) { return root.getPluginData(k); })) out.push(root); } catch (e) {}
+  try {
+    if ('findAllWithCriteria' in root) out = out.concat(root.findAllWithCriteria({ pluginData: { keys: keys } }));
+  } catch (e) {
+    try { out = out.concat(root.findAll(function (n) { return keys.some(function (k) { return n.getPluginData(k); }); })); } catch (e2) {}
+  }
+  return out;
+}
+
+/**
+ * Post-build pass over the new root frames (their IR comes from
+ * _protoRootIRs). Returns { anchors, links, pending, resolvedOld }.
+ */
+async function applyPrototypeLinks(created, opts) {
+  var res = { anchors: 0, links: 0, pending: 0, resolvedOld: 0 };
+  opts = opts || {};
+
+  // 1. Remember each root's page + viewport (always: future imports may link).
+  var newRoots = [];
+  for (var i = 0; i < created.length; i++) {
+    var root = created[i];
+    if (!root || root.removed) continue;
+    var rir = _protoRootIRs[root.id] || {};
+    try {
+      root.setPluginData('viewport', String(rir.viewport || 'desktop'));
+      if (rir.sourceUrl) root.setPluginData('sourceUrl', String(rir.sourceUrl));
+    } catch (e) {}
+    newRoots.push(root);
+  }
+  _protoRootIRs = {};
+  if (!opts.protoLinks) return res;
+
+  // Destination index: url|viewport → root frame. New roots take precedence
+  // over older imports of the same page.
+  var index = {};
+  var newIds = {};
+  newRoots.forEach(function (r) {
+    newIds[r.id] = true;
+    var k = protoKey(r.getPluginData('sourceUrl'), r.getPluginData('viewport'));
+    if (k && !index[k]) index[k] = r;
+  });
+  var oldRoots = [];
+  try {
+    oldRoots = figma.currentPage.findAllWithCriteria({ types: ['FRAME'], pluginData: { keys: ['sourceUrl'] } });
+  } catch (e) {}
+  oldRoots.forEach(function (r) {
+    if (newIds[r.id]) return;
+    var k = protoKey(r.getPluginData('sourceUrl'), r.getPluginData('viewport'));
+    if (k && !index[k]) index[k] = r;
+  });
+
+  // 2 + 3. Links inside the new roots.
+  var seen = {};
+  for (var ri = 0; ri < newRoots.length; ri++) {
+    var nr = newRoots[ri];
+    var vp = nr.getPluginData('viewport');
+    var tagged = protoFindTagged(nr, ['protoHref', 'protoAnchor', 'anchorId']);
+    var targets = {};
+    tagged.forEach(function (n) {
+      var a = n.getPluginData('anchorId');
+      if (a && !targets[a]) targets[a] = n;
+    });
+    for (var ti = 0; ti < tagged.length; ti++) {
+      var node = tagged[ti];
+      if (seen[node.id]) continue;
+      seen[node.id] = true;
+      var anchor = node.getPluginData('protoAnchor');
+      var href   = node.getPluginData('protoHref');
+      if (!anchor && !href) continue;
+      try { node.setPluginData('protoVp', vp); } catch (e) {}
+
+      if (anchor && targets[anchor] && targets[anchor] !== node) {
+        if (await protoSetReactions(node, protoScrollTo(targets[anchor].id))) res.anchors++;
+        continue;
+      }
+      var dest = href ? index[protoKey(href, vp)] : null;
+      if (dest && dest !== nr) {
+        if (await protoSetReactions(node, protoNavigate(dest.id))) {
+          try { node.setPluginData('protoDest', dest.id); } catch (e) {}
+          res.links++;
+        }
+        continue;
+      }
+      // Unresolved (or self-link): don't inherit a main component's link.
+      if (protoIsInInstance(node) && node.reactions && node.reactions.length) await protoSetReactions(node, []);
+      if (href && !dest) res.pending++;
+    }
+  }
+
+  // 3b. Older links waiting for one of the pages imported now.
+  var newKeys = {};
+  newRoots.forEach(function (r) {
+    var k = protoKey(r.getPluginData('sourceUrl'), r.getPluginData('viewport'));
+    if (k) newKeys[k] = r;
+  });
+  if (Object.keys(newKeys).length) {
+    var waiting = [];
+    try { waiting = figma.currentPage.findAllWithCriteria({ pluginData: { keys: ['protoHref'] } }); } catch (e) {}
+    for (var wi = 0; wi < waiting.length; wi++) {
+      var wn = waiting[wi];
+      if (seen[wn.id]) continue;
+      var wvp = wn.getPluginData('protoVp');
+      if (!wvp) { var wr = protoRootOf(wn); wvp = wr ? wr.getPluginData('viewport') : 'desktop'; }
+      var target = newKeys[protoKey(wn.getPluginData('protoHref'), wvp)];
+      if (!target || protoRootOf(wn) === target) continue;
+      // Only links still waiting: no reaction yet, or their old destination is gone.
+      var hasReactions = wn.reactions && wn.reactions.length > 0;
+      if (hasReactions) {
+        var prev = wn.getPluginData('protoDest');
+        if (!prev) continue;
+        var prevNode = null;
+        try { prevNode = await figma.getNodeByIdAsync(prev); } catch (e) {}
+        if (prevNode && !prevNode.removed) continue;
+      }
+      if (await protoSetReactions(wn, protoNavigate(target.id))) {
+        try { wn.setPluginData('protoDest', target.id); } catch (e) {}
+        res.resolvedOld++;
+      }
+    }
+  }
+
+  // 4. Flow starting point: first frame of each viewport of this import.
+  if (opts.protoFlowStart !== false) {
+    try {
+      var flows = (figma.currentPage.flowStartingPoints || []).slice();
+      var have = {};
+      flows.forEach(function (f) { have[f.nodeId] = true; });
+      var vpDone = {};
+      var changed = false;
+      newRoots.forEach(function (r) {
+        var v = r.getPluginData('viewport');
+        if (vpDone[v]) return;
+        vpDone[v] = true;
+        if (have[r.id]) return;
+        flows.push({ nodeId: r.id, name: r.name });
+        changed = true;
+      });
+      if (changed) figma.currentPage.flowStartingPoints = flows;
+    } catch (e) { console.warn('[easyHTML] flowStartingPoints failed:', e); }
+  }
+  return res;
+}
+
+// buildFigmaNode wrapper: tags link / anchor-target nodes as they are built.
+// Kept outside the dispatcher so the other passes stay untouched.
+var _protoBuildBase = buildFigmaNode;
+buildFigmaNode = async function (ir) {
+  var node = await _protoBuildBase(ir);
+  if (ir && ir.isRoot && node) _protoRootIRs[node.id] = {
+    sourceUrl: ir.sourceUrl,
+    // Tema entra na chave: a versão escura só liga com a versão escura.
+    viewport: (ir.viewport || 'desktop') + (ir.theme && ir.theme !== 'auto' ? '-' + ir.theme : ''),
+  };
+  if (ir && (ir.protoLink || ir.anchorId)) protoTagNode(ir, node);
+  return node;
+};
+
 
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2516,6 +3277,7 @@ figma.ui.onmessage = async function (msg) {
     _session = { chunks: [], receivedImages: 0, options: {} };
     _imageMapSession = {};
     _sigNodes = {};
+    _hoverQueue = [];
     return;
   }
 
@@ -2659,6 +3421,7 @@ figma.ui.onmessage = async function (msg) {
 
         try {
           var n = await buildFigmaNode(roots[i]);
+          applyScrollBehaviors(n);
           if (!n) continue;
           n.name = roots[i].name || ('Frame ' + (i + 1));
           createdThemes[n.id] = roots[i].theme || 'auto';
@@ -2679,7 +3442,7 @@ figma.ui.onmessage = async function (msg) {
         target = created[0];
         figma.currentPage.appendChild(target);
       } else {
-        target = createMasterContainer(created);
+        target = protoCreateSection(created); // SECTION 12: Section instead of the 'Slides' wrapper
         figma.currentPage.appendChild(target);
       }
       // Place next to existing content instead of on top of it.
@@ -2723,6 +3486,10 @@ figma.ui.onmessage = async function (msg) {
       // ── Design-system pass ────────────────────────────────────────────
       var opts = _session.options || {};
       var summary = { components: 0, instances: 0, variables: 0, textStyles: 0, effectStyles: 0, reused: 0 };
+      if (opts.hover !== false && _hoverQueue.length) {
+        figma.ui.postMessage({ type: 'status', text: 'Criando componentes de hover\u2026', i: total, total: total });
+        try { var hres = await buildHoverComponents(target); summary.hoverSets = hres.sets; } catch (e) { console.warn('[easyHTML] hover pass failed:', e); }
+      }
       if (opts.components) {
         figma.ui.postMessage({ type: 'status', text: 'Criando componentes\u2026', i: total, total: total });
         try {
@@ -2745,6 +3512,12 @@ figma.ui.onmessage = async function (msg) {
           summary.reused       = tres.reused;
         } catch (e) { console.warn('[easyHTML] tokens pass failed:', e); }
       }
+
+      // ── Prototype links (SECTION 12) ───────────────────────────────────
+      try {
+        var pres = await applyPrototypeLinks(created, opts);
+        summary.protoLinks = pres.anchors + pres.links + pres.resolvedOld;
+      } catch (e) { console.warn('[easyHTML] prototype links pass failed:', e); }
 
       figma.currentPage.selection = [target];
       figma.viewport.scrollAndZoomIntoView([target]);

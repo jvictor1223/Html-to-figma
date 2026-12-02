@@ -566,6 +566,19 @@ textarea::placeholder { color: var(--text-tertiary); }
 }
 .preview-empty { color: var(--text-tertiary); }
 
+/* ── Linked pages ── */
+.linked-section[hidden] { display: none; }
+.linked-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.linked-head .preview-label { margin-bottom: 0; }
+.linked-all { font-size: 11px; padding: 2px 6px; }
+.linked-list { max-height: 140px; }
+.linked-item { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-primary); cursor: pointer; }
+.linked-item input { margin: 0; flex-shrink: 0; accent-color: #0d99ff; }
+.linked-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.linked-path { margin-left: auto; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: monospace; font-size: 11px; color: var(--text-tertiary); }
+.linked-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.linked-foot .modal-hint { margin: 0; }
+
 /* ── Progress ── */
 .progress-wrap {
   flex-shrink: 0;
@@ -744,6 +757,16 @@ textarea::placeholder { color: var(--text-tertiary); }
       Imagens em alta resolução (mais lento)
     </div>
     <div class="modal-hint">Quando a página oferece uma versão maior da imagem (srcset, &lt;picture&gt;, lazy-load ou image-set()), baixa essa versão em vez da exibida, até 4096 px. Em uma importação existente, selecione-a e use “Melhorar importação” no painel direito.</div>
+    <div class="modal-option-row">
+      <div class="toggle-switch on" id="tog-hover"></div>
+      Hover effects as components
+    </div>
+    <div class="modal-hint">Cada efeito :hover vira um componente com variantes Default e Hover (While hovering). Com CSS transition, a troca usa Smart Animate com a duração e o easing da página.</div>
+    <div class="modal-option-row">
+      <div class="toggle-switch on" id="tog-proto"></div>
+      Prototype links
+    </div>
+    <div class="modal-hint">Âncoras viram “Scroll to” e links entre páginas importadas (mesmo viewport) viram “Navigate to”, inclusive para páginas importadas depois.</div>
 
     <div class="modal-section-title">Proxy para importar por link</div>
     <input class="modal-text-input" id="proxy-input" placeholder="https://seu-proxy.workers.dev/?url=" spellcheck="false" style="margin-bottom: 6px;">
@@ -896,6 +919,19 @@ textarea::placeholder { color: var(--text-tertiary); }
       <span class="preview-empty">Aguardando HTML…</span>
     </div>
   </div>
+
+  <!-- Linked pages (filled after "Importar por link") -->
+  <div class="preview-section linked-section" id="linked-section" hidden>
+    <div class="linked-head">
+      <div class="preview-label">Páginas linkadas</div>
+      <button type="button" class="btn-tertiary linked-all" id="linked-all">Selecionar todas</button>
+    </div>
+    <div class="preview-box linked-list" id="linked-list"></div>
+    <div class="linked-foot">
+      <span class="modal-hint" id="linked-count"></span>
+      <button type="button" class="url-go" id="linked-go" disabled>Importar páginas selecionadas</button>
+    </div>
+  </div>
 </div>
 
 <!-- Fixed Bottom Glass Bar -->
@@ -1022,6 +1058,8 @@ let OPT_TOKENS     = true;
 let OPT_COMPONENTS = true;
 /** "Imagens em alta resolução": fetch the largest available source of each image. */
 let OPT_HIRES      = false;
+let OPT_HOVER      = true;
+let OPT_PROTO      = true;  // "Prototype links" (SECTION 18b / 23)
 let CORS_PROXY     = '';
 let OPT_COLOR_STYLES = false;
 /** 'auto' (as the browser renders) | 'light' | 'dark' | 'both' */
@@ -3062,10 +3100,12 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     for (const child of el.childNodes) {
       if (child.nodeType === 1) {
         const ir = await walkElement(child, rootRect, depth, parentRect, parentCs);
+        _annotateScrollStick(ir, child);
         if (ir) {
           if (ir.type === 'contents') {
             for (const c of ir.children) contentChildren.push(c);
           } else {
+            protoTagIR(ir, child, el);
             contentChildren.push(ir);
           }
         }
@@ -3433,12 +3473,14 @@ function inferContextualName(node, cs) {
 
 async function collectChildren(el, rootRect, depth, parentCs, parentOpacity, parentRect) {
   const out = [];
+  _resetScrollOffset(el);
   for (const node of el.childNodes) {
     if (node.nodeType === 1) {
       try {
         const nodeCs = _GCS(node);
         if (performance.now() - _lastYield > 8) { await new Promise(r => setTimeout(r, 0)); _lastYield = performance.now(); }
         const ir = await walkElement(node, rootRect, depth + 1, parentRect, parentCs);
+        _annotateScrollStick(ir, node, nodeCs);
         if (ir) {
           // CONTENTS FIX: expand display:contents sentinels inline so their
           // children participate directly in this frame's layout — exactly
@@ -3449,6 +3491,8 @@ async function collectChildren(el, rootRect, depth, parentCs, parentOpacity, par
             ir._marginTop    = Math.round(parsePx(nodeCs.marginTop));
             ir._marginBottom = Math.round(parsePx(nodeCs.marginBottom));
             if (OPT_NAMES && (!ir.name || ir.name === 'Frame')) ir.name = inferContextualName(node, nodeCs);
+            if (_HOVER_TARGETS && _HOVER_TARGETS.has(node)) await captureHoverState(node, ir, rootRect, depth + 1, parentRect, parentCs);
+            protoTagIR(ir, node, el);
             out.push(ir);
           }
         } else if (TABLE_TAGS.has(node.tagName) || (node.querySelector && node.querySelector('table'))) {
@@ -3644,6 +3688,243 @@ function injectAutoMarginSpacers(children, el, cs, rect, rootRect, w, layout) {
     // Spacers now own the spacing — the parent must not add its own gap on top.
     if (layout && layout.layout === 'flex') layout.gap = 0;
   }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 18b — OVERFLOW SCROLL & FIXED/STICKY (protótipo)
+//
+// Anota o IR com o comportamento de rolagem do elemento, para o code.js
+// reproduzir no protótipo do Figma:
+//   ir.scroll    = { x: bool, y: bool }   container com overflow auto/scroll
+//                                          cujo conteúdo excede a caixa
+//   ir.stickPos  = 'fixed' | 'sticky'     position computada
+//   ir.stickPin  = true                   sticky que já começa "grudado" e
+//                                          fica grudado durante toda a rolagem
+//                                          do seu scroller (equivale a fixed)
+//
+// Os filhos de um container rolável já entram no IR (o walker não descarta
+// nada fora da área visível); _resetScrollOffset zera o scroll do container
+// antes de medir os filhos, para que a posição deles seja a posição real no
+// conteúdo rolável, e não a posição rolada.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const _SCROLLABLE_OVERFLOW = { auto: true, scroll: true, overlay: true };
+
+/**
+ * Zera scrollTop/scrollLeft de um container rolado antes de medir os filhos.
+ * Chamado no início de collectChildren. O documento (window) não é tocado:
+ * o rootRect já foi medido no mesmo estado.
+ * @private
+ */
+function _resetScrollOffset(el) {
+  try {
+    if (!el || el === _CDOC.body || el === _CDOC.documentElement) return;
+    if (el.scrollTop)  el.scrollTop  = 0;
+    if (el.scrollLeft) el.scrollLeft = 0;
+  } catch (e) { /* não crítico */ }
+}
+
+/**
+ * Retorna { x, y } se o elemento é um container rolável com conteúdo maior que
+ * a caixa visível; senão null. body/html só contam quando o overflow NÃO é
+ * propagado para o viewport (ex.: app shell com body { height:100vh;
+ * overflow:auto } e html com overflow próprio); a rolagem normal da página é
+ * coberta pelo root frame, que já tem a altura total do documento.
+ * @private
+ */
+function _detectScroll(el, cs) {
+  if (!el || !cs) return null;
+  const ox = _SCROLLABLE_OVERFLOW[cs.overflowX] === true;
+  const oy = _SCROLLABLE_OVERFLOW[cs.overflowY] === true;
+  if (!ox && !oy) return null;
+  const doc = el.ownerDocument;
+  if (el === doc.documentElement) return null;
+  if (el === doc.body) {
+    const hcs = _GCS(doc.documentElement);
+    // Overflow do body propaga para o viewport quando o html é visible.
+    if (hcs.overflowX === 'visible' && hcs.overflowY === 'visible') return null;
+  }
+  const x = ox && el.scrollWidth  > el.clientWidth  + 1;
+  const y = oy && el.scrollHeight > el.clientHeight + 1;
+  return (x || y) ? { x, y } : null;
+}
+
+/**
+ * True se algum ancestral cria containing block para position:fixed
+ * (transform, filter, perspective, contain, will-change). Nesse caso o
+ * elemento se comporta como absolute e não deve ser fixado no viewport.
+ * @private
+ */
+function _hasFixedContainingBlock(el) {
+  const doc = el.ownerDocument;
+  for (let p = el.parentElement; p && p !== doc.documentElement; p = p.parentElement) {
+    const pcs = _GCS(p);
+    if ((pcs.transform && pcs.transform !== 'none') ||
+        (pcs.filter && pcs.filter !== 'none') ||
+        (pcs.backdropFilter && pcs.backdropFilter !== 'none') ||
+        (pcs.perspective && pcs.perspective !== 'none') ||
+        /paint|layout|strict|content/.test(pcs.contain || '') ||
+        /transform|perspective|filter/.test(pcs.willChange || '')) return true;
+  }
+  return false;
+}
+
+/** Ancestral rolável mais próximo (scroller do sticky) ou null = documento. @private */
+function _nearestScroller(el) {
+  const doc = el.ownerDocument;
+  for (let p = el.parentElement; p && p !== doc.body && p !== doc.documentElement; p = p.parentElement) {
+    const pcs = _GCS(p);
+    if (pcs.overflowX !== 'visible' && pcs.overflowX !== 'clip') return p;
+    if (pcs.overflowY !== 'visible' && pcs.overflowY !== 'clip') return p;
+  }
+  return null;
+}
+
+/**
+ * Sticky "pinado": com `top` definido, já está grudado na posição inicial
+ * (scroll 0) e o containing block é alto o bastante para mantê-lo grudado até
+ * o fim da rolagem. Nesse caso o comportamento é idêntico a fixed no scroller.
+ * @private
+ */
+function _isStickyPinned(el, cs) {
+  if (!cs.top || cs.top === 'auto') return false;
+  const topPx = parseFloat(cs.top);
+  if (isNaN(topPx)) return false;
+  const parent = el.parentElement;
+  if (!parent) return false;
+  const rect = el.getBoundingClientRect();
+  const scroller = _nearestScroller(el);
+  let originY, maxScroll;
+  if (scroller) {
+    // Scroller que não rola (overflow hidden ou conteúdo cabe): sticky estático.
+    if (!_detectScroll(scroller, _GCS(scroller))) return false;
+    const sr = scroller.getBoundingClientRect();
+    originY   = sr.top + scroller.clientTop;
+    maxScroll = scroller.scrollHeight - scroller.clientHeight;
+  } else {
+    const de  = el.ownerDocument.documentElement;
+    originY   = 0;
+    maxScroll = de.scrollHeight - de.clientHeight;
+  }
+  const relTop = rect.top - originY;
+  if (Math.abs(relTop - topPx) > 1) return false;          // não começa grudado
+  const pcs = _GCS(parent);
+  const parentContentBottom = parent.getBoundingClientRect().bottom
+    - parsePx(pcs.paddingBottom) - parsePx(pcs.borderBottomWidth) - originY;
+  return parentContentBottom >= Math.max(0, maxScroll) + topPx + rect.height - 1;
+}
+
+/**
+ * Gancho chamado para cada IR gerado a partir de um elemento (filhos em
+ * collectChildren / display:contents e o root em parseHTML).
+ * Anota ir.scroll / ir.stickPos / ir.stickPin (campos exclusivos).
+ * @param {object} ir
+ * @param {Element} el
+ * @param {CSSStyleDeclaration} [cs]
+ */
+function _annotateScrollStick(ir, el, cs) {
+  if (!ir || !el || ir.type === 'contents') return;
+  try {
+    cs = cs || _GCS(el);
+    if (ir.type === 'frame') {
+      const sc = _detectScroll(el, cs);
+      if (sc) ir.scroll = sc;
+    }
+    if (cs.position === 'fixed') {
+      if (!_hasFixedContainingBlock(el)) ir.stickPos = 'fixed';
+    } else if (cs.position === 'sticky' || cs.position === '-webkit-sticky') {
+      ir.stickPos = 'sticky';
+      if (_isStickyPinned(el, cs)) ir.stickPin = true;
+    }
+  } catch (e) {
+    console.warn('[easyHTML] _annotateScrollStick falhou:', e);
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 18b — PROTOTYPE LINK TAGGING
+//
+// Marks the IR of every <a href> with its resolved destination so code.js can
+// build prototype interactions:
+//   ir.protoLink = { href, anchor }  — href: absolute URL (no scheme other
+//                                      than http/https); anchor: target id
+//                                      when the link points into this page.
+//   ir.anchorId  = element id        — only ids some same-page anchor targets.
+// Only the OUTERMOST walked node inside an <a> is tagged (a card link gets
+// one reaction, not one per child). A text block whose whole content is a
+// single link (e.g. <li><a>Sobre</a></li> → one rich_text) is tagged too.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Ids targeted by same-page anchors of the page being parsed. */
+let _protoAnchorTargets = new Set();
+
+/** URL of the page being parsed, without hash ('' for pasted HTML). */
+function protoSourceUrl() {
+  if (!CURRENT_BASE_URL) return '';
+  try { const u = new URL(CURRENT_BASE_URL); u.hash = ''; return u.href; } catch (e) { return ''; }
+}
+
+/** Resolves an <a> into { href, anchor } (or null when it is not navigable). */
+function protoLinkFor(a) {
+  if (!a || !a.getAttribute) return null;
+  const raw = (a.getAttribute('href') || '').trim();
+  if (!raw || /^(javascript:|mailto:|tel:|data:)/i.test(raw)) return null;
+  const page = protoSourceUrl();
+  // In-page anchor written as "#id" (works for pasted HTML too).
+  if (raw.charAt(0) === '#') {
+    const id = raw.length > 1 ? safeDecode(raw.slice(1)) : '';
+    if (!id) return null; // "#" alone: usually a JS-handled link
+    return page ? { href: page, anchor: id } : { href: null, anchor: id };
+  }
+  let abs;
+  try { abs = new URL(raw, CURRENT_BASE_URL || a.baseURI || undefined); } catch (e) { return null; }
+  if (!/^https?:$/i.test(abs.protocol)) return null;
+  const hash = abs.hash ? safeDecode(abs.hash.slice(1)) : '';
+  abs.hash = '';
+  // Same page with a hash → in-page anchor.
+  if (hash && page && abs.href === page) return { href: page, anchor: hash };
+  return { href: abs.href, anchor: null };
+}
+
+function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
+
+/** Collects the ids referenced by same-page anchors (called once per parse). */
+function protoScanAnchors(doc) {
+  _protoAnchorTargets = new Set();
+  if (!doc) return;
+  doc.querySelectorAll('a[href]').forEach(a => {
+    const l = protoLinkFor(a);
+    if (l && l.anchor && doc.getElementById(l.anchor)) _protoAnchorTargets.add(l.anchor);
+  });
+}
+
+/**
+ * Hook from the walker: tags `ir` (built from element `node`, child of the
+ * walked element `parentEl`).
+ */
+function protoTagIR(ir, node, parentEl) {
+  if (!ir || !node || node.nodeType !== 1 || ir.type === 'contents') return;
+  try {
+    if (node.id && _protoAnchorTargets.has(node.id)) ir.anchorId = node.id;
+    let a = node.closest('a[href]');
+    if (a) {
+      // Already tagged on an outer node (the <a> or an ancestor inside it).
+      if (parentEl && parentEl.closest && parentEl.closest('a[href]') === a) return;
+    } else if (ir.type === 'rich_text' || ir.type === 'text') {
+      // Text block made only of one link: <p><a href="/x">Texto</a></p>.
+      const links = node.querySelectorAll('a[href]');
+      if (links.length !== 1) return;
+      const own = (node.textContent || '').replace(/\s+/g, ' ').trim();
+      const lt  = (links[0].textContent || '').replace(/\s+/g, ' ').trim();
+      if (!own || own !== lt) return;
+      a = links[0];
+    }
+    if (!a) return;
+    const l = protoLinkFor(a);
+    if (l) ir.protoLink = l;
+  } catch (e) {}
 }
 
 
@@ -3972,6 +4253,9 @@ async function renderAndExtract(htmlStr, viewport, theme) {
       Math.round(tableCells[0].getBoundingClientRect().height));
   }
 
+  // Hover: regras :hover e transitions lidas antes do congelamento abaixo.
+  try { prepareHoverCapture(iDoc, iWin); } catch (e) { console.warn('[easyHTML] hover prepare failed:', e); }
+
   // Freeze all CSS animations and transitions before walking the DOM.
   // Running animations are captured at a random mid-frame state, causing
   // pulsing rings, glow effects, and transforms to appear at arbitrary sizes
@@ -3989,6 +4273,365 @@ async function renderAndExtract(htmlStr, viewport, theme) {
   _CDOC = iframe.contentDocument;
 
   return { host: iframe, shadow: iframe.contentDocument.body };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 19b — HOVER STATE CAPTURE (protótipo)
+//
+// Antes do congelamento de transitions, prepareHoverCapture():
+//   - varre document.styleSheets (inclui @media/@supports ativos e @layer;
+//     folhas cross-origin que lançam erro são ignoradas) atrás de regras com
+//     :hover;
+//   - injeta uma cópia de cada regra com `:hover` → `.__h2f-hover` (mesma
+//     especificidade), numa <style> nova;
+//   - define os "alvos": elementos que casam a parte do seletor até o
+//     composto com :hover (`.btn:hover .icon` → `.btn`). Até 50, visíveis;
+//   - guarda transition-* do alvo e dos descendentes (o congelamento global
+//     `transition: none` vem logo depois e zeraria esses valores).
+// Durante o walk, collectChildren chama captureHoverState() para cada alvo:
+// adiciona a classe, compara estilos computados do subtree, refaz o walk do
+// subtree (estado Hover, já sem transitions por causa do congelamento),
+// remove a classe e anexa `ir.hover = { ir, transition, key }` quando o IR
+// difere do Default. code.js transforma isso em component set Default/Hover.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const HOVER_FORCE_CLASS   = '__h2f-hover';
+const HOVER_MAX_TARGETS   = 50;
+const HOVER_MAX_SUBTREE   = 300;
+/** Map<Element, string> alvo → chave (seletores :hover que o atingem). Null = desligado. */
+let _HOVER_TARGETS = null;
+/** WeakMap<Element, {'': info, '::before': info, '::after': info}> transitions pré-congelamento. */
+let _HOVER_TRANS   = new WeakMap();
+let _HOVER_BUSY    = false;
+
+/** Índices de ':hover' de nível superior (fora de parênteses/colchetes/aspas). */
+function hoverTopLevelIndexes(sel) {
+  const out = [];
+  let depth = 0, quote = null;
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i];
+    if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = null; continue; }
+    if (ch === '\\') { i++; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    else if (depth === 0 && ch === ':' && sel[i + 1] !== ':' && sel[i - 1] !== ':' &&
+             sel.substr(i, 6).toLowerCase() === ':hover' && !/[\w-]/.test(sel[i + 6] || '')) {
+      out.push(i);
+    }
+  }
+  return out;
+}
+
+/** É combinador (espaço, >, +, ~) de nível superior na posição i? */
+function hoverIsCombinatorAt(sel, i) {
+  return /[\s>+~]/.test(sel[i]);
+}
+
+/**
+ * Seletor do elemento que recebe o hover: tudo até o fim do composto que
+ * contém o ÚLTIMO :hover, sem os :hover e sem pseudo-elementos.
+ * `.card:hover .title` → `.card`; `.nav li:hover > a` → `.nav li`.
+ * Retorna null quando o composto fica vazio/universal (`:hover`, `* :hover`).
+ */
+function hoverTargetSelector(sel) {
+  const idx = hoverTopLevelIndexes(sel);
+  if (!idx.length) return null;
+  const last = idx[idx.length - 1];
+  // fim do composto: próximo combinador de nível superior
+  let end = last + 6, depth = 0;
+  while (end < sel.length) {
+    const ch = sel[end];
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    else if (depth === 0 && hoverIsCombinatorAt(sel, end)) break;
+    end++;
+  }
+  // início do composto
+  let start = last; depth = 0;
+  while (start > 0) {
+    const ch = sel[start - 1];
+    if (ch === ')' || ch === ']') depth++;
+    else if (ch === '(' || ch === '[') depth--;
+    else if (depth === 0 && hoverIsCombinatorAt(sel, start - 1)) break;
+    start--;
+  }
+  const strip = s => s.replace(/:hover(?![\w-])/gi, '')
+    .replace(/::?(before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b(\([^)]*\))?/gi, '');
+  const compound = strip(sel.slice(start, end)).trim();
+  if (!compound || compound === '*') return null;
+  return (strip(sel.slice(0, start)) + compound).trim();
+}
+
+/** Reescreve um seletor: último :hover → classe de força, os anteriores somem
+ *  (passar o mouse no filho também deixa os ancestrais em :hover). */
+function hoverRewriteSelector(sel) {
+  const idx = hoverTopLevelIndexes(sel);
+  let out = sel;
+  for (let k = idx.length - 1; k >= 0; k--) {
+    const rep = k === idx.length - 1 ? '.' + HOVER_FORCE_CLASS : '';
+    out = out.slice(0, idx[k]) + rep + out.slice(idx[k] + 6);
+  }
+  return out;
+}
+
+/** Media query ativa? Recursos hover/pointer contam como "mouse presente". */
+function hoverMediaMatches(iWin, text) {
+  if (!text || text === 'all') return true;
+  try { if (iWin.matchMedia(text).matches) return true; } catch (e) {}
+  const relaxed = text.replace(/\(\s*(any-)?(hover|pointer)\s*:\s*(hover|fine)\s*\)/gi, '(min-width: 0px)');
+  if (relaxed === text) return false;
+  try { return iWin.matchMedia(relaxed).matches; } catch (e) { return false; }
+}
+
+function hoverCollectRules(iWin, rules, out) {
+  for (const r of Array.from(rules || [])) {
+    const kind = r.constructor && r.constructor.name;
+    if (kind === 'CSSStyleRule') {
+      if (r.selectorText && r.selectorText.indexOf(':hover') !== -1 && r.style && r.style.length) out.push(r);
+    } else if (kind === 'CSSMediaRule') {
+      if (hoverMediaMatches(iWin, r.conditionText || (r.media && r.media.mediaText))) hoverCollectRules(iWin, r.cssRules, out);
+    } else if (kind === 'CSSSupportsRule') {
+      let ok = false;
+      try { ok = iWin.CSS.supports(r.conditionText); } catch (e) {}
+      if (ok) hoverCollectRules(iWin, r.cssRules, out);
+    } else if (kind === 'CSSLayerBlockRule') {
+      hoverCollectRules(iWin, r.cssRules, out);
+    }
+  }
+}
+
+function hoverReadTransition(cs) {
+  if (!cs) return null;
+  const dur = cs.transitionDuration || '0s';
+  if (!/[1-9]/.test(dur)) return null;
+  return {
+    props:  splitTopLevelCommas(cs.transitionProperty || 'all'),
+    dur:    splitTopLevelCommas(dur),
+    timing: splitTopLevelCommas(cs.transitionTimingFunction || 'ease'),
+    delay:  splitTopLevelCommas(cs.transitionDelay || '0s'),
+  };
+}
+
+function hoverSubtree(el) {
+  const list = [el];
+  const all = el.querySelectorAll('*');
+  for (let i = 0; i < all.length && list.length < HOVER_MAX_SUBTREE; i++) list.push(all[i]);
+  return list;
+}
+
+/** Chamado por renderAndExtract antes do congelamento de animações. */
+function prepareHoverCapture(iDoc, iWin) {
+  _HOVER_TARGETS = null;
+  _HOVER_TRANS   = new WeakMap();
+  _HOVER_BUSY    = false;
+  if (!OPT_HOVER || !iDoc || !iDoc.body) return;
+
+  const rules = [];
+  for (const sheet of Array.from(iDoc.styleSheets || [])) {
+    let list;
+    try { list = sheet.cssRules; } catch (e) { continue; } // cross-origin
+    if (sheet.media && sheet.media.mediaText && !hoverMediaMatches(iWin, sheet.media.mediaText)) continue;
+    hoverCollectRules(iWin, list, rules);
+  }
+  if (!rules.length) return;
+
+  const css = [];
+  const targets = new Map();
+  for (const r of rules) {
+    const sels = splitTopLevelCommas(r.selectorText).filter(s => hoverTopLevelIndexes(s).length);
+    if (!sels.length) continue;
+    css.push(sels.map(hoverRewriteSelector).join(', ') + ' { ' + r.style.cssText + ' }');
+    for (const s of sels) {
+      const tSel = hoverTargetSelector(s);
+      if (!tSel) continue;
+      let found;
+      try { found = iDoc.querySelectorAll(tSel); } catch (e) { continue; }
+      for (const el of found) {
+        if (!targets.has(el)) targets.set(el, new Set());
+        targets.get(el).add(s);
+      }
+    }
+  }
+  if (!css.length || !targets.size) return;
+
+  const st = iDoc.createElement('style');
+  st.setAttribute('data-h2f', 'hover');
+  st.textContent = css.join('\n');
+  (iDoc.head || iDoc.documentElement).appendChild(st);
+
+  // Ordem do documento, só visíveis, até HOVER_MAX_TARGETS.
+  const ordered = Array.from(targets.keys()).sort((a, b) =>
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
+  const chosen = new Map();
+  for (const el of ordered) {
+    if (chosen.size >= HOVER_MAX_TARGETS) break;
+    if (el === iDoc.documentElement || el === iDoc.body) continue;
+    if (el.ownerSVGElement) continue; // partes internas de <svg> não viram nós
+    const cs = iWin.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    const rc = el.getBoundingClientRect();
+    if (rc.width < 1 || rc.height < 1) continue;
+    chosen.set(el, Array.from(targets.get(el)).sort().join(' , '));
+    for (const n of hoverSubtree(el)) {
+      if (_HOVER_TRANS.has(n)) continue;
+      const rec = {};
+      let any = false;
+      for (const ps of ['', '::before', '::after']) {
+        const t = hoverReadTransition(iWin.getComputedStyle(n, ps || undefined));
+        if (t) { rec[ps] = t; any = true; }
+      }
+      if (any) _HOVER_TRANS.set(n, rec);
+    }
+  }
+  if (chosen.size) _HOVER_TARGETS = chosen;
+}
+
+const HOVER_IGNORED_PROPS = /^(transition|animation|will-change|cursor|pointer-events|user-select|-webkit-user|caret-color)/;
+
+function hoverSnapshot(nodes) {
+  const snap = [];
+  for (const n of nodes) {
+    const rec = {};
+    for (const ps of ['', '::before', '::after']) {
+      const cs = _GCS(n, ps || undefined);
+      if (ps && (!cs.content || cs.content === 'none' || cs.content === 'normal')) { rec[ps] = null; continue; }
+      const o = {};
+      for (let i = 0; i < cs.length; i++) {
+        const p = cs[i];
+        if (!HOVER_IGNORED_PROPS.test(p)) o[p] = cs.getPropertyValue(p);
+      }
+      rec[ps] = o;
+    }
+    snap.push(rec);
+  }
+  return snap;
+}
+
+/** [{ el, pseudo, props:[...] }] com as propriedades que mudaram. */
+function hoverDiff(nodes, a, b) {
+  const out = [];
+  for (let i = 0; i < nodes.length; i++) {
+    for (const ps of ['', '::before', '::after']) {
+      const x = a[i][ps], y = b[i][ps];
+      if (!x && !y) continue;
+      if (!x || !y) { out.push({ el: nodes[i], pseudo: ps, props: ['all'] }); continue; }
+      const props = [];
+      for (const p in y) if (x[p] !== y[p]) props.push(p);
+      if (props.length) out.push({ el: nodes[i], pseudo: ps, props });
+    }
+  }
+  return out;
+}
+
+function hoverParseTime(s) {
+  const v = parseFloat(s);
+  if (isNaN(v)) return 0;
+  return /ms\s*$/i.test(s) ? v / 1000 : v;
+}
+
+/** timing-function CSS → easing do IR; 'STEPS' = sem animação. */
+function hoverEasingFromCss(tf) {
+  const t = (tf || 'ease').trim().toLowerCase();
+  if (t === 'ease')        return { x1: 0.25, y1: 0.1, x2: 0.25, y2: 1 };
+  if (t === 'ease-in')     return 'EASE_IN';
+  if (t === 'ease-out')    return 'EASE_OUT';
+  if (t === 'ease-in-out') return 'EASE_IN_AND_OUT';
+  if (t === 'linear' || t.indexOf('linear(') === 0) return 'LINEAR';
+  if (t.indexOf('steps(') === 0 || t === 'step-start' || t === 'step-end') return 'STEPS';
+  const m = t.match(/^cubic-bezier\(\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^)]+)\)/);
+  if (m) {
+    const v = m.slice(1, 5).map(Number);
+    if (v.some(isNaN)) return { x1: 0.25, y1: 0.1, x2: 0.25, y2: 1 };
+    const k = v.join(',');
+    if (k === '0.42,0,1,1')    return 'EASE_IN';
+    if (k === '0,0,0.58,1')    return 'EASE_OUT';
+    if (k === '0.42,0,0.58,1') return 'EASE_IN_AND_OUT';
+    if (k === '0,0,1,1')       return 'LINEAR';
+    return { x1: v[0], y1: v[1], x2: v[2], y2: v[3] };
+  }
+  return { x1: 0.25, y1: 0.1, x2: 0.25, y2: 1 };
+}
+
+/** A transition-property `tp` cobre a propriedade longhand `prop`? */
+function hoverCovers(tp, prop) {
+  tp = tp.trim().toLowerCase();
+  if (tp === 'all' || prop === 'all') return tp !== 'none';
+  if (tp === prop) return true;
+  if (prop.indexOf(tp + '-') === 0) return true;          // background → background-color
+  if (tp === 'inset' && /^(top|right|bottom|left)$/.test(prop)) return true;
+  if (tp === 'border-color' && /^border-.*-color$/.test(prop)) return true;
+  if (tp === 'border-width' && /^border-.*-width$/.test(prop)) return true;
+  if (tp === 'border-radius' && /^border-.*-radius$/.test(prop)) return true;
+  return false;
+}
+
+/**
+ * Transition efetiva do hover: entre as propriedades que mudaram, as que têm
+ * transition cobrindo-as; vale a de maior duração. Null = troca instantânea.
+ */
+function hoverTransitionFor(changes) {
+  let best = null;
+  for (const c of changes) {
+    const rec = _HOVER_TRANS.get(c.el);
+    const t = rec && rec[c.pseudo];
+    if (!t) continue;
+    for (const prop of c.props) {
+      let hit = -1;
+      for (let i = 0; i < t.props.length; i++) if (hoverCovers(t.props[i], prop)) hit = i; // última vence
+      if (hit < 0) continue;
+      const dur = hoverParseTime(t.dur[hit % t.dur.length]);
+      if (!(dur > 0)) continue;
+      const easing = hoverEasingFromCss(t.timing[hit % t.timing.length]);
+      if (easing === 'STEPS') continue;
+      if (!best || dur > best.duration) best = { duration: Math.round(dur * 1000) / 1000, easing };
+    }
+  }
+  return best; // só steps() ou nada coberto → instantâneo
+}
+
+function hoverStripForceClass(ir) {
+  if (!ir) return;
+  if (typeof ir.name === 'string' && ir.name.indexOf(HOVER_FORCE_CLASS) !== -1) {
+    ir.name = ir.name.replace('.' + HOVER_FORCE_CLASS, '');
+  }
+  if (Array.isArray(ir.children)) ir.children.forEach(hoverStripForceClass);
+}
+
+/** Chamado por collectChildren para cada alvo: anexa ir.hover se houver mudança. */
+async function captureHoverState(el, ir, rootRect, depth, parentRect, parentCs) {
+  if (_HOVER_BUSY || !_HOVER_TARGETS || !ir || ir.type === 'contents') return;
+  const key = _HOVER_TARGETS.get(el);
+  if (key === undefined) return;
+  _HOVER_BUSY = true;
+  try {
+    const nodes  = hoverSubtree(el);
+    const before = hoverSnapshot(nodes);
+    el.classList.add(HOVER_FORCE_CLASS);
+    let hoverIR = null, changes = [];
+    try {
+      void el.offsetHeight;
+      changes = hoverDiff(nodes, before, hoverSnapshot(nodes));
+      if (changes.length) hoverIR = await walkElement(el, rootRect, depth, parentRect, parentCs);
+    } finally {
+      el.classList.remove(HOVER_FORCE_CLASS);
+      void el.offsetHeight;
+    }
+    if (!hoverIR || hoverIR.type === 'contents') return;
+    hoverStripForceClass(hoverIR);
+    hoverIR.name = ir.name;
+    if ('_marginTop' in ir)    hoverIR._marginTop    = ir._marginTop;
+    if ('_marginBottom' in ir) hoverIR._marginBottom = ir._marginBottom;
+    // Compara sem os `hover` de alvos internos (já anexados ao IR Default).
+    const noHover = (k, v) => (k === 'hover' ? undefined : v);
+    if (JSON.stringify(hoverIR, noHover) === JSON.stringify(ir, noHover)) return; // hover sem efeito visível
+    ir.hover = { ir: hoverIR, transition: hoverTransitionFor(changes), key };
+  } catch (e) {
+    console.warn('[easyHTML] hover capture failed:', e);
+  } finally {
+    _HOVER_BUSY = false;
+  }
 }
 
 
@@ -4202,6 +4845,7 @@ async function parseHTML(htmlStr, viewport, theme) {
   try { collectCssColorTokens(host.contentDocument, host.contentWindow); } catch (e) {
     console.warn('[easyHTML] token extraction failed:', e);
   }
+  try { protoScanAnchors(host.contentDocument); } catch (e) {}
 
   try {
     const roots    = findRoots(shadow);
@@ -4242,6 +4886,7 @@ async function parseHTML(htmlStr, viewport, theme) {
         ir.x = 0; ir.y = 0;
         ir.isRoot = true;
         ir.name = host.contentDocument.title || 'Root';
+        _annotateScrollStick(ir, el);
         result.push(ir);
       } catch (rootErr) {
         console.warn('[easyHTML] walkElement threw on root — skipping:', rootErr);
@@ -4315,6 +4960,9 @@ function sendChunkedImport(nodes, extra) {
     hyperlinks: OPT_LINKS,
     tokens:     OPT_TOKENS,
     components: OPT_COMPONENTS,
+    hover:      OPT_HOVER,
+    protoLinks: OPT_PROTO,
+    protoFlowStart: !_protoBatch,
     cssTokens:  _cssTokens,
     section:     !!extra.section,
     sectionName: extra.sectionName || null,
@@ -4461,6 +5109,7 @@ async function parseAllViewports(html, vps, labelPrefix) {
         if (label) r.name = `${r.name || 'Frame'} — ${label}`;
         r.viewport = vp.id;
         r.theme = theme;
+        r.sourceUrl = protoSourceUrl();
         out.push(r);
       }
     }
@@ -4805,6 +5454,7 @@ modalOk.addEventListener('click', () => {
 window.onmessage = (event) => {
   const msg = event.data?.pluginMessage;
   if (!msg) return;
+  if (protoOnPluginMessage(msg)) return; // linked-pages batch (SECTION 23)
 
   if (msg.type === 'quick-import-url') {
     // Started from Figma quick actions with a URL parameter.
@@ -4855,6 +5505,7 @@ window.onmessage = (event) => {
     const sm = msg.summary || {};
     const extras = [];
     if (sm.components)   extras.push(`${sm.components} componente(s), ${sm.instances} instância(s)`);
+    if (sm.hoverSets)    extras.push(`${sm.hoverSets} componente(s) de hover`);
     if (sm.variables)    extras.push(`${sm.variables} variável(is) de cor`);
     if (sm.reused)       extras.push(`${sm.reused} variável(is) reaproveitada(s)`);
     if (sm.textStyles)   extras.push(`${sm.textStyles} estilo(s) de texto`);
@@ -4862,6 +5513,7 @@ window.onmessage = (event) => {
     if (sm.colorStyles)  extras.push(`${sm.colorStyles} estilo(s) de cor`);
     const subs = Object.keys(sm.fontSubstitutions || {});
     if (subs.length)     extras.push('fontes trocadas: ' + subs.map(k => `${k} → ${sm.fontSubstitutions[k]}`).join(', '));
+    if (sm.protoLinks)   extras.push(`${sm.protoLinks} link(s) de protótipo`);
     modalSub.textContent = `${msg.count} frame${msg.count === 1 ? '' : 's'} importado${msg.count === 1 ? '' : 's'} com sucesso.`
       + (extras.length ? ' ' + extras.join(' · ') + '.' : '');
     successModal.hidden = false;
@@ -4937,6 +5589,11 @@ window.onmessage = (event) => {
 //       position:   'static' | 'relative' | 'absolute' | 'fixed' | 'sticky',
 //       zIndex:     number,
 //     },
+//
+//     // Protótipo (SECTION 18b):
+//     scroll:   { x: boolean, y: boolean } | undefined, // overflow auto/scroll com conteúdo maior
+//     stickPos: 'fixed' | 'sticky' | undefined,
+//     stickPin: true | undefined,   // sticky que fica grudado do início ao fim
 //   }
 // ============================================================================
 // Options logic
@@ -4972,11 +5629,12 @@ function setupToggle(el, onChange) {
 const togTokens     = document.getElementById('tog-tokens');
 const togComponents = document.getElementById('tog-components');
 const togHires      = document.getElementById('tog-hires');
+const togHover      = document.getElementById('tog-hover');
 const proxyInput    = document.getElementById('proxy-input');
 
 function currentSnapshot() {
   return {
-    hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS,
+    hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS, hover: OPT_HOVER, protoLinks: OPT_PROTO,
     names: OPT_NAMES, viewports: Array.from(SELECTED_VPS), pixelPerfect: PIXEL_PERFECT,
     colorStyles: OPT_COLOR_STYLES, theme: OPT_THEME, fontMap: FONT_MAP,
     hires: OPT_HIRES,
@@ -5007,6 +5665,7 @@ setupToggle(togTokens, (isOn) => { OPT_TOKENS = isOn; saveSettings(); });
 setupToggle(togComponents, (isOn) => { OPT_COMPONENTS = isOn; saveSettings(); });
 // Image bytes are fetched during the parse, so a change must re-parse.
 setupToggle(togHires, (isOn) => { OPT_HIRES = isOn; saveSettings(); reparseIfLoaded(); });
+setupToggle(togHover, (isOn) => { OPT_HOVER = isOn; saveSettings(); reparseIfLoaded(); });
 
 const togColorStyles = document.getElementById('tog-colorstyles');
 setupToggle(togColorStyles, (isOn) => { OPT_COLOR_STYLES = isOn; saveSettings(); });
@@ -5067,6 +5726,7 @@ function applySettings(st) {
   if (typeof st.hyperlinks === 'boolean') OPT_LINKS = st.hyperlinks;
   if (typeof st.tokens === 'boolean')     OPT_TOKENS = st.tokens;
   if (typeof st.components === 'boolean') OPT_COMPONENTS = st.components;
+  if (typeof st.hover === 'boolean')      OPT_HOVER = st.hover;
   if (typeof st.names === 'boolean')      OPT_NAMES = st.names;
   if (typeof st.hires === 'boolean')      OPT_HIRES = st.hires;
   if (typeof st.proxy === 'string')       CORS_PROXY = st.proxy;
@@ -5077,6 +5737,8 @@ function applySettings(st) {
   togHyper.classList.toggle('on', OPT_LINKS);
   togTokens.classList.toggle('on', OPT_TOKENS);
   togComponents.classList.toggle('on', OPT_COMPONENTS);
+  togHover.classList.toggle('on', OPT_HOVER);
+  protoApplySettings(st);
   togNames.classList.toggle('on', OPT_NAMES);
   togHires.classList.toggle('on', OPT_HIRES);
   proxyInput.value = CORS_PROXY;
@@ -5146,6 +5808,7 @@ async function importFromUrl() {
     textarea.value = html;
     clearTimeout(debTimer);
     await runParse(html);
+    protoShowLinkedPages(finalUrl);
   } catch (e) {
     setProgress('error', e.message);
     previewEl.innerHTML = `<span class="preview-empty" style="color:var(--re)">${e.message.replace(/</g, '&lt;')}</span>`;
@@ -5528,6 +6191,185 @@ function renderMissingFonts(missing, families) {
     fontsBox.appendChild(row);
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 23 — PROTOTYPE LINKS: OPTION + "IMPORTAR PÁGINAS LINKADAS"
+//
+// After "Importar por link", the internal links of the page (same host) are
+// listed with checkboxes. "Importar páginas selecionadas" fetches, parses and
+// imports each page in turn — one import-start/import-end session at a time,
+// waiting for code.js's `done` before the next. code.js then wires the links
+// between the imported frames (SECTION 12 of code.js).
+// ═══════════════════════════════════════════════════════════════════════════
+
+const PROTO_MAX_PAGES = 20;
+const togProto      = document.getElementById('tog-proto');
+const linkedSection = document.getElementById('linked-section');
+const linkedList    = document.getElementById('linked-list');
+const linkedAll     = document.getElementById('linked-all');
+const linkedGo      = document.getElementById('linked-go');
+const linkedCount   = document.getElementById('linked-count');
+
+/** Pending `done` waiter while a linked-pages batch runs. */
+let _protoBatch = null;
+
+setupToggle(togProto, (isOn) => { OPT_PROTO = isOn; saveSettings(); });
+
+function protoApplySettings(st) {
+  if (st && typeof st.protoLinks === 'boolean') OPT_PROTO = st.protoLinks;
+  togProto.classList.toggle('on', OPT_PROTO);
+}
+
+/** Same-site key: host without "www.", path without trailing slash. */
+function protoPageKey(href) {
+  try {
+    const u = new URL(href);
+    return u.host.replace(/^www\./i, '').toLowerCase() + u.pathname.replace(/\/(index|default)\.(html?|php|aspx?)$/i, '/').replace(/\/+$/, '') + u.search;
+  } catch (e) { return ''; }
+}
+
+/** Internal links (same host, other pages) of the rendered page. */
+function protoCollectInternalLinks(doc, pageUrl) {
+  const out = [];
+  if (!doc || !pageUrl) return out;
+  let host;
+  try { host = new URL(pageUrl).host.replace(/^www\./i, '').toLowerCase(); } catch (e) { return out; }
+  const selfKey = protoPageKey(pageUrl);
+  const seen = new Set([selfKey]);
+  const FILE_EXT = /\.(pdf|zip|rar|7z|gz|png|jpe?g|gif|webp|svg|ico|mp4|mp3|webm|docx?|xlsx?|pptx?|csv|json|xml|txt)$/i;
+  doc.querySelectorAll('a[href]').forEach(a => {
+    if (out.length >= 100) return;
+    const l = protoLinkFor(a);
+    if (!l || !l.href || l.anchor) return;
+    let u;
+    try { u = new URL(l.href); } catch (e) { return; }
+    if (u.host.replace(/^www\./i, '').toLowerCase() !== host) return;
+    if (FILE_EXT.test(u.pathname)) return;
+    const key = protoPageKey(u.href);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    const text = (a.innerText || a.textContent || a.getAttribute('aria-label') || a.title || '').replace(/\s+/g, ' ').trim();
+    out.push({ href: u.href, label: text.slice(0, 60) || (u.pathname || '/') });
+  });
+  return out;
+}
+
+function protoCheckedBoxes() {
+  return Array.from(linkedList.querySelectorAll('input[type=checkbox]:checked'));
+}
+
+function protoUpdateLinkedCount() {
+  const n = protoCheckedBoxes().length;
+  linkedCount.textContent = n ? `${n} selecionada(s)` : '';
+  linkedGo.disabled = !n || !!_protoBatch;
+  // Cap: once the limit is reached, the remaining boxes are disabled.
+  linkedList.querySelectorAll('input[type=checkbox]').forEach(cb => {
+    cb.disabled = !!_protoBatch || (!cb.checked && n >= PROTO_MAX_PAGES);
+  });
+}
+
+/** Called after a link import parses: lists the page's internal links. */
+function protoShowLinkedPages(pageUrl) {
+  if (!linkedSection) return;
+  const host = document.getElementById('sandbox');
+  let links = [];
+  try { links = protoCollectInternalLinks(host && host.contentDocument, pageUrl); } catch (e) {}
+  linkedList.innerHTML = '';
+  if (!links.length) { linkedSection.hidden = true; return; }
+  links.forEach(l => {
+    const row = document.createElement('label');
+    row.className = 'linked-item';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = l.href;
+    cb.addEventListener('change', protoUpdateLinkedCount);
+    const name = document.createElement('span');
+    name.className = 'linked-name';
+    name.textContent = l.label;
+    const path = document.createElement('span');
+    path.className = 'linked-path';
+    try { const u = new URL(l.href); path.textContent = u.pathname + u.search; } catch (e) { path.textContent = l.href; }
+    row.title = l.href;
+    row.append(cb, name, path);
+    linkedList.appendChild(row);
+  });
+  linkedSection.hidden = false;
+  protoUpdateLinkedCount();
+}
+
+linkedAll.addEventListener('click', () => {
+  const boxes = Array.from(linkedList.querySelectorAll('input[type=checkbox]'));
+  const allOn = boxes.length && boxes.slice(0, PROTO_MAX_PAGES).every(cb => cb.checked);
+  boxes.forEach((cb, i) => { cb.checked = !allOn && i < PROTO_MAX_PAGES; });
+  protoUpdateLinkedCount();
+});
+
+/**
+ * Hook from window.onmessage: while a batch runs, `done`/`error` resolve the
+ * current page's waiter instead of opening the success modal.
+ * @returns {boolean} true when the message was consumed.
+ */
+function protoOnPluginMessage(msg) {
+  if (!_protoBatch || !_protoBatch.waiter) return false;
+  if (msg.type !== 'done' && msg.type !== 'error') return false;
+  const w = _protoBatch.waiter;
+  _protoBatch.waiter = null;
+  w(msg);
+  return true;
+}
+
+function protoSendAndWait(nodes) {
+  return new Promise(resolve => {
+    _protoBatch.waiter = resolve;
+    sendChunkedImport(nodes);
+  });
+}
+
+async function protoImportLinkedPages() {
+  const urls = protoCheckedBoxes().map(cb => cb.value).slice(0, PROTO_MAX_PAGES);
+  if (!urls.length || _protoBatch || parsing) return;
+  _protoBatch = { waiter: null };
+  let ok = 0, frames = 0, links = 0;
+  const failed = [];
+  protoUpdateLinkedCount();
+  importBtn.disabled = true;
+  urlGo.disabled = true;
+  try {
+    for (let i = 0; i < urls.length; i++) {
+      const tag = `(${i + 1}/${urls.length})`;
+      try {
+        setProgress('indeterminate', `Baixando página ${tag}…`);
+        const { html, finalUrl } = await fetchPageHtml(urls[i]);
+        CURRENT_BASE_URL = finalUrl;
+        textarea.value = html;
+        clearTimeout(debTimer);
+        await runParse(html);
+        if (!parsedNodes.length) throw new Error('nenhum frame');
+        setProgress('progress', `Importando página ${tag}…`, 5);
+        const msg = await protoSendAndWait(parsedNodes);
+        if (msg.type === 'error') throw new Error(msg.text || 'erro');
+        ok++;
+        frames += msg.count || 0;
+        links += (msg.summary && msg.summary.protoLinks) || 0;
+      } catch (e) {
+        console.warn('[easyHTML] linked page failed:', urls[i], e);
+        failed.push(urls[i]);
+      }
+    }
+  } finally {
+    _protoBatch = null;
+    urlGo.disabled = false;
+    importBtn.disabled = !parsedNodes.length;
+    protoUpdateLinkedCount();
+  }
+  setProgress('idle');
+  modalSub.textContent = `${ok} página${ok === 1 ? '' : 's'} importada${ok === 1 ? '' : 's'} (${frames} frame${frames === 1 ? '' : 's'}).`
+    + (links ? ` ${links} link(s) de protótipo.` : '')
+    + (failed.length ? ` Falharam: ${failed.length}.` : '');
+  successModal.hidden = false;
+}
+
+linkedGo.addEventListener('click', protoImportLinkedPages);
 
 // Load persisted settings from code.js (figma.clientStorage).
 parent.postMessage({ pluginMessage: { type: 'get-settings' } }, '*');
