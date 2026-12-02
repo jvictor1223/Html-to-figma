@@ -1,0 +1,14 @@
+name = "easyhtml-proxy"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Chrome real na Cloudflare (Browser Rendering) para páginas pesadas em
+# JavaScript. Incluído no plano gratuito, com limite diário de uso; quando
+# acaba, o proxy faz o download simples.
+[browser]
+binding = "BROWSER"
+
+# Opcional: limitar quem pode usar o proxy.
+# [vars]
+# ALLOWED_ORIGINS = "null"
