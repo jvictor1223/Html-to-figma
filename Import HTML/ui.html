@@ -698,6 +698,11 @@ textarea::placeholder { color: var(--text-tertiary); }
       <div class="toggle-switch on" id="tog-components"></div>
       Components for repeated elements
     </div>
+    <div class="modal-option-row">
+      <div class="toggle-switch on" id="tog-hover"></div>
+      Hover effects as components
+    </div>
+    <div class="modal-hint">Cada efeito :hover vira um componente com variantes Default e Hover (While hovering). Com CSS transition, a troca usa Smart Animate com a duração e o easing da página.</div>
 
     <div class="modal-section-title">Proxy para importar por link</div>
     <input class="modal-text-input" id="proxy-input" placeholder="https://seu-proxy.workers.dev/?url=" spellcheck="false" style="margin-bottom: 6px;">
@@ -947,6 +952,7 @@ function selectedViewports() {
 let OPT_LINKS      = false;
 let OPT_TOKENS     = true;
 let OPT_COMPONENTS = true;
+let OPT_HOVER      = true;
 let CORS_PROXY     = '';
 let OPT_COLOR_STYLES = false;
 /** 'auto' (as the browser renders) | 'light' | 'dark' | 'both' */
@@ -3150,6 +3156,7 @@ async function collectChildren(el, rootRect, depth, parentCs, parentOpacity, par
             ir._marginTop    = Math.round(parsePx(nodeCs.marginTop));
             ir._marginBottom = Math.round(parsePx(nodeCs.marginBottom));
             if (OPT_NAMES && (!ir.name || ir.name === 'Frame')) ir.name = inferContextualName(node, nodeCs);
+            if (_HOVER_TARGETS && _HOVER_TARGETS.has(node)) await captureHoverState(node, ir, rootRect, depth + 1, parentRect, parentCs);
             out.push(ir);
           }
         } else if (TABLE_TAGS.has(node.tagName) || (node.querySelector && node.querySelector('table'))) {
@@ -3825,6 +3832,9 @@ async function renderAndExtract(htmlStr, viewport, theme) {
       Math.round(tableCells[0].getBoundingClientRect().height));
   }
 
+  // Hover: regras :hover e transitions lidas antes do congelamento abaixo.
+  try { prepareHoverCapture(iDoc, iWin); } catch (e) { console.warn('[easyHTML] hover prepare failed:', e); }
+
   // Freeze all CSS animations and transitions before walking the DOM.
   // Running animations are captured at a random mid-frame state, causing
   // pulsing rings, glow effects, and transforms to appear at arbitrary sizes
@@ -3842,6 +3852,365 @@ async function renderAndExtract(htmlStr, viewport, theme) {
   _CDOC = iframe.contentDocument;
 
   return { host: iframe, shadow: iframe.contentDocument.body };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 19b — HOVER STATE CAPTURE (protótipo)
+//
+// Antes do congelamento de transitions, prepareHoverCapture():
+//   - varre document.styleSheets (inclui @media/@supports ativos e @layer;
+//     folhas cross-origin que lançam erro são ignoradas) atrás de regras com
+//     :hover;
+//   - injeta uma cópia de cada regra com `:hover` → `.__h2f-hover` (mesma
+//     especificidade), numa <style> nova;
+//   - define os "alvos": elementos que casam a parte do seletor até o
+//     composto com :hover (`.btn:hover .icon` → `.btn`). Até 50, visíveis;
+//   - guarda transition-* do alvo e dos descendentes (o congelamento global
+//     `transition: none` vem logo depois e zeraria esses valores).
+// Durante o walk, collectChildren chama captureHoverState() para cada alvo:
+// adiciona a classe, compara estilos computados do subtree, refaz o walk do
+// subtree (estado Hover, já sem transitions por causa do congelamento),
+// remove a classe e anexa `ir.hover = { ir, transition, key }` quando o IR
+// difere do Default. code.js transforma isso em component set Default/Hover.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const HOVER_FORCE_CLASS   = '__h2f-hover';
+const HOVER_MAX_TARGETS   = 50;
+const HOVER_MAX_SUBTREE   = 300;
+/** Map<Element, string> alvo → chave (seletores :hover que o atingem). Null = desligado. */
+let _HOVER_TARGETS = null;
+/** WeakMap<Element, {'': info, '::before': info, '::after': info}> transitions pré-congelamento. */
+let _HOVER_TRANS   = new WeakMap();
+let _HOVER_BUSY    = false;
+
+/** Índices de ':hover' de nível superior (fora de parênteses/colchetes/aspas). */
+function hoverTopLevelIndexes(sel) {
+  const out = [];
+  let depth = 0, quote = null;
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i];
+    if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = null; continue; }
+    if (ch === '\\') { i++; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    else if (depth === 0 && ch === ':' && sel[i + 1] !== ':' && sel[i - 1] !== ':' &&
+             sel.substr(i, 6).toLowerCase() === ':hover' && !/[\w-]/.test(sel[i + 6] || '')) {
+      out.push(i);
+    }
+  }
+  return out;
+}
+
+/** É combinador (espaço, >, +, ~) de nível superior na posição i? */
+function hoverIsCombinatorAt(sel, i) {
+  return /[\s>+~]/.test(sel[i]);
+}
+
+/**
+ * Seletor do elemento que recebe o hover: tudo até o fim do composto que
+ * contém o ÚLTIMO :hover, sem os :hover e sem pseudo-elementos.
+ * `.card:hover .title` → `.card`; `.nav li:hover > a` → `.nav li`.
+ * Retorna null quando o composto fica vazio/universal (`:hover`, `* :hover`).
+ */
+function hoverTargetSelector(sel) {
+  const idx = hoverTopLevelIndexes(sel);
+  if (!idx.length) return null;
+  const last = idx[idx.length - 1];
+  // fim do composto: próximo combinador de nível superior
+  let end = last + 6, depth = 0;
+  while (end < sel.length) {
+    const ch = sel[end];
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    else if (depth === 0 && hoverIsCombinatorAt(sel, end)) break;
+    end++;
+  }
+  // início do composto
+  let start = last; depth = 0;
+  while (start > 0) {
+    const ch = sel[start - 1];
+    if (ch === ')' || ch === ']') depth++;
+    else if (ch === '(' || ch === '[') depth--;
+    else if (depth === 0 && hoverIsCombinatorAt(sel, start - 1)) break;
+    start--;
+  }
+  const strip = s => s.replace(/:hover(?![\w-])/gi, '')
+    .replace(/::?(before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b(\([^)]*\))?/gi, '');
+  const compound = strip(sel.slice(start, end)).trim();
+  if (!compound || compound === '*') return null;
+  return (strip(sel.slice(0, start)) + compound).trim();
+}
+
+/** Reescreve um seletor: último :hover → classe de força, os anteriores somem
+ *  (passar o mouse no filho também deixa os ancestrais em :hover). */
+function hoverRewriteSelector(sel) {
+  const idx = hoverTopLevelIndexes(sel);
+  let out = sel;
+  for (let k = idx.length - 1; k >= 0; k--) {
+    const rep = k === idx.length - 1 ? '.' + HOVER_FORCE_CLASS : '';
+    out = out.slice(0, idx[k]) + rep + out.slice(idx[k] + 6);
+  }
+  return out;
+}
+
+/** Media query ativa? Recursos hover/pointer contam como "mouse presente". */
+function hoverMediaMatches(iWin, text) {
+  if (!text || text === 'all') return true;
+  try { if (iWin.matchMedia(text).matches) return true; } catch (e) {}
+  const relaxed = text.replace(/\(\s*(any-)?(hover|pointer)\s*:\s*(hover|fine)\s*\)/gi, '(min-width: 0px)');
+  if (relaxed === text) return false;
+  try { return iWin.matchMedia(relaxed).matches; } catch (e) { return false; }
+}
+
+function hoverCollectRules(iWin, rules, out) {
+  for (const r of Array.from(rules || [])) {
+    const kind = r.constructor && r.constructor.name;
+    if (kind === 'CSSStyleRule') {
+      if (r.selectorText && r.selectorText.indexOf(':hover') !== -1 && r.style && r.style.length) out.push(r);
+    } else if (kind === 'CSSMediaRule') {
+      if (hoverMediaMatches(iWin, r.conditionText || (r.media && r.media.mediaText))) hoverCollectRules(iWin, r.cssRules, out);
+    } else if (kind === 'CSSSupportsRule') {
+      let ok = false;
+      try { ok = iWin.CSS.supports(r.conditionText); } catch (e) {}
+      if (ok) hoverCollectRules(iWin, r.cssRules, out);
+    } else if (kind === 'CSSLayerBlockRule') {
+      hoverCollectRules(iWin, r.cssRules, out);
+    }
+  }
+}
+
+function hoverReadTransition(cs) {
+  if (!cs) return null;
+  const dur = cs.transitionDuration || '0s';
+  if (!/[1-9]/.test(dur)) return null;
+  return {
+    props:  splitTopLevelCommas(cs.transitionProperty || 'all'),
+    dur:    splitTopLevelCommas(dur),
+    timing: splitTopLevelCommas(cs.transitionTimingFunction || 'ease'),
+    delay:  splitTopLevelCommas(cs.transitionDelay || '0s'),
+  };
+}
+
+function hoverSubtree(el) {
+  const list = [el];
+  const all = el.querySelectorAll('*');
+  for (let i = 0; i < all.length && list.length < HOVER_MAX_SUBTREE; i++) list.push(all[i]);
+  return list;
+}
+
+/** Chamado por renderAndExtract antes do congelamento de animações. */
+function prepareHoverCapture(iDoc, iWin) {
+  _HOVER_TARGETS = null;
+  _HOVER_TRANS   = new WeakMap();
+  _HOVER_BUSY    = false;
+  if (!OPT_HOVER || !iDoc || !iDoc.body) return;
+
+  const rules = [];
+  for (const sheet of Array.from(iDoc.styleSheets || [])) {
+    let list;
+    try { list = sheet.cssRules; } catch (e) { continue; } // cross-origin
+    if (sheet.media && sheet.media.mediaText && !hoverMediaMatches(iWin, sheet.media.mediaText)) continue;
+    hoverCollectRules(iWin, list, rules);
+  }
+  if (!rules.length) return;
+
+  const css = [];
+  const targets = new Map();
+  for (const r of rules) {
+    const sels = splitTopLevelCommas(r.selectorText).filter(s => hoverTopLevelIndexes(s).length);
+    if (!sels.length) continue;
+    css.push(sels.map(hoverRewriteSelector).join(', ') + ' { ' + r.style.cssText + ' }');
+    for (const s of sels) {
+      const tSel = hoverTargetSelector(s);
+      if (!tSel) continue;
+      let found;
+      try { found = iDoc.querySelectorAll(tSel); } catch (e) { continue; }
+      for (const el of found) {
+        if (!targets.has(el)) targets.set(el, new Set());
+        targets.get(el).add(s);
+      }
+    }
+  }
+  if (!css.length || !targets.size) return;
+
+  const st = iDoc.createElement('style');
+  st.setAttribute('data-h2f', 'hover');
+  st.textContent = css.join('\n');
+  (iDoc.head || iDoc.documentElement).appendChild(st);
+
+  // Ordem do documento, só visíveis, até HOVER_MAX_TARGETS.
+  const ordered = Array.from(targets.keys()).sort((a, b) =>
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
+  const chosen = new Map();
+  for (const el of ordered) {
+    if (chosen.size >= HOVER_MAX_TARGETS) break;
+    if (el === iDoc.documentElement || el === iDoc.body) continue;
+    if (el.ownerSVGElement) continue; // partes internas de <svg> não viram nós
+    const cs = iWin.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    const rc = el.getBoundingClientRect();
+    if (rc.width < 1 || rc.height < 1) continue;
+    chosen.set(el, Array.from(targets.get(el)).sort().join(' , '));
+    for (const n of hoverSubtree(el)) {
+      if (_HOVER_TRANS.has(n)) continue;
+      const rec = {};
+      let any = false;
+      for (const ps of ['', '::before', '::after']) {
+        const t = hoverReadTransition(iWin.getComputedStyle(n, ps || undefined));
+        if (t) { rec[ps] = t; any = true; }
+      }
+      if (any) _HOVER_TRANS.set(n, rec);
+    }
+  }
+  if (chosen.size) _HOVER_TARGETS = chosen;
+}
+
+const HOVER_IGNORED_PROPS = /^(transition|animation|will-change|cursor|pointer-events|user-select|-webkit-user|caret-color)/;
+
+function hoverSnapshot(nodes) {
+  const snap = [];
+  for (const n of nodes) {
+    const rec = {};
+    for (const ps of ['', '::before', '::after']) {
+      const cs = _GCS(n, ps || undefined);
+      if (ps && (!cs.content || cs.content === 'none' || cs.content === 'normal')) { rec[ps] = null; continue; }
+      const o = {};
+      for (let i = 0; i < cs.length; i++) {
+        const p = cs[i];
+        if (!HOVER_IGNORED_PROPS.test(p)) o[p] = cs.getPropertyValue(p);
+      }
+      rec[ps] = o;
+    }
+    snap.push(rec);
+  }
+  return snap;
+}
+
+/** [{ el, pseudo, props:[...] }] com as propriedades que mudaram. */
+function hoverDiff(nodes, a, b) {
+  const out = [];
+  for (let i = 0; i < nodes.length; i++) {
+    for (const ps of ['', '::before', '::after']) {
+      const x = a[i][ps], y = b[i][ps];
+      if (!x && !y) continue;
+      if (!x || !y) { out.push({ el: nodes[i], pseudo: ps, props: ['all'] }); continue; }
+      const props = [];
+      for (const p in y) if (x[p] !== y[p]) props.push(p);
+      if (props.length) out.push({ el: nodes[i], pseudo: ps, props });
+    }
+  }
+  return out;
+}
+
+function hoverParseTime(s) {
+  const v = parseFloat(s);
+  if (isNaN(v)) return 0;
+  return /ms\s*$/i.test(s) ? v / 1000 : v;
+}
+
+/** timing-function CSS → easing do IR; 'STEPS' = sem animação. */
+function hoverEasingFromCss(tf) {
+  const t = (tf || 'ease').trim().toLowerCase();
+  if (t === 'ease')        return { x1: 0.25, y1: 0.1, x2: 0.25, y2: 1 };
+  if (t === 'ease-in')     return 'EASE_IN';
+  if (t === 'ease-out')    return 'EASE_OUT';
+  if (t === 'ease-in-out') return 'EASE_IN_AND_OUT';
+  if (t === 'linear' || t.indexOf('linear(') === 0) return 'LINEAR';
+  if (t.indexOf('steps(') === 0 || t === 'step-start' || t === 'step-end') return 'STEPS';
+  const m = t.match(/^cubic-bezier\(\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^)]+)\)/);
+  if (m) {
+    const v = m.slice(1, 5).map(Number);
+    if (v.some(isNaN)) return { x1: 0.25, y1: 0.1, x2: 0.25, y2: 1 };
+    const k = v.join(',');
+    if (k === '0.42,0,1,1')    return 'EASE_IN';
+    if (k === '0,0,0.58,1')    return 'EASE_OUT';
+    if (k === '0.42,0,0.58,1') return 'EASE_IN_AND_OUT';
+    if (k === '0,0,1,1')       return 'LINEAR';
+    return { x1: v[0], y1: v[1], x2: v[2], y2: v[3] };
+  }
+  return { x1: 0.25, y1: 0.1, x2: 0.25, y2: 1 };
+}
+
+/** A transition-property `tp` cobre a propriedade longhand `prop`? */
+function hoverCovers(tp, prop) {
+  tp = tp.trim().toLowerCase();
+  if (tp === 'all' || prop === 'all') return tp !== 'none';
+  if (tp === prop) return true;
+  if (prop.indexOf(tp + '-') === 0) return true;          // background → background-color
+  if (tp === 'inset' && /^(top|right|bottom|left)$/.test(prop)) return true;
+  if (tp === 'border-color' && /^border-.*-color$/.test(prop)) return true;
+  if (tp === 'border-width' && /^border-.*-width$/.test(prop)) return true;
+  if (tp === 'border-radius' && /^border-.*-radius$/.test(prop)) return true;
+  return false;
+}
+
+/**
+ * Transition efetiva do hover: entre as propriedades que mudaram, as que têm
+ * transition cobrindo-as; vale a de maior duração. Null = troca instantânea.
+ */
+function hoverTransitionFor(changes) {
+  let best = null;
+  for (const c of changes) {
+    const rec = _HOVER_TRANS.get(c.el);
+    const t = rec && rec[c.pseudo];
+    if (!t) continue;
+    for (const prop of c.props) {
+      let hit = -1;
+      for (let i = 0; i < t.props.length; i++) if (hoverCovers(t.props[i], prop)) hit = i; // última vence
+      if (hit < 0) continue;
+      const dur = hoverParseTime(t.dur[hit % t.dur.length]);
+      if (!(dur > 0)) continue;
+      const easing = hoverEasingFromCss(t.timing[hit % t.timing.length]);
+      if (easing === 'STEPS') continue;
+      if (!best || dur > best.duration) best = { duration: Math.round(dur * 1000) / 1000, easing };
+    }
+  }
+  return best; // só steps() ou nada coberto → instantâneo
+}
+
+function hoverStripForceClass(ir) {
+  if (!ir) return;
+  if (typeof ir.name === 'string' && ir.name.indexOf(HOVER_FORCE_CLASS) !== -1) {
+    ir.name = ir.name.replace('.' + HOVER_FORCE_CLASS, '');
+  }
+  if (Array.isArray(ir.children)) ir.children.forEach(hoverStripForceClass);
+}
+
+/** Chamado por collectChildren para cada alvo: anexa ir.hover se houver mudança. */
+async function captureHoverState(el, ir, rootRect, depth, parentRect, parentCs) {
+  if (_HOVER_BUSY || !_HOVER_TARGETS || !ir || ir.type === 'contents') return;
+  const key = _HOVER_TARGETS.get(el);
+  if (key === undefined) return;
+  _HOVER_BUSY = true;
+  try {
+    const nodes  = hoverSubtree(el);
+    const before = hoverSnapshot(nodes);
+    el.classList.add(HOVER_FORCE_CLASS);
+    let hoverIR = null, changes = [];
+    try {
+      void el.offsetHeight;
+      changes = hoverDiff(nodes, before, hoverSnapshot(nodes));
+      if (changes.length) hoverIR = await walkElement(el, rootRect, depth, parentRect, parentCs);
+    } finally {
+      el.classList.remove(HOVER_FORCE_CLASS);
+      void el.offsetHeight;
+    }
+    if (!hoverIR || hoverIR.type === 'contents') return;
+    hoverStripForceClass(hoverIR);
+    hoverIR.name = ir.name;
+    if ('_marginTop' in ir)    hoverIR._marginTop    = ir._marginTop;
+    if ('_marginBottom' in ir) hoverIR._marginBottom = ir._marginBottom;
+    // Compara sem os `hover` de alvos internos (já anexados ao IR Default).
+    const noHover = (k, v) => (k === 'hover' ? undefined : v);
+    if (JSON.stringify(hoverIR, noHover) === JSON.stringify(ir, noHover)) return; // hover sem efeito visível
+    ir.hover = { ir: hoverIR, transition: hoverTransitionFor(changes), key };
+  } catch (e) {
+    console.warn('[easyHTML] hover capture failed:', e);
+  } finally {
+    _HOVER_BUSY = false;
+  }
 }
 
 
@@ -4140,6 +4509,7 @@ function sendChunkedImport(nodes) {
     hyperlinks: OPT_LINKS,
     tokens:     OPT_TOKENS,
     components: OPT_COMPONENTS,
+    hover:      OPT_HOVER,
     cssTokens:  _cssTokens,
     fontMap:    FONT_MAP,
     colorStyles: OPT_COLOR_STYLES,
@@ -4620,6 +4990,7 @@ window.onmessage = (event) => {
     const sm = msg.summary || {};
     const extras = [];
     if (sm.components)   extras.push(`${sm.components} componente(s), ${sm.instances} instância(s)`);
+    if (sm.hoverSets)    extras.push(`${sm.hoverSets} componente(s) de hover`);
     if (sm.variables)    extras.push(`${sm.variables} variável(is) de cor`);
     if (sm.reused)       extras.push(`${sm.reused} variável(is) reaproveitada(s)`);
     if (sm.textStyles)   extras.push(`${sm.textStyles} estilo(s) de texto`);
@@ -4741,11 +5112,12 @@ function setupToggle(el, onChange) {
 
 const togTokens     = document.getElementById('tog-tokens');
 const togComponents = document.getElementById('tog-components');
+const togHover      = document.getElementById('tog-hover');
 const proxyInput    = document.getElementById('proxy-input');
 
 function currentSnapshot() {
   return {
-    hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS,
+    hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS, hover: OPT_HOVER,
     names: OPT_NAMES, viewports: Array.from(SELECTED_VPS), pixelPerfect: PIXEL_PERFECT,
     colorStyles: OPT_COLOR_STYLES, theme: OPT_THEME, fontMap: FONT_MAP,
   };
@@ -4773,6 +5145,7 @@ setupToggle(togHyper, (isOn) => { OPT_LINKS = isOn; saveSettings(); });
 setupToggle(togNames, (isOn) => { OPT_NAMES = isOn; saveSettings(); reparseIfLoaded(); });
 setupToggle(togTokens, (isOn) => { OPT_TOKENS = isOn; saveSettings(); });
 setupToggle(togComponents, (isOn) => { OPT_COMPONENTS = isOn; saveSettings(); });
+setupToggle(togHover, (isOn) => { OPT_HOVER = isOn; saveSettings(); reparseIfLoaded(); });
 
 const togColorStyles = document.getElementById('tog-colorstyles');
 setupToggle(togColorStyles, (isOn) => { OPT_COLOR_STYLES = isOn; saveSettings(); });
@@ -4833,6 +5206,7 @@ function applySettings(st) {
   if (typeof st.hyperlinks === 'boolean') OPT_LINKS = st.hyperlinks;
   if (typeof st.tokens === 'boolean')     OPT_TOKENS = st.tokens;
   if (typeof st.components === 'boolean') OPT_COMPONENTS = st.components;
+  if (typeof st.hover === 'boolean')      OPT_HOVER = st.hover;
   if (typeof st.names === 'boolean')      OPT_NAMES = st.names;
   if (typeof st.proxy === 'string')       CORS_PROXY = st.proxy;
   if (Array.isArray(st.viewports) && st.viewports.length) {
@@ -4842,6 +5216,7 @@ function applySettings(st) {
   togHyper.classList.toggle('on', OPT_LINKS);
   togTokens.classList.toggle('on', OPT_TOKENS);
   togComponents.classList.toggle('on', OPT_COMPONENTS);
+  togHover.classList.toggle('on', OPT_HOVER);
   togNames.classList.toggle('on', OPT_NAMES);
   proxyInput.value = CORS_PROXY;
   document.querySelectorAll('.vp-chip').forEach(c => c.classList.toggle('on', SELECTED_VPS.has(c.dataset.vp)));
