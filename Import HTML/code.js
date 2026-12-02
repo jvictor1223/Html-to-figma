@@ -3332,7 +3332,7 @@ var SOURCE_KEY = 'easyhtml-source';
 var SECTION_PADDING = 80;
 let _imageMapSession = {};
 
-// ── Re-import (relaunch button "Re-importar") ─────────────────────────────
+// ── Re-import: relaunch button "Re-importar" ─────────────────────────────
 // manifest.json declares relaunchButtons [{ command:'reimport' }]. The top
 // imported node gets setRelaunchData({ reimport }) so Figma shows the button
 // in the properties panel; clicking it runs the plugin with
@@ -3386,7 +3386,7 @@ function postReimport(node, meta, auto) {
   });
 }
 
-/** Tells the UI whether the selection belongs to an import (no HTML sent). */
+/** Tells the UI whether the selection belongs to an import; no HTML is sent. */
 function postSelectionSource() {
   var sel = figma.currentPage.selection;
   var found = sel.length === 1 ? findSourceNode(sel[0]) : null;
@@ -3425,8 +3425,8 @@ async function replaceOldNode(target, oldId) {
   return true;
 }
 
-// Import messages are handled strictly one after another: a second import
-// (re-import, bulk page, MCP job) must not replace _session while an earlier
+// Import messages are handled strictly one after another: a second
+// import from a re-import, bulk page or MCP job must not replace _session while an earlier
 // import-end is still awaiting fonts or images.
 var _importQueue = Promise.resolve();
 figma.ui.onmessage = function (msg) {
@@ -3484,8 +3484,8 @@ async function handleUiMessage(msg) {
     } catch (e) {}
     // The UI asks for settings once, right after it loads: a safe moment to
     // tell it about the selection and, when launched from the relaunch
-    // button, to start the re-import (settings arrive first, so the UI can
-    // restore them afterwards).
+    // button, to start the re-import; settings arrive first, so the UI can
+    // restore them afterwards.
     postSelectionSource();
     if (figma.command === 'reimport' && !_launchReimportSent) {
       _launchReimportSent = true;
@@ -3648,8 +3648,8 @@ async function handleUiMessage(msg) {
       if (opts0.meta) storeSourceMeta(target, opts0.meta);
 
       // ── Re-import: take the old node's place, then drop it ────────────
-      // Only reached once the new node was built, so a failed re-import
-      // never destroys the previous version.
+      // Only reached once the new node was built, so a failed
+      // re-import never destroys the previous version.
       var replaced = false;
       if (opts0.replaceNodeId) {
         try { replaced = await replaceOldNode(target, opts0.replaceNodeId); }
