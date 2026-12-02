@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "easyHTML — Capturar para o Figma",
+  "short_name": "easyHTML",
+  "version": "1.0.0",
+  "description": "Captura a página que você está vendo (inclusive logada), elementos selecionados ou um fluxo de telas e envia para o plugin easyHTML no Figma.",
+  "minimum_chrome_version": "111",
+  "action": {
+    "default_title": "easyHTML — Capturar para o Figma",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "unlimitedStorage",
+    "downloads",
+    "clipboardWrite",
+    "webNavigation"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "commands": {
+    "capture-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+F",
+        "mac": "Alt+Shift+F"
+      },
+      "description": "Capturar a página inteira (baixa o .easyhtml.json e mostra a barra para copiar)"
+    }
+  }
+}

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>easyHTML</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon32.png" alt="" width="20" height="20">
+    <h1>easyHTML <span>para o Figma</span></h1>
+  </header>
+
+  <section id="actions">
+    <button id="btn-page" class="primary">Capturar página inteira</button>
+    <button id="btn-pick">Selecionar elementos</button>
+    <label class="check">
+      <input type="checkbox" id="opt-scroll">
+      Rolar a página antes para carregar imagens lazy
+    </label>
+  </section>
+
+  <section id="flow">
+    <div class="row">
+      <strong>Fluxo</strong>
+      <span id="flow-status" class="muted">Grave várias telas em sequência.</span>
+    </div>
+    <div class="row buttons">
+      <button id="btn-flow-start">● Gravar fluxo</button>
+      <button id="btn-flow-capture" hidden>Capturar esta tela</button>
+      <button id="btn-flow-stop" hidden>Parar</button>
+      <button id="btn-flow-export" hidden>Exportar fluxo</button>
+      <button id="btn-flow-discard" hidden class="ghost">Descartar</button>
+    </div>
+  </section>
+
+  <section id="status" hidden></section>
+
+  <section id="result" hidden>
+    <div class="row">
+      <strong id="result-title">Captura pronta</strong>
+      <span id="result-size" class="badge"></span>
+    </div>
+    <div id="result-sub" class="muted ellipsis"></div>
+    <div class="row buttons">
+      <button id="btn-copy" class="primary">Copiar para o Figma</button>
+      <button id="btn-download">Baixar .easyhtml.json</button>
+    </div>
+    <p class="hint">No Figma, abra o plugin e cole (Ctrl/Cmd+V) ou carregue o arquivo.</p>
+  </section>
+
+  <footer class="muted">Atalho: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> captura e baixa a página.</footer>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

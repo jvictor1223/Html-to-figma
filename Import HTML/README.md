@@ -56,6 +56,19 @@ O plugin roda num iframe e a maioria dos sites não libera CORS. Para importar q
 4. Clique em **Importar para o Figma**
 5. Os frames aparecem na página atual, selecionados e centralizados
 
+## Extensão de navegador
+
+Para páginas logadas, com JavaScript ou que o link não alcança, use a extensão em [`../browser-extension/`](../browser-extension/README.md). Ela captura a página como você está vendo (página inteira, elementos selecionados ou um fluxo de várias telas) e gera um pacote `easyhtml-capture` (formato em [`../browser-extension/FORMAT.md`](../browser-extension/FORMAT.md)).
+
+No plugin:
+
+- **Colar:** depois de capturar, pressione Ctrl/Cmd+V em qualquer lugar da janela do plugin. O pacote não aparece no campo de texto (pode ter dezenas de MB); o plugin mostra um resumo, como "Captura da extensão (fluxo): 3 telas — app.exemplo.com".
+- **Arquivo:** use **Carregar arquivo** com o `.easyhtml.json` salvo pela extensão, ou arraste o arquivo para a janela do plugin.
+
+Cada tela é renderizada na largura em que foi capturada (os viewports de Opções são ignorados). Elementos selecionados viram um frame cada, na ordem em que foram escolhidos; num fluxo, os frames são numerados ("1. Login", "2. Início") e ficam lado a lado. Iframes de outros domínios, que a extensão não consegue copiar, viram um retângulo cinza "iframe (não capturado)".
+
+Teste automatizado: `node "Import HTML/test/capture-import.test.js"` (precisa do Playwright com Chromium).
+
 ## O que é importado
 
 | Classe HTML         | Nó no Figma                              |
