@@ -1036,6 +1036,10 @@ async function buildRichText(ir) {
       var TD = { underline: 'UNDERLINE', 'line-through': 'STRIKETHROUGH', none: 'NONE' };
       try { t.setRangeTextDecoration(s, e, TD[st.textDecoration] || 'NONE'); } catch (err) {}
     }
+    // "Add hyperlinks" option: <a href> ancestors become text hyperlinks.
+    if (range.href && _session && _session.options && _session.options.hyperlinks) {
+      try { t.setRangeHyperlink(s, e, { type: 'URL', value: range.href }); } catch (err) {}
+    }
   }
 
   // Step 5 + 6: horizontal sizing + textAutoResize.
@@ -1575,7 +1579,422 @@ async function buildFigmaNode(ir) {
   if (ir.type === 'svg')       return await buildSvg(ir);
   if (ir.type === 'img')       return buildImg(ir);
   if (ir.type === 'pseudo')    return await buildPseudo(ir);
-  return await buildFrame(ir);
+  var frame = await buildFrame(ir);
+  registerForComponents(ir, frame);
+  return frame;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 11 — DESIGN SYSTEM PASS (components, variables, styles)
+//
+// Runs after every root is built and placed. Two independent passes:
+//   1. Components: structurally identical subtrees (same tags/layout/widths,
+//      text content ignored) become one main component + instances. Text and
+//      image differences are written back as instance overrides.
+//   2. Tokens: solid colors → COLOR variables (CSS :root names when the page
+//      declares them), typography → Text Styles, shadows → Effect Styles.
+//      Existing local variables/styles with the same value are reused, so a
+//      re-import binds to the file's design system instead of duplicating it.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** IR signature → list of built SceneNodes (filled during buildFigmaNode). */
+var _sigNodes = {};
+
+function _hashStr(str) {
+  var h = 5381;
+  for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/**
+ * Structural signature of an IR subtree. Text content and image sources are
+ * deliberately left out (they become overrides); SVG markup is included so
+ * two different icons never share a component.
+ */
+function irSignature(ir) {
+  if (!ir) return '';
+  if (ir._sig) return ir._sig;
+  var w = Math.round(safeNumber(ir.width, 0));
+  var sig;
+  if (ir.type === 'rich_text' || ir.type === 'text') {
+    var st = (ir.ranges && ir.ranges[0] && ir.ranges[0].styles) || {};
+    sig = 't:' + (st.fontFamily || '') + ':' + (st.fontWeight || '') + ':' + Math.round(safeNumber(st.fontSize, 0));
+  } else if (ir.type === 'svg') {
+    sig = 's:' + _hashStr(ir.outerHTML || '');
+  } else if (ir.type === 'img') {
+    sig = 'i:' + w + 'x' + Math.round(safeNumber(ir.height, 0));
+  } else if (ir.type === 'rect') {
+    sig = 'r:' + w;
+  } else {
+    var l = ir.layout || {};
+    var kids = (ir.children || []).map(irSignature).join(',');
+    var s = ir.styles || {};
+    var bg = s.background ? [s.background.r, s.background.g, s.background.b].map(function (v) { return Math.round(v * 255); }).join('.') : '-';
+    sig = 'f:' + (ir.name || '') + ':' + (l.layout || '') + ':' + (l.direction || '') + ':' + w + ':' + bg + '[' + kids + ']';
+  }
+  ir._sig = sig;
+  return sig;
+}
+
+function irNodeCount(ir) {
+  if (!ir) return 0;
+  var n = 1;
+  var kids = ir.children || [];
+  for (var i = 0; i < kids.length; i++) n += irNodeCount(kids[i]);
+  return n;
+}
+
+/** Called from buildFigmaNode for every built frame-like node. */
+function registerForComponents(ir, node) {
+  if (!_session || !_session.options || !_session.options.components) return;
+  if (!node || node.type !== 'FRAME' || ir.isRoot) return;
+  if (ir.type !== 'frame' && ir.type !== undefined) return;
+  // Only meaningful groups: at least one container + two leaves.
+  if (irNodeCount(ir) < 3) return;
+  var sig = irSignature(ir);
+  (_sigNodes[sig] = _sigNodes[sig] || []).push(node);
+}
+
+function nodeDepth(node) {
+  var d = 0;
+  var p = node.parent;
+  while (p && p.type !== 'PAGE' && p.type !== 'DOCUMENT') { d++; p = p.parent; }
+  return d;
+}
+
+function isInsideInstanceOrComponent(node) {
+  var p = node.parent;
+  while (p && p.type !== 'PAGE') {
+    if (p.type === 'INSTANCE') return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+function flattenTree(node) {
+  var out = [node];
+  if ('findAll' in node) out = out.concat(node.findAll(function () { return true; }));
+  return out;
+}
+
+async function copyTextOverride(src, dst) {
+  if (src.characters === dst.characters) return;
+  var segs = src.getStyledTextSegments(['fontName', 'fontSize', 'fills', 'textDecoration', 'hyperlink']);
+  for (var i = 0; i < segs.length; i++) {
+    try { await figma.loadFontAsync(segs[i].fontName); } catch (e) {}
+  }
+  try { await figma.loadFontAsync(dst.getRangeFontName(0, 1)); } catch (e) {}
+  dst.characters = src.characters;
+  // Single-style text: characters only, so the instance keeps following the
+  // main component's typography (and the Text Style applied to it later).
+  if (segs.length <= 1) {
+    if (segs[0] && segs[0].hyperlink) { try { dst.setRangeHyperlink(0, dst.characters.length, segs[0].hyperlink); } catch (e) {} }
+    return;
+  }
+  for (var j = 0; j < segs.length; j++) {
+    var sg = segs[j];
+    try { dst.setRangeFontName(sg.start, sg.end, sg.fontName); } catch (e) {}
+    try { dst.setRangeFontSize(sg.start, sg.end, sg.fontSize); } catch (e) {}
+    try { dst.setRangeFills(sg.start, sg.end, sg.fills); } catch (e) {}
+    try { dst.setRangeTextDecoration(sg.start, sg.end, sg.textDecoration); } catch (e) {}
+    try { if (sg.hyperlink) dst.setRangeHyperlink(sg.start, sg.end, sg.hyperlink); } catch (e) {}
+  }
+}
+
+function copyLayoutChildProps(src, dst) {
+  var parent = src.parent;
+  var inAuto = parent && 'layoutMode' in parent && parent.layoutMode !== 'NONE';
+  if (inAuto && src.layoutPositioning !== 'ABSOLUTE') {
+    try { dst.layoutSizingHorizontal = src.layoutSizingHorizontal; } catch (e) {}
+    try { dst.layoutSizingVertical   = src.layoutSizingVertical;   } catch (e) {}
+    try { dst.layoutGrow  = src.layoutGrow;  } catch (e) {}
+    try { dst.layoutAlign = src.layoutAlign; } catch (e) {}
+  } else {
+    if (inAuto) { try { dst.layoutPositioning = 'ABSOLUTE'; } catch (e) {} }
+    dst.x = src.x;
+    dst.y = src.y;
+  }
+  try {
+    if (dst.layoutSizingHorizontal === 'FIXED' || !inAuto) dst.resize(src.width, dst.height);
+    if (dst.layoutSizingVertical   === 'FIXED' || !inAuto) dst.resize(dst.width, src.height);
+  } catch (e) {}
+}
+
+/** Replaces `node` by an instance of `main`, carrying text/image overrides. */
+async function replaceWithInstance(node, main) {
+  var parent = node.parent;
+  if (!parent) return false;
+  var inst = main.createInstance();
+  var srcList = flattenTree(node);
+  var dstList = flattenTree(inst);
+  if (srcList.length !== dstList.length) { inst.remove(); return false; }
+
+  var idx = parent.children.indexOf(node);
+  parent.insertChild(idx, inst);
+  copyLayoutChildProps(node, inst);
+  inst.name = node.name;
+
+  for (var i = 1; i < srcList.length; i++) {
+    var s = srcList[i], d = dstList[i];
+    if (s.type !== d.type) continue;
+    try {
+      if (s.type === 'TEXT') {
+        await copyTextOverride(s, d);
+      } else if ('fills' in s && s.fills !== figma.mixed) {
+        var hasImage = s.fills.some(function (p) { return p.type === 'IMAGE'; });
+        if (hasImage) d.fills = s.fills;
+      }
+      if (s.visible !== d.visible) d.visible = s.visible;
+    } catch (e) {}
+  }
+  node.remove();
+  return true;
+}
+
+async function componentizeRepeated() {
+  var groups = [];
+  Object.keys(_sigNodes).forEach(function (sig) {
+    var nodes = _sigNodes[sig];
+    if (nodes.length >= 2) groups.push(nodes);
+  });
+  // Outer containers first: once a card becomes an instance, its inner
+  // repeated pieces are already covered and are skipped below.
+  groups.sort(function (a, b) { return nodeDepth(a[0]) - nodeDepth(b[0]); });
+
+  var made = 0, instances = 0;
+  for (var g = 0; g < groups.length; g++) {
+    var alive = groups[g].filter(function (n) {
+      return !n.removed && n.type === 'FRAME' && !isInsideInstanceOrComponent(n);
+    });
+    if (alive.length < 2) continue;
+    var main;
+    try { main = figma.createComponentFromNode(alive[0]); }
+    catch (e) { console.warn('[easyHTML] createComponentFromNode failed:', e); continue; }
+    made++;
+    for (var k = 1; k < alive.length; k++) {
+      try { if (await replaceWithInstance(alive[k], main)) instances++; }
+      catch (e) { console.warn('[easyHTML] instance swap failed:', e); }
+    }
+  }
+  return { components: made, instances: instances };
+}
+
+// ── Tokens ────────────────────────────────────────────────────────────────
+
+function _hex2(v) { var h = Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16); return h.length === 1 ? '0' + h : h; }
+function colorKey(c) { return (_hex2(c.r) + _hex2(c.g) + _hex2(c.b)).toUpperCase(); }
+
+/** Human-readable family for an unnamed color: gray/red/…/purple. */
+function colorFamily(c) {
+  var max = Math.max(c.r, c.g, c.b), min = Math.min(c.r, c.g, c.b);
+  var l = (max + min) / 2, d = max - min;
+  if (d < 0.08) return l > 0.97 ? 'white' : (l < 0.04 ? 'black' : 'gray');
+  var h;
+  if (max === c.r)      h = ((c.g - c.b) / d) % 6;
+  else if (max === c.g) h = (c.b - c.r) / d + 2;
+  else                  h = (c.r - c.g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  if (h < 15 || h >= 345) return 'red';
+  if (h < 45)  return 'orange';
+  if (h < 70)  return 'yellow';
+  if (h < 165) return 'green';
+  if (h < 200) return 'teal';
+  if (h < 255) return 'blue';
+  if (h < 290) return 'purple';
+  return 'pink';
+}
+
+function cssTokenToVarName(name) {
+  return name.replace(/^--/, '').replace(/[-_]+/g, '-').replace(/^color-|^clr-/, '');
+}
+
+function sizeBucket(size) {
+  if (size >= 40) return 'Display';
+  if (size >= 28) return 'Heading';
+  if (size >= 20) return 'Title';
+  if (size >= 15) return 'Body Large';
+  if (size >= 13) return 'Body';
+  return 'Caption';
+}
+
+function textStyleKey(seg) {
+  var lh = seg.lineHeight && seg.lineHeight.unit !== 'AUTO' ? seg.lineHeight.unit + Math.round(seg.lineHeight.value * 100) / 100 : 'AUTO';
+  var ls = seg.letterSpacing ? seg.letterSpacing.unit + Math.round(seg.letterSpacing.value * 100) / 100 : '0';
+  return [seg.fontName.family, seg.fontName.style, Math.round(seg.fontSize * 100) / 100, lh, ls, seg.textCase || 'ORIGINAL'].join('|');
+}
+
+async function applyTokens(roots, cssTokens) {
+  var all = [];
+  for (var r = 0; r < roots.length; r++) all = all.concat(flattenTree(roots[r]));
+  // Instance sublayers inherit from their main component; touching them
+  // would only create redundant overrides.
+  all = all.filter(function (n) { return n.type === 'INSTANCE' || !isInsideInstanceOrComponent(n); });
+
+  // ── 1. Colors → variables ───────────────────────────────────────────────
+  var usage = {};          // key → { color, count }
+  function countPaints(paints) {
+    if (!paints || paints === figma.mixed) return;
+    for (var i = 0; i < paints.length; i++) {
+      var p = paints[i];
+      if (p.type !== 'SOLID' || p.visible === false || p.boundVariables && p.boundVariables.color) continue;
+      var k = colorKey(p.color);
+      usage[k] = usage[k] || { color: p.color, count: 0 };
+      usage[k].count++;
+    }
+  }
+  for (var i = 0; i < all.length; i++) {
+    var n = all[i];
+    if (n.type === 'TEXT') {
+      var segs = n.getStyledTextSegments(['fills']);
+      for (var si = 0; si < segs.length; si++) countPaints(segs[si].fills);
+    } else {
+      if ('fills' in n) countPaints(n.fills);
+      if ('strokes' in n) countPaints(n.strokes);
+    }
+  }
+
+  var cssByKey = {};
+  (cssTokens || []).forEach(function (t) {
+    if (!t || !t.color) return;
+    var k = colorKey(t.color);
+    if (!cssByKey[k]) cssByKey[k] = cssTokenToVarName(t.name);
+  });
+
+  // Reuse local COLOR variables with an identical value.
+  var existingByKey = {};
+  var collections = await figma.variables.getLocalVariableCollectionsAsync();
+  var localVars = await figma.variables.getLocalVariablesAsync('COLOR');
+  for (var lv = 0; lv < localVars.length; lv++) {
+    var v = localVars[lv];
+    var coll = collections.filter(function (c) { return c.id === v.variableCollectionId; })[0];
+    if (!coll) continue;
+    var val = v.valuesByMode[coll.defaultModeId];
+    if (val && typeof val === 'object' && 'r' in val && (val.a === undefined || val.a > 0.99)) {
+      existingByKey[colorKey(val)] = existingByKey[colorKey(val)] || v;
+    }
+  }
+
+  var keys = Object.keys(usage);
+  var varByKey = {};
+  var created = { variables: 0, textStyles: 0, effectStyles: 0, reused: 0 };
+  var targetColl = null;
+  var usedNames = {};
+  for (var ki = 0; ki < keys.length; ki++) {
+    var key = keys[ki];
+    if (existingByKey[key]) { varByKey[key] = existingByKey[key]; created.reused++; continue; }
+    // Unnamed colors used once are usually incidental — keep them raw.
+    if (!cssByKey[key] && usage[key].count < 2) continue;
+    if (!targetColl) {
+      targetColl = collections.filter(function (c) { return c.name === 'HTML Import'; })[0]
+        || figma.variables.createVariableCollection('HTML Import');
+    }
+    var base = cssByKey[key] ? cssByKey[key] : 'color/' + colorFamily(usage[key].color) + '/' + key;
+    var name = base, dup = 2;
+    while (usedNames[name]) name = base + '-' + (dup++);
+    usedNames[name] = true;
+    try {
+      var nv = figma.variables.createVariable(name, targetColl, 'COLOR');
+      var c = usage[key].color;
+      nv.setValueForMode(targetColl.defaultModeId, { r: c.r, g: c.g, b: c.b, a: 1 });
+      try { nv.scopes = ['ALL_FILLS', 'STROKE_COLOR', 'EFFECT_COLOR']; } catch (e) {}
+      varByKey[key] = nv;
+      created.variables++;
+    } catch (e) { console.warn('[easyHTML] createVariable failed for', name, e); }
+  }
+
+  function bindPaints(paints) {
+    var changed = false;
+    var out = paints.map(function (p) {
+      if (p.type !== 'SOLID' || p.boundVariables && p.boundVariables.color) return p;
+      var vv = varByKey[colorKey(p.color)];
+      if (!vv) return p;
+      changed = true;
+      return figma.variables.setBoundVariableForPaint(p, 'color', vv);
+    });
+    return changed ? out : null;
+  }
+
+  for (var bi = 0; bi < all.length; bi++) {
+    var bn = all[bi];
+    try {
+      if (bn.type === 'TEXT') {
+        var fsegs = bn.getStyledTextSegments(['fills']);
+        for (var fs = 0; fs < fsegs.length; fs++) {
+          var nf = bindPaints(fsegs[fs].fills);
+          if (nf) bn.setRangeFills(fsegs[fs].start, fsegs[fs].end, nf);
+        }
+      } else {
+        if ('fills' in bn && bn.fills !== figma.mixed) { var f2 = bindPaints(bn.fills); if (f2) bn.fills = f2; }
+        if ('strokes' in bn) { var s2 = bindPaints(bn.strokes); if (s2) bn.strokes = s2; }
+      }
+    } catch (e) {}
+  }
+
+  // ── 2. Typography → Text Styles ─────────────────────────────────────────
+  var existingText = {};
+  var localTextStyles = await figma.getLocalTextStylesAsync();
+  for (var ts = 0; ts < localTextStyles.length; ts++) {
+    var lts = localTextStyles[ts];
+    existingText[textStyleKey({ fontName: lts.fontName, fontSize: lts.fontSize, lineHeight: lts.lineHeight, letterSpacing: lts.letterSpacing, textCase: lts.textCase })] = lts;
+  }
+  var styleNames = {};
+  for (var ti = 0; ti < all.length; ti++) {
+    var tn = all[ti];
+    if (tn.type !== 'TEXT') continue;
+    var tsegs;
+    try { tsegs = tn.getStyledTextSegments(['fontName', 'fontSize', 'lineHeight', 'letterSpacing', 'textCase']); } catch (e) { continue; }
+    for (var tj = 0; tj < tsegs.length; tj++) {
+      var sg = tsegs[tj];
+      var tkey = textStyleKey(sg);
+      var style = existingText[tkey];
+      if (!style) {
+        try {
+          style = figma.createTextStyle();
+          var sname = sizeBucket(sg.fontSize) + '/' + Math.round(sg.fontSize) + ' ' + sg.fontName.style;
+          var sn = sname, k2 = 2;
+          while (styleNames[sn]) sn = sname + ' ' + (k2++);
+          styleNames[sn] = true;
+          style.name = sn;
+          style.fontName = sg.fontName;
+          style.fontSize = sg.fontSize;
+          style.lineHeight = sg.lineHeight;
+          style.letterSpacing = sg.letterSpacing;
+          style.textCase = sg.textCase;
+          existingText[tkey] = style;
+          created.textStyles++;
+        } catch (e) { console.warn('[easyHTML] createTextStyle failed:', e); continue; }
+      } else {
+        styleNames[style.name] = true;
+      }
+      try { await tn.setRangeTextStyleIdAsync(sg.start, sg.end, style.id); } catch (e) {}
+    }
+  }
+
+  // ── 3. Shadows / blurs → Effect Styles ──────────────────────────────────
+  var existingFx = {};
+  var localFx = await figma.getLocalEffectStylesAsync();
+  for (var ei = 0; ei < localFx.length; ei++) existingFx[JSON.stringify(localFx[ei].effects)] = localFx[ei];
+  var fxCount = 0;
+  for (var xi = 0; xi < all.length; xi++) {
+    var xn = all[xi];
+    if (!('effects' in xn) || !xn.effects.length || xn.effectStyleId) continue;
+    var fkey = JSON.stringify(xn.effects);
+    var fx = existingFx[fkey];
+    if (!fx) {
+      try {
+        fx = figma.createEffectStyle();
+        var FX_NAMES = { DROP_SHADOW: 'Shadow', INNER_SHADOW: 'Inner shadow', LAYER_BLUR: 'Blur', BACKGROUND_BLUR: 'Background blur' };
+        fx.name = (FX_NAMES[xn.effects[0].type] || 'Effect') + '/' + (++fxCount);
+        fx.effects = xn.effects;
+        existingFx[fkey] = fx;
+        created.effectStyles++;
+      } catch (e) { continue; }
+    }
+    try { await xn.setEffectStyleIdAsync(fx.id); } catch (e) {}
+  }
+
+  return created;
 }
 
 
@@ -1620,13 +2039,33 @@ function createMasterContainer(frames) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 let _session = null;
+var SETTINGS_KEY = 'easyhtml-settings-v1';
 let _imageMapSession = {};
 
 figma.ui.onmessage = async function (msg) {
 
   if (msg.type === 'import-start') {
-    _session = { chunks: [], receivedImages: 0 };
+    _session = { chunks: [], receivedImages: 0, options: {} };
     _imageMapSession = {};
+    _sigNodes = {};
+    return;
+  }
+
+  if (msg.type === 'import-options') {
+    if (_session) _session.options = msg.options || {};
+    return;
+  }
+
+  if (msg.type === 'get-settings') {
+    try {
+      var saved = await figma.clientStorage.getAsync(SETTINGS_KEY);
+      figma.ui.postMessage({ type: 'settings', settings: saved || null });
+    } catch (e) {}
+    return;
+  }
+
+  if (msg.type === 'save-settings') {
+    try { await figma.clientStorage.setAsync(SETTINGS_KEY, msg.settings || {}); } catch (e) {}
     return;
   }
 
@@ -1698,7 +2137,7 @@ figma.ui.onmessage = async function (msg) {
         try {
           var n = await buildFigmaNode(roots[i]);
           if (!n) continue;
-          n.name = (roots[i].name || 'Frame') + ' ' + (i + 1);
+          n.name = roots[i].name || ('Frame ' + (i + 1));
           created.push(n);
         } catch (rootErr) {
           console.error('[easyHTML] Failed to build root ' + (i + 1) + ':', rootErr);
@@ -1719,12 +2158,41 @@ figma.ui.onmessage = async function (msg) {
         target = createMasterContainer(created);
         figma.currentPage.appendChild(target);
       }
-      target.x = 0;
+      // Place next to existing content instead of on top of it.
+      var maxX = 0;
+      var others = figma.currentPage.children;
+      for (var oi = 0; oi < others.length; oi++) {
+        if (others[oi] === target) continue;
+        maxX = Math.max(maxX, others[oi].x + others[oi].width + 100);
+      }
+      target.x = Math.round(maxX);
       target.y = 0;
+
+      // ── Design-system pass ────────────────────────────────────────────
+      var opts = _session.options || {};
+      var summary = { components: 0, instances: 0, variables: 0, textStyles: 0, effectStyles: 0, reused: 0 };
+      if (opts.components) {
+        figma.ui.postMessage({ type: 'status', text: 'Criando componentes\u2026', i: total, total: total });
+        try {
+          var cres = await componentizeRepeated();
+          summary.components = cres.components;
+          summary.instances  = cres.instances;
+        } catch (e) { console.warn('[easyHTML] components pass failed:', e); }
+      }
+      if (opts.tokens) {
+        figma.ui.postMessage({ type: 'status', text: 'Criando vari\u00e1veis e estilos\u2026', i: total, total: total });
+        try {
+          var tres = await applyTokens(created.map(function (c) { return c.removed ? null : c; }).filter(Boolean), opts.cssTokens);
+          summary.variables    = tres.variables;
+          summary.textStyles   = tres.textStyles;
+          summary.effectStyles = tres.effectStyles;
+          summary.reused       = tres.reused;
+        } catch (e) { console.warn('[easyHTML] tokens pass failed:', e); }
+      }
 
       figma.currentPage.selection = [target];
       figma.viewport.scrollAndZoomIntoView([target]);
-      figma.ui.postMessage({ type: 'done', count: created.length });
+      figma.ui.postMessage({ type: 'done', count: created.length, summary: summary });
 
     } catch (err) {
       figma.ui.postMessage({

@@ -9,6 +9,23 @@ Plugin do Figma para importar HTML gerado pelo sistema figma-html diretamente co
 3. Selecione o arquivo `manifest.json` desta pasta
 4. O plugin aparece em: **Plugins → Development → figma-html importer**
 
+## Novidades (paridade com o html.to.design)
+
+| Recurso | Como usar |
+|---|---|
+| **Importar por link** | Card "Importar por link" → cole a URL → Buscar. Tenta direto; se o site bloquear CORS, usa o proxy configurado em Opções. |
+| **CSS externo** | Folhas de estilo `<link>` absolutas são mantidas; em importação por link, as relativas também (é injetado um `<base href>`). |
+| **Viewports** | Opções → Desktop 1440 / Tablet 768 / Mobile 375 (multi-seleção). Gera um frame por viewport, com as media queries aplicadas. |
+| **Variáveis e estilos** | Opções → "Create variables & styles". Cores viram variáveis na coleção *HTML Import* (com o nome da variável CSS do `:root` quando existir, ex. `--brand-primary` → `brand-primary`); tipografia vira Text Styles; sombras/blur viram Effect Styles. Variáveis e estilos locais com o mesmo valor são reaproveitados. |
+| **Componentes** | Opções → "Components for repeated elements". Elementos com a mesma estrutura (cards, itens de lista) viram 1 componente principal + instâncias, com textos e imagens como overrides. |
+| **Hyperlinks** | Opções → "Add hyperlinks". Textos dentro de `<a href>` recebem o link no Figma. |
+
+As opções ficam salvas entre sessões (`figma.clientStorage`).
+
+### Proxy para importar por link
+
+O plugin roda num iframe e a maioria dos sites não libera CORS. Para importar qualquer URL, publique o Worker em `proxy/cloudflare-worker.js` (instruções no topo do arquivo, plano gratuito da Cloudflare) e cole o endereço em Opções → Proxy, no formato `https://seu-proxy.workers.dev/?url=`.
+
 ## Como usar
 
 1. Abra o plugin

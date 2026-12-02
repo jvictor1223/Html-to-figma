@@ -175,7 +175,7 @@ body {
 /* ── Action cards (AppKit Push Buttons style) ── */
 .action-cards {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr 1fr;
   gap: 12px;
   flex-shrink: 0;
 }
@@ -224,6 +224,57 @@ body {
 }
 
 #file-input { display: none; }
+
+/* ── URL panel ── */
+.url-panel {
+  display: none;
+  gap: 8px;
+  align-items: center;
+}
+.url-panel.open { display: flex; }
+.url-panel input, .modal-text-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--input-bg);
+  border: var(--input-border);
+  border-top: var(--input-border-top);
+  border-radius: 6px;
+  box-shadow: var(--input-shadow);
+  outline: none;
+}
+.url-panel input:focus, .modal-text-input:focus { box-shadow: var(--focus-ring), var(--input-shadow); }
+.url-go {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: none;
+  background: #0d99ff;
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.url-go:disabled { opacity: .5; cursor: default; }
+.vp-chips { display: flex; gap: 6px; margin-bottom: 12px; }
+.vp-chip {
+  flex: 1;
+  height: 26px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  color: var(--text-primary);
+  background: var(--control-bg);
+  border: var(--control-border);
+}
+.vp-chip.on { background: #0d99ff; color: #fff; border-color: #0d99ff; }
+.modal-hint { font-size: 10px; color: var(--text-secondary); margin: -6px 0 12px; line-height: 1.35; }
 
 /* ── Textarea panel (AppKit Text Field) ── */
 .textarea-panel {
@@ -596,9 +647,16 @@ textarea::placeholder { color: var(--text-tertiary); }
 
 <!-- Options Modal -->
 <div id="options-modal" class="modal-overlay" hidden>
-  <div class="modal-card" style="width: 260px; align-items: stretch; background: var(--window-bg);">
+  <div class="modal-card" style="width: 300px; max-height: 92vh; overflow-y: auto; align-items: stretch; background: var(--window-bg);">
     <div style="font-weight: 600; font-size: 14px; margin-bottom: 4px; color: var(--text-primary);">Import options</div>
-    
+
+    <div class="modal-section-title" style="margin-top: 8px;">Viewports</div>
+    <div class="vp-chips" id="vp-chips">
+      <button type="button" class="vp-chip on" data-vp="desktop">Desktop 1440</button>
+      <button type="button" class="vp-chip" data-vp="tablet">Tablet 768</button>
+      <button type="button" class="vp-chip" data-vp="mobile">Mobile 375</button>
+    </div>
+
     <div class="modal-section-title" style="margin-top: 8px;">Options</div>
     <div class="modal-option-row" id="row-opt-auto">
       <div class="toggle-switch on" id="tog-auto"></div>
@@ -614,6 +672,19 @@ textarea::placeholder { color: var(--text-tertiary); }
       <div class="toggle-switch on" id="tog-names"></div>
       HTML layer names
     </div>
+    <div class="modal-option-row">
+      <div class="toggle-switch on" id="tog-tokens"></div>
+      Create variables &amp; styles
+    </div>
+    <div class="modal-hint">Cores viram variáveis (nomes do :root quando existirem), tipografia vira Text Styles e sombras viram Effect Styles. Reaproveita estilos locais iguais.</div>
+    <div class="modal-option-row">
+      <div class="toggle-switch on" id="tog-components"></div>
+      Components for repeated elements
+    </div>
+
+    <div class="modal-section-title">Proxy para importar por link</div>
+    <input class="modal-text-input" id="proxy-input" placeholder="https://seu-proxy.workers.dev/?url=" spellcheck="false" style="margin-bottom: 6px;">
+    <div class="modal-hint" style="margin-top: 0;">Usado só quando o site bloqueia CORS. A URL importada é adicionada ao final (encodeURIComponent). Veja proxy/cloudflare-worker.js no repositório.</div>
     
     <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
       <button class="btn-tertiary" id="opt-cancel">Cancel</button>
@@ -697,7 +768,22 @@ textarea::placeholder { color: var(--text-tertiary); }
       </div>
       <span class="ac-label">Colar<br>código HTML</span>
     </button>
+    <button class="action-card" id="card-url">
+      <div class="ac-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+        </svg>
+      </div>
+      <span class="ac-label">Importar<br>por link</span>
+    </button>
     <input type="file" id="file-input" accept=".html,.htm">
+  </div>
+
+  <!-- URL input (collapsed by default) -->
+  <div class="url-panel" id="url-panel">
+    <input type="url" id="url-input" placeholder="https://exemplo.com" spellcheck="false">
+    <button type="button" class="url-go" id="url-go">Buscar</button>
   </div>
 
   <!-- Textarea (collapsed by default) -->
@@ -819,6 +905,85 @@ let _CDOC = document;
 //           frames remain editable and reflow on resize.
 // Bound to the segmented control in SECTION 22.
 let PIXEL_PERFECT = true;
+
+/** Viewport presets (same widths html.to.design documents: desktop/tablet/mobile). */
+const VIEWPORTS = {
+  desktop: { id: 'desktop', label: 'Desktop', width: 1440, height: 1024 },
+  tablet:  { id: 'tablet',  label: 'Tablet',  width: 768,  height: 1024 },
+  mobile:  { id: 'mobile',  label: 'Mobile',  width: 375,  height: 812  },
+};
+let SELECTED_VPS = new Set(['desktop']);
+function selectedViewports() {
+  const order = ['desktop', 'tablet', 'mobile'];
+  const out = order.filter(id => SELECTED_VPS.has(id)).map(id => VIEWPORTS[id]);
+  return out.length ? out : [VIEWPORTS.desktop];
+}
+
+/** Import options (persisted through figma.clientStorage by code.js). */
+let OPT_LINKS      = false;
+let OPT_TOKENS     = true;
+let OPT_COMPONENTS = true;
+let CORS_PROXY     = '';
+/** Page URL when the HTML came from "Importar por link" (drives <base href>). */
+let CURRENT_BASE_URL = null;
+/** CSS custom properties from :root that resolve to colors: [{name, color}]. */
+let _cssTokens = [];
+
+function proxiedUrl(url) {
+  if (!CORS_PROXY) return url;
+  return CORS_PROXY + encodeURIComponent(url);
+}
+
+/** Absolute href of the nearest <a>, limited to schemes Figma accepts. */
+function linkHrefFor(el) {
+  try {
+    const a = el && el.closest ? el.closest('a[href]') : null;
+    if (!a) return null;
+    const href = a.href || '';
+    return /^(https?:|mailto:|tel:)/i.test(href) ? href : null;
+  } catch (e) { return null; }
+}
+
+/**
+ * Reads CSS custom properties declared on :root / html and keeps the ones
+ * that resolve to a color. They become named Figma variables in code.js, so
+ * "--brand-primary: #7c3aed" turns into the variable "brand-primary".
+ */
+function collectCssColorTokens(iDoc, iWin) {
+  if (!iDoc || !iWin) return;
+  const names = new Set();
+  const ROOT_SEL = /(^|,)\s*(:root|html)\s*(,|$)/i;
+  const scan = (rules) => {
+    for (const rule of rules) {
+      if (rule.cssRules && !rule.selectorText) { try { scan(rule.cssRules); } catch (e) {} continue; }
+      if (!rule.style || !rule.selectorText || !ROOT_SEL.test(rule.selectorText)) continue;
+      for (let i = 0; i < rule.style.length; i++) {
+        const prop = rule.style[i];
+        if (prop.startsWith('--')) names.add(prop);
+      }
+    }
+  };
+  for (const sheet of Array.from(iDoc.styleSheets)) {
+    try { scan(sheet.cssRules); } catch (e) { /* cross-origin sheet */ }
+  }
+  // Chrome also enumerates custom properties in computed style; this catches
+  // tokens from cross-origin stylesheets whose cssRules are not readable.
+  const rootCs = iWin.getComputedStyle(iDoc.documentElement);
+  for (let i = 0; i < rootCs.length; i++) {
+    if (rootCs[i].startsWith('--')) names.add(rootCs[i]);
+  }
+  const seen = new Set(_cssTokens.map(t => t.name));
+  for (const name of names) {
+    if (seen.has(name)) continue;
+    const raw = rootCs.getPropertyValue(name).trim();
+    if (!raw || raw.length > 60 || /var\(/.test(raw)) continue;
+    const color = parseColor(raw);
+    if (!color) continue;
+    _cssTokens.push({ name, color });
+    seen.add(name);
+    if (_cssTokens.length >= 300) break;
+  }
+}
 
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2155,7 +2320,8 @@ function buildRichText(el) {
       const start = fullText.length;
       fullText   += raw;
       const end   = fullText.length;
-      ranges.push({ start, end, styles: st });
+      const href  = linkHrefFor(node.parentElement || el);
+      ranges.push(href ? { start, end, styles: st, href } : { start, end, styles: st });
     } else if (node.nodeType === 1) {
       if (node.tagName === 'BR') { fullText += '\n'; return; }
       if (_GCS(node).display === 'none') return;
@@ -2169,7 +2335,10 @@ function buildRichText(el) {
   if (!ranges.length) {
     const text = el.textContent.replace(/\s+/g, ' ').trim();
     if (text) {
-      ranges.push({ start: 0, end: text.length, styles: extractTextStyles(_GCS(el)) });
+      const href = linkHrefFor(el);
+      ranges.push(href
+        ? { start: 0, end: text.length, styles: extractTextStyles(_GCS(el)), href }
+        : { start: 0, end: text.length, styles: extractTextStyles(_GCS(el)) });
       fullText = text;
     }
   }
@@ -2285,8 +2454,17 @@ function extractPseudo(el, pseudo, parentRect, rootRect) {
 async function fetchImageBytes(url) {
   if (!url) return null;
   try {
-    const res = await fetch(url, url.startsWith('data:') ? undefined : { mode: 'cors' });
-    if (!res.ok) return null;
+    let res = null;
+    try {
+      res = await fetch(url, url.startsWith('data:') ? undefined : { mode: 'cors' });
+    } catch (corsErr) {
+      res = null;
+    }
+    // Cross-origin images without CORS headers: retry through the proxy.
+    if ((!res || !res.ok) && CORS_PROXY && /^https?:/i.test(url)) {
+      res = await fetch(proxiedUrl(url));
+    }
+    if (!res || !res.ok) return null;
     const blob = await res.blob();
     const mime = (blob.type || '').split(';')[0].toLowerCase();
     const nativeFormat = ['image/png', 'image/jpeg', 'image/gif'].includes(mime);
@@ -2900,7 +3078,9 @@ function extractDirectTextNode(textNode, parentCs, rootRect, parentOpacity) {
     height:   tRect.height,
     opacity:  parentOpacity,
     fullText: displayText,
-    ranges:   [{ start: 0, end: displayText.length, styles: st }],
+    ranges:   [linkHrefFor(textNode.parentElement)
+                 ? { start: 0, end: displayText.length, styles: st, href: linkHrefFor(textNode.parentElement) }
+                 : { start: 0, end: displayText.length, styles: st }],
     _flex:    { flexGrow: 0, flexShrink: 1, alignSelf: 'auto', position: 'static' },
     _marginTop: 0, _marginBottom: 0,
   };
@@ -3067,8 +3247,14 @@ function stripUnneededResources(doc) {
   });
   doc.querySelectorAll('link[rel="preload"]').forEach(el => el.remove());
 
+  // External stylesheets are kept whenever they can actually resolve:
+  // absolute URLs (http/https/protocol-relative) always, relative URLs only
+  // when the page came from a link import (a <base href> is injected).
+  // Dropping them was the biggest fidelity loss on real websites.
   doc.querySelectorAll('link[rel="stylesheet"]').forEach(el => {
-    if (!isTailwindUrl(el.href) && !isGoogleFontsUrl(el.href)) el.remove();
+    const raw = el.getAttribute('href') || '';
+    const absolute = /^(https?:)?\/\//i.test(raw);
+    if (!absolute && !CURRENT_BASE_URL) el.remove();
   });
 
   // External scripts: keep only Tailwind CDN. Inline scripts are stripped by the parser.
@@ -3136,9 +3322,17 @@ async function waitForLayoutSettle(iWin) {
  * @param {string} htmlStr
  * @returns {Promise<{host:HTMLIFrameElement, shadow:HTMLElement}>}
  */
-async function renderAndExtract(htmlStr) {
+async function renderAndExtract(htmlStr, viewport) {
+  const vp     = viewport || VIEWPORTS.desktop;
   const parser = new DOMParser();
   const doc    = parser.parseFromString(htmlStr, 'text/html');
+
+  // Link imports: resolve relative CSS / images / scripts against the page URL.
+  if (CURRENT_BASE_URL && doc.head && !doc.querySelector('base[href]')) {
+    const base = doc.createElement('base');
+    base.setAttribute('href', CURRENT_BASE_URL);
+    doc.head.insertBefore(base, doc.head.firstChild);
+  }
 
   stripUnneededResources(doc);
   injectTailwindIfNeeded(doc, htmlStr);
@@ -3167,7 +3361,7 @@ async function renderAndExtract(htmlStr) {
   const iframe = document.createElement('iframe');
   iframe.style.cssText = [
     'position:fixed', 'left:-20000px', 'top:0',
-    'width:1440px',   'height:1024px',
+    'width:' + vp.width + 'px', 'height:' + vp.height + 'px',
     'border:none',    'pointer-events:none',
   ].join(';');
   document.body.appendChild(iframe);
@@ -3455,12 +3649,15 @@ async function captureAllHiddenScreens(pageRoot, container, screens, result, com
  * @param {string} htmlStr
  * @returns {Promise<object[]>}
  */
-async function parseHTML(htmlStr) {
+async function parseHTML(htmlStr, viewport) {
   const oldIframe = document.getElementById('sandbox');
   if (oldIframe) oldIframe.remove();
 
-  const { host, shadow } = await renderAndExtract(htmlStr);
+  const { host, shadow } = await renderAndExtract(htmlStr, viewport);
   host.id = 'sandbox';
+  try { collectCssColorTokens(host.contentDocument, host.contentWindow); } catch (e) {
+    console.warn('[easyHTML] token extraction failed:', e);
+  }
 
   try {
     const roots    = findRoots(shadow);
@@ -3541,6 +3738,12 @@ const _fontSeen = new Set();
 function sendChunkedImport(nodes) {
   _fontSeen.clear();
   parent.postMessage({ pluginMessage: { type: 'import-start' } }, '*');
+  parent.postMessage({ pluginMessage: { type: 'import-options', options: {
+    hyperlinks: OPT_LINKS,
+    tokens:     OPT_TOKENS,
+    components: OPT_COMPONENTS,
+    cssTokens:  _cssTokens,
+  } } }, '*');
 
   const jsonStr = JSON.stringify(nodes);
   const CHUNK_SIZE = 4 * 1024 * 1024; // 4MB
@@ -3658,7 +3861,18 @@ async function runParse(html) {
   setProgress('indeterminate', 'Calculando layout…');
 
   try {
-    parsedNodes = await parseHTML(html);
+    _cssTokens = [];
+    const vps = selectedViewports();
+    const multi = vps.length > 1;
+    for (const vp of vps) {
+      setProgress('indeterminate', multi ? `Calculando layout (${vp.label})…` : 'Calculando layout…');
+      const roots = await parseHTML(html, vp);
+      for (const r of roots) {
+        if (multi || vp.id !== 'desktop') r.name = `${r.name || 'Frame'} — ${vp.label} ${vp.width}`;
+        r.viewport = vp.id;
+        parsedNodes.push(r);
+      }
+    }
 
     if (!parsedNodes.length) {
       previewEl.innerHTML = '<span class="preview-empty">Nenhum frame encontrado.</span>';
@@ -3693,6 +3907,7 @@ textarea.addEventListener('input', () => {
   debTimer = setTimeout(() => runParse(textarea.value), 600);
 });
 textarea.addEventListener('paste', () => {
+  CURRENT_BASE_URL = null; // pasted code is not the page fetched by link
   clearTimeout(debTimer);
   debTimer = setTimeout(() => runParse(textarea.value), 200);
 });
@@ -3703,6 +3918,7 @@ fileInput.addEventListener('change', () => {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = (e) => {
+    CURRENT_BASE_URL = null;
     _pasteOpen = true;
     textarePanel.classList.add('open');
     cardPaste.classList.add('active');
@@ -3737,13 +3953,25 @@ window.onmessage = (event) => {
   const msg = event.data?.pluginMessage;
   if (!msg) return;
 
+  if (msg.type === 'settings') {
+    applySettings(msg.settings);
+    return;
+  }
   if (msg.type === 'status') {
     const pct = Math.round(10 + ((msg.i || 0) / Math.max(msg.total || 1, 1)) * 85);
     setProgress('progress', msg.text, pct);
   }
   if (msg.type === 'done') {
     setProgress('idle');
-    modalSub.textContent = `${msg.count} frame${msg.count === 1 ? '' : 's'} importado${msg.count === 1 ? '' : 's'} com sucesso.`;
+    const sm = msg.summary || {};
+    const extras = [];
+    if (sm.components)   extras.push(`${sm.components} componente(s), ${sm.instances} instância(s)`);
+    if (sm.variables)    extras.push(`${sm.variables} variável(is) de cor`);
+    if (sm.reused)       extras.push(`${sm.reused} variável(is) reaproveitada(s)`);
+    if (sm.textStyles)   extras.push(`${sm.textStyles} estilo(s) de texto`);
+    if (sm.effectStyles) extras.push(`${sm.effectStyles} estilo(s) de efeito`);
+    modalSub.textContent = `${msg.count} frame${msg.count === 1 ? '' : 's'} importado${msg.count === 1 ? '' : 's'} com sucesso.`
+      + (extras.length ? ' ' + extras.join(' · ') + '.' : '');
     successModal.hidden = false;
   }
   if (msg.type === 'error') {
@@ -3849,9 +4077,142 @@ function setupToggle(el, onChange) {
   });
 }
 
+const togTokens     = document.getElementById('tog-tokens');
+const togComponents = document.getElementById('tog-components');
+const proxyInput    = document.getElementById('proxy-input');
+
+function saveSettings() {
+  parent.postMessage({ pluginMessage: { type: 'save-settings', settings: {
+    hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS,
+    names: OPT_NAMES, proxy: CORS_PROXY, viewports: Array.from(SELECTED_VPS),
+  } } }, '*');
+}
+
+function reparseIfLoaded() {
+  if (textarea.value.trim()) {
+    clearTimeout(debTimer);
+    debTimer = setTimeout(() => runParse(textarea.value), 50);
+  }
+}
+
 setupToggle(togAuto, (isOn) => selectMode(!isOn));
-setupToggle(togHyper);
-setupToggle(togNames, (isOn) => { OPT_NAMES = isOn; });
+setupToggle(togHyper, (isOn) => { OPT_LINKS = isOn; saveSettings(); });
+setupToggle(togNames, (isOn) => { OPT_NAMES = isOn; saveSettings(); reparseIfLoaded(); });
+setupToggle(togTokens, (isOn) => { OPT_TOKENS = isOn; saveSettings(); });
+setupToggle(togComponents, (isOn) => { OPT_COMPONENTS = isOn; saveSettings(); });
+
+proxyInput.addEventListener('change', () => {
+  CORS_PROXY = proxyInput.value.trim();
+  saveSettings();
+});
+
+// Viewport chips (multi-select; at least one stays on).
+document.querySelectorAll('.vp-chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    const id = chip.dataset.vp;
+    if (SELECTED_VPS.has(id)) {
+      if (SELECTED_VPS.size === 1) return;
+      SELECTED_VPS.delete(id);
+    } else {
+      SELECTED_VPS.add(id);
+    }
+    chip.classList.toggle('on', SELECTED_VPS.has(id));
+    saveSettings();
+    reparseIfLoaded();
+  });
+});
+
+function applySettings(st) {
+  if (!st) return;
+  if (typeof st.hyperlinks === 'boolean') OPT_LINKS = st.hyperlinks;
+  if (typeof st.tokens === 'boolean')     OPT_TOKENS = st.tokens;
+  if (typeof st.components === 'boolean') OPT_COMPONENTS = st.components;
+  if (typeof st.names === 'boolean')      OPT_NAMES = st.names;
+  if (typeof st.proxy === 'string')       CORS_PROXY = st.proxy;
+  if (Array.isArray(st.viewports) && st.viewports.length) {
+    SELECTED_VPS = new Set(st.viewports.filter(v => VIEWPORTS[v]));
+    if (!SELECTED_VPS.size) SELECTED_VPS.add('desktop');
+  }
+  togHyper.classList.toggle('on', OPT_LINKS);
+  togTokens.classList.toggle('on', OPT_TOKENS);
+  togComponents.classList.toggle('on', OPT_COMPONENTS);
+  togNames.classList.toggle('on', OPT_NAMES);
+  proxyInput.value = CORS_PROXY;
+  document.querySelectorAll('.vp-chip').forEach(c => c.classList.toggle('on', SELECTED_VPS.has(c.dataset.vp)));
+}
+
+// ── Import by link ─────────────────────────────────────────────────────
+const cardUrl  = document.getElementById('card-url');
+const urlPanel = document.getElementById('url-panel');
+const urlInput = document.getElementById('url-input');
+const urlGo    = document.getElementById('url-go');
+let _urlOpen = false;
+
+cardUrl.addEventListener('click', () => {
+  _urlOpen = !_urlOpen;
+  urlPanel.classList.toggle('open', _urlOpen);
+  cardUrl.classList.toggle('active', _urlOpen);
+  if (_urlOpen) setTimeout(() => urlInput.focus(), 50);
+});
+
+function normalizeUrl(raw) {
+  let u = (raw || '').trim();
+  if (!u) return null;
+  if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+  try { return new URL(u).href; } catch (e) { return null; }
+}
+
+/**
+ * Downloads a page's HTML. Tries a direct request first (works for sites that
+ * send CORS headers and for localhost dev servers); falls back to the
+ * configured proxy. Returns { html, finalUrl }.
+ */
+async function fetchPageHtml(url) {
+  const attempts = [];
+  try {
+    const res = await fetch(url, { mode: 'cors', redirect: 'follow' });
+    if (res.ok) return { html: await res.text(), finalUrl: res.url || url };
+    attempts.push('direto: HTTP ' + res.status);
+  } catch (e) {
+    attempts.push('direto: bloqueado por CORS');
+  }
+  if (CORS_PROXY) {
+    try {
+      const res = await fetch(proxiedUrl(url));
+      if (res.ok) return { html: await res.text(), finalUrl: res.headers.get('X-Final-Url') || url };
+      attempts.push('proxy: HTTP ' + res.status);
+    } catch (e) {
+      attempts.push('proxy: ' + (e && e.message ? e.message : 'falhou'));
+    }
+  } else {
+    attempts.push('nenhum proxy configurado (Opções → Proxy)');
+  }
+  throw new Error('Não foi possível baixar a página (' + attempts.join('; ') + ').');
+}
+
+async function importFromUrl() {
+  const url = normalizeUrl(urlInput.value);
+  if (!url) { setProgress('error', 'Link inválido.'); return; }
+  urlGo.disabled = true;
+  setProgress('indeterminate', 'Baixando página…');
+  try {
+    const { html, finalUrl } = await fetchPageHtml(url);
+    CURRENT_BASE_URL = finalUrl;
+    textarea.value = html;
+    clearTimeout(debTimer);
+    await runParse(html);
+  } catch (e) {
+    setProgress('error', e.message);
+    previewEl.innerHTML = `<span class="preview-empty" style="color:var(--re)">${e.message.replace(/</g, '&lt;')}</span>`;
+  } finally {
+    urlGo.disabled = false;
+  }
+}
+urlGo.addEventListener('click', importFromUrl);
+urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') importFromUrl(); });
+
+// Load persisted settings from code.js (figma.clientStorage).
+parent.postMessage({ pluginMessage: { type: 'get-settings' } }, '*');
 
 </script>
 </body>
