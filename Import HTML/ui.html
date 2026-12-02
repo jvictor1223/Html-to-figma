@@ -882,7 +882,7 @@ textarea::placeholder { color: var(--text-tertiary); }
           <line x1="12" y1="3" x2="12" y2="15"/>
         </svg>
       </div>
-      <span class="ac-label">Carregar<br>arquivo HTML</span>
+      <span class="ac-label">Carregar<br>HTML ou PDF</span>
     </label>
     <button class="action-card" id="card-paste">
       <div class="ac-icon">
@@ -902,7 +902,7 @@ textarea::placeholder { color: var(--text-tertiary); }
       </div>
       <span class="ac-label">Importar<br>por link</span>
     </button>
-    <input type="file" id="file-input" accept=".html,.htm,.zip,.mhtml,.mht,.eml,.emlx,.json,.easyhtml.json,application/json" multiple>
+    <input type="file" id="file-input" accept=".html,.htm,.zip,.mhtml,.mht,.eml,.emlx,.pdf,application/pdf,.json,.easyhtml.json,application/json" multiple>
   </div>
 
   <div class="capture-hint" id="capture-hint">Capturou pela extensão? Cole aqui (Ctrl/Cmd+V).</div>
@@ -5497,6 +5497,7 @@ function htmlFromMime(rawText) {
 /** File picker entry point: returns HTML text for any supported file. */
 async function htmlFromFile(file) {
   const name = file.name.toLowerCase();
+  if (await isPdfFile(file)) return pdfFileToCaptureText(file); // SECTION 24
   if (name.endsWith('.zip')) return htmlFromZip(await file.arrayBuffer());
   if (/\.(mhtml|mht|eml|emlx)$/.test(name)) {
     // Byte-exact binary string (TextDecoder('latin1') is really windows-1252
@@ -5525,7 +5526,7 @@ fileInput.addEventListener('change', async () => {
 
 /**
  * Any supported file, from the picker or drag & drop: extension capture
- * (.easyhtml.json), .zip, .mhtml/.mht, .eml/.emlx or plain .html.
+ * (.easyhtml.json), .zip, .mhtml/.mht, .eml/.emlx, .pdf (SECTION 24) or plain .html.
  */
 async function loadDroppedFile(file) {
   CURRENT_BASE_URL = null;
@@ -5581,7 +5582,7 @@ function setCaptureBundle(bundle) {
   const pages = bundle.pages.filter(p => p && typeof p.html === 'string');
   const hosts = Array.from(new Set(pages.map(p => captureHost(p.url)).filter(Boolean)));
   const what  = bundle.kind === 'selection' ? 'seleção' : bundle.kind === 'flow' ? 'fluxo' : 'página';
-  captureInfoText.textContent = `Captura da extensão (${what}): ${pages.length} tela${pages.length === 1 ? '' : 's'}`
+  captureInfoText.textContent = bundle.source === 'pdf' ? pdfBundleSummary(bundle, pages.length) : `Captura da extensão (${what}): ${pages.length} tela${pages.length === 1 ? '' : 's'}`
     + (hosts.length ? ' — ' + hosts.slice(0, 2).join(', ') + (hosts.length > 2 ? '…' : '') : '');
   captureInfo.title = captureInfoText.textContent;
   captureInfo.classList.add('open');
@@ -5600,7 +5601,7 @@ function loadCaptureText(text) {
 }
 
 /** Parses every page of a capture into parsedNodes, in order. */
-async function parseCaptureBundle(bundle) {
+async function parseCaptureBundle(bundle, out = parsedNodes) {
   const pages = bundle.pages.filter(p => p && typeof p.html === 'string');
   const prevBase = CURRENT_BASE_URL;
   try {
@@ -5624,7 +5625,7 @@ async function parseCaptureBundle(bundle) {
         if (!r._captureLabel && r.height < vp.height) r.height = vp.height;
         delete r._captureLabel;
         r.viewport = 'capture';
-        parsedNodes.push(r);
+        out.push(r);
       }
     }
   } finally {
@@ -6184,11 +6185,15 @@ async function runBulk() {
       } else {
         setProgress('indeterminate', `${label} · Lendo ${it.name}…`);
         CURRENT_BASE_URL = null;
-        html = await htmlFromFile(it.file); // .html, .zip, .mhtml, .eml (may set CURRENT_BASE_URL)
+        html = await htmlFromFile(it.file); // .html, .zip, .mhtml, .eml, .pdf (may set CURRENT_BASE_URL)
         sectionName = it.name;
       }
       _colorCache.clear();
-      const nodes = await parseAllViewports(html, vps, label);
+      // Capture bundles (.easyhtml.json, PDFs — SECTION 24) carry their own pages.
+      const bundle = parseCaptureBundleText(html);
+      const nodes = [];
+      if (bundle) await parseCaptureBundle(bundle, nodes);
+      else nodes.push(...await parseAllViewports(html, vps, label));
       if (!nodes.length) throw new Error('Nenhum frame encontrado.');
       const meta = currentSourceMeta(html);
       if (it.kind === 'file') meta.fileName = it.name;
@@ -6605,6 +6610,494 @@ linkedGo.addEventListener('click', protoImportLinkedPages);
 
 // Load persisted settings from code.js (figma.clientStorage).
 parent.postMessage({ pluginMessage: { type: 'get-settings' } }, '*');
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 24 — PDF IMPORT ("Converter PDF em frames")
+//
+// A .pdf (by extension, MIME or the %PDF magic bytes) becomes one frame per
+// page, named "Página N". pdf.js (pinned 3.11.174, loaded from cdnjs only
+// when a PDF is opened) does the PDF work; the output is an "easyhtml-capture"
+// bundle (same format as the browser extension), so every page is parsed with
+// its exact size and the rest of the pipeline is untouched.
+//
+// Each page is rebuilt as HTML (one .slide-frame root per document):
+//   • background <img>: the page rendered to a canvas (scale ≤ 2, ≤ 4096 px)
+//     WITHOUT its text — fillText/strokeText are no-ops on the page canvas
+//     while pdf.js paints, and every call is recorded (position + color).
+//     Text-only pages get no image at all;
+//   • absolutely positioned text runs from page.getTextContent(): font size
+//     and rotation from the text matrix, family/weight/italic from the PDF font
+//     name ("ABCDEF+OpenSans-SemiBoldItalic" → "Open Sans" 600 italic), color
+//     from the recorded fillText calls, adjacent items on a line merged.
+//   Text pdf.js did not draw with fillText (invisible OCR layers, Type3 or
+//   pattern-filled glyphs, text inside transparency groups) is already in the
+//   bitmap or must stay invisible: it is kept as editable text at opacity 0,
+//   so nothing is drawn twice.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const PDFJS_VERSION    = '3.11.174';
+const PDFJS_URL        = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.min.js`;
+const PDFJS_WORKER_URL = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.worker.min.js`;
+const PDF_MAX_PAGES    = 50;     // pages converted per file
+const PDF_MAX_BITMAP   = 4096;   // longest side of the page bitmap (px)
+let _pdfjsPromise = null;
+
+function _pdfLoadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('falha ao baixar ' + src));
+    document.head.appendChild(s);
+  });
+}
+
+/** Loads pdf.js once. The plugin iframe has origin null: the worker runs from a Blob URL. */
+function loadPdfJs() {
+  if (_pdfjsPromise) return _pdfjsPromise;
+  _pdfjsPromise = (async () => {
+    if (!window.pdfjsLib) await _pdfLoadScript(PDFJS_URL);
+    const lib = window.pdfjsLib;
+    if (!lib || !lib.getDocument) throw new Error('pdf.js indisponível');
+    try {
+      const r = await fetch(PDFJS_WORKER_URL);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const blobUrl = URL.createObjectURL(new Blob([await r.text()], { type: 'text/javascript' }));
+      // A ready Worker as workerPort: pdf.js's own same-origin check would
+      // reject the blob:null URL and drop to the slow main-thread "fake worker".
+      lib.GlobalWorkerOptions.workerSrc = blobUrl;
+      lib.GlobalWorkerOptions.workerPort = new Worker(blobUrl);
+    } catch (e) {
+      // No worker: pdf.js runs on the main thread (slower, same result).
+      console.warn('[easyHTML] pdf.js worker via Blob falhou, usando main thread:', e);
+      if (!window.pdfjsWorker) await _pdfLoadScript(PDFJS_WORKER_URL);
+      lib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+    }
+    return lib;
+  })();
+  _pdfjsPromise.catch(() => { _pdfjsPromise = null; }); // allow a retry
+  return _pdfjsPromise;
+}
+
+/** true for .pdf files (extension, MIME type or "%PDF-" in the first KB). */
+async function isPdfFile(file) {
+  if (/\.pdf$/i.test(file.name || '') || file.type === 'application/pdf') return true;
+  if (/\.(html?|zip|mhtml|mht|eml|emlx|json)$/i.test(file.name || '')) return false;
+  try {
+    const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
+    for (let i = 0; i + 4 < head.length; i++) {
+      if (head[i] === 0x25 && head[i + 1] === 0x50 && head[i + 2] === 0x44
+          && head[i + 3] === 0x46 && head[i + 4] === 0x2d) return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+// ── Fonts: PDF font name → CSS stack / weight / style ─────────────────────
+const _PDF_FAMILY_ALIASES = {
+  arial: 'Arial', helvetica: 'Helvetica', helveticaneue: 'Helvetica Neue',
+  timesnewroman: 'Times New Roman', times: 'Times New Roman', timesroman: 'Times New Roman',
+  couriernew: 'Courier New', courier: 'Courier New',
+  trebuchet: 'Trebuchet MS', segoeui: 'Segoe UI', bookantiqua: 'Book Antiqua',
+  dejavusans: 'DejaVu Sans', dejavuserif: 'DejaVu Serif', dejavusansmono: 'DejaVu Sans Mono',
+  liberationsans: 'Liberation Sans', liberationserif: 'Liberation Serif', liberationmono: 'Liberation Mono',
+  sfprodisplay: 'SF Pro Display', sfprotext: 'SF Pro Text',
+};
+const _PDF_FAMILY_EXTRA = {
+  'Helvetica': ['Arial'], 'Helvetica Neue': ['Arial'], 'Arial': ['Helvetica'],
+  'Liberation Sans': ['Arial'], 'Liberation Serif': ['Times New Roman'], 'Liberation Mono': ['Courier New'],
+  'Calibri': ['Carlito'], 'Cambria': ['Caladea'], 'Times New Roman': ['Times'],
+};
+const _PDF_WEIGHTS = [
+  [/extrablack|ultrablack/i, 950], [/black|heavy/i, 900], [/extrabold|ultrabold/i, 800],
+  [/semibold|demibold|demi/i, 600], [/bold/i, 700], [/medium/i, 500],
+  [/extralight|ultralight/i, 200], [/thin|hairline/i, 100], [/light/i, 300],
+];
+
+function pdfFontInfo(fontObj, style) {
+  let raw = (fontObj && fontObj.name) || '';
+  raw = raw.replace(/^[A-Z]{6}\+/, '');           // subset prefix
+  const generic = (style && style.fontFamily) || 'sans-serif';
+  const m = raw.match(/^([^,\-]+)(?:[,\-](.*))?$/);
+  let base = m ? m[1] : '';
+  let variant = m && m[2] ? m[2] : '';
+  // "ArialBoldMT", "TimesNewRomanPS-BoldItalicMT": style words glued to the family.
+  const glued = base.match(/^(.*?)(Bold|Italic|Oblique|Light|Medium|Semibold|SemiBold|Black|Regular)(.*)$/);
+  if (glued && glued[1].length > 2) { variant = glued[2] + glued[3] + variant; base = glued[1]; }
+  base = base.replace(/(PS)?MT$/, '').replace(/PS$/, '').trim();
+  const key = base.toLowerCase().replace(/[^a-z]/g, '').replace(/ms$/, '');
+  const families = [];
+  if (_PDF_FAMILY_ALIASES[key]) families.push(_PDF_FAMILY_ALIASES[key]);
+  else if (base && !/^(t\d+|f\d+|font\d*|cid.*|symbol|zapfdingbats)$/i.test(base)) {
+    const spaced = base.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/_/g, ' ').trim();
+    families.push(spaced);
+    if (spaced !== base) families.push(base);
+  }
+  // Metric-compatible stand-ins Figma is more likely to have.
+  (_PDF_FAMILY_EXTRA[families[0]] || []).forEach(f => families.push(f));
+  let weight = 0;
+  for (const [re, w] of _PDF_WEIGHTS) if (re.test(variant)) { weight = w; break; }
+  if (!weight) weight = (fontObj && fontObj.black) ? 900 : (fontObj && fontObj.bold) ? 700 : 400;
+  const italic = /italic|oblique/i.test(variant) || !!(fontObj && fontObj.italic);
+  const genericCss = /mono/i.test(generic) ? 'monospace'
+    : (/serif/i.test(generic) && !/sans/i.test(generic)) ? 'serif' : 'sans-serif';
+  const stack = Array.from(new Set(families)).map(f => `"${f.replace(/["\\]/g, '')}"`).concat(genericCss).join(', ');
+  return { stack, weight, italic };
+}
+
+/** Baseline offset (fraction of font-size) of a line-height:1 box in this font. */
+const _pdfBaselineCache = new Map();
+function pdfBaselineRatio(stack, weight, italic) {
+  const k = stack + '|' + weight + '|' + italic;
+  if (_pdfBaselineCache.has(k)) return _pdfBaselineCache.get(k);
+  let r = 0.85;
+  try {
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.font = `${italic ? 'italic ' : ''}${weight} 100px ${stack}`;
+    const mt = ctx.measureText('Hg');
+    const A = mt.fontBoundingBoxAscent, D = mt.fontBoundingBoxDescent;
+    if (A > 0 && D >= 0) r = ((100 - (A + D)) / 2 + A) / 100;
+  } catch (e) {}
+  _pdfBaselineCache.set(k, r);
+  return r;
+}
+
+function _pdfEsc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// ── Rendering: page bitmap without text + recorded glyph draws ─────────────
+async function pdfRenderPageWithoutText(page, viewport) {
+  const canvas = document.createElement('canvas');
+  canvas.width  = Math.max(1, Math.ceil(viewport.width));
+  canvas.height = Math.max(1, Math.ceil(viewport.height));
+  const ctx = canvas.getContext('2d');
+  const glyphs = [];
+  const P = CanvasRenderingContext2D.prototype;
+  const origFill = P.fillText, origStroke = P.strokeText;
+  const record = (orig, stroke) => function (text, x, y) {
+    // Scratch canvases (transparency groups, patterns): paint as usual.
+    if (this.canvas !== canvas) return orig.apply(this, arguments);
+    const m = this.getTransform();
+    glyphs.push({
+      x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f,
+      color: stroke ? (typeof this.strokeStyle === 'string' ? this.strokeStyle : null)
+                    : (typeof this.fillStyle === 'string' ? this.fillStyle : null),
+      alpha: this.globalAlpha,
+    });
+  };
+  P.fillText = record(origFill, false);
+  P.strokeText = record(origStroke, true);
+  try {
+    await page.render({ canvasContext: ctx, viewport, background: 'rgb(255,255,255)' }).promise;
+  } finally {
+    P.fillText = origFill;
+    P.strokeText = origStroke;
+  }
+  return { canvas, glyphs };
+}
+
+/** true when the canvas is plain white, i.e. the page is text only. */
+function pdfCanvasIsBlank(canvas) {
+  try {
+    const d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i] < 250 || d[i + 1] < 250 || d[i + 2] < 250) return false;
+    }
+    return true;
+  } catch (e) { return false; }
+}
+
+function pdfCanvasToDataUrl(canvas) {
+  const png = canvas.toDataURL('image/png');
+  // Photo-heavy pages: JPEG is far smaller and looks the same.
+  if (png.length > 3 * 1024 * 1024) {
+    const jpg = canvas.toDataURL('image/jpeg', 0.9);
+    if (jpg.length < png.length) return jpg;
+  }
+  return png;
+}
+
+// ── Text runs ──────────────────────────────────────────────────────────────
+function _pdfMul(m1, m2) {
+  return [
+    m1[0] * m2[0] + m1[2] * m2[1], m1[1] * m2[0] + m1[3] * m2[1],
+    m1[0] * m2[2] + m1[2] * m2[3], m1[1] * m2[2] + m1[3] * m2[3],
+    m1[0] * m2[4] + m1[2] * m2[5] + m1[4], m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+  ];
+}
+
+/**
+ * Text items in page CSS px (scale 1): baseline origin, direction, font size,
+ * advance width, plus the color of the glyphs pdf.js drew there (glyphs are in
+ * the bitmap's device space, hence renderScale).
+ */
+function pdfTextItems(textContent, viewport1, renderScale, glyphs, fontOf) {
+  const CELL = 32;
+  const grid = new Map();
+  glyphs.forEach((g, i) => {
+    const k = Math.floor(g.x / CELL) + ',' + Math.floor(g.y / CELL);
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k).push(i);
+  });
+  const out = [];
+  for (const it of textContent.items) {
+    if (typeof it.str !== 'string' || !it.transform) continue;
+    const tx = _pdfMul(viewport1.transform, it.transform);
+    const fs = Math.hypot(tx[2], tx[3]);
+    if (!(fs > 0.5)) continue;
+    const angle = Math.atan2(tx[1], tx[0]);
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const vertical = !!(textContent.styles[it.fontName] || {}).vertical;
+    const width = (vertical ? 0 : (it.width || 0)) * viewport1.scale;
+    const item = {
+      str: it.str, hasEOL: !!it.hasEOL, fontName: it.fontName,
+      x: tx[4], y: tx[5], fs, angle, cos, sin, width, color: null, alpha: 1, visible: false,
+    };
+    if (it.str.trim()) {
+      const S = renderScale;
+      const ox = item.x * S, oy = item.y * S, w = Math.max(width, fs) * S, f = fs * S;
+      const xs = [ox, ox + cos * w, ox + sin * f, ox + cos * w + sin * f, ox - sin * f, ox + cos * w - sin * f];
+      const ys = [oy, oy + sin * w, oy - cos * f, oy + sin * w - cos * f, oy + cos * f, oy + sin * w + cos * f];
+      const counts = {};
+      let hits = 0;
+      for (let cx = Math.floor(Math.min(...xs) / CELL); cx <= Math.floor(Math.max(...xs) / CELL); cx++) {
+        for (let cy = Math.floor(Math.min(...ys) / CELL); cy <= Math.floor(Math.max(...ys) / CELL); cy++) {
+          for (const gi of grid.get(cx + ',' + cy) || []) {
+            const g = glyphs[gi];
+            const dx = g.x - ox, dy = g.y - oy;
+            const u = dx * cos + dy * sin;      // along the baseline
+            const v = -dx * sin + dy * cos;     // across it
+            if (u < -1.5 || u > w + 1.5 || Math.abs(v) > 0.35 * f) continue;
+            hits++;
+            const key = (g.color || '#000000') + '|' + (g.alpha < 0.999 ? g.alpha.toFixed(2) : '1');
+            counts[key] = (counts[key] || 0) + 1;
+          }
+        }
+      }
+      if (hits) {
+        const best = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0].split('|');
+        item.visible = true;
+        item.color = best[0];
+        item.alpha = parseFloat(best[1]);
+      }
+    } else {
+      item.visible = null; // whitespace: only extends a neighbouring run
+    }
+    item.font = fontOf(it.fontName);
+    out.push(item);
+  }
+  return out;
+}
+
+/** Merges consecutive items that continue the same line in the same style. */
+function pdfMergeRuns(items) {
+  const runs = [];
+  let cur = null;
+  const along = (r, it) => {
+    const dx = it.x - r.x, dy = it.y - r.y;
+    return { u: dx * r.cos + dy * r.sin, v: -dx * r.sin + dy * r.cos };
+  };
+  for (const it of items) {
+    if (!it.str || it.visible === null) {
+      if (cur && it.str) {
+        const { u, v } = along(cur, it);
+        if (Math.abs(v) < 0.25 * cur.fs && u >= cur.width - 0.3 * cur.fs && u <= cur.width + cur.fs
+            && !/\s$/.test(cur.str)) {
+          cur.str += ' ';
+          cur.width = Math.max(cur.width, u + it.width);
+        }
+      }
+      if (it.hasEOL) cur = null;
+      continue;
+    }
+    let merged = false;
+    if (cur && cur.fontName === it.fontName && Math.abs(cur.fs - it.fs) < 0.05 * cur.fs
+        && Math.abs(cur.angle - it.angle) < 0.01 && cur.visible === it.visible
+        && cur.color === it.color && cur.alpha === it.alpha) {
+      const { u, v } = along(cur, it);
+      const gap = u - cur.width;
+      if (Math.abs(v) < 0.2 * cur.fs && gap > -0.3 * cur.fs && gap < 0.6 * cur.fs) {
+        if (gap > 0.15 * cur.fs && !/\s$/.test(cur.str) && !/^\s/.test(it.str)) cur.str += ' ';
+        cur.str += it.str;
+        cur.width = u + it.width;
+        merged = true;
+      }
+    }
+    if (!merged) { cur = Object.assign({}, it); runs.push(cur); }
+    if (it.hasEOL) cur = null;
+  }
+  return runs.filter(r => r.str.trim());
+}
+
+/**
+ * Groups style runs that continue the same baseline into lines: one editable
+ * text layer per line, style changes (bold word, link color…) as ranges.
+ */
+function pdfGroupLines(runs) {
+  const lines = [];
+  let cur = null;
+  for (const r of runs) {
+    let joined = false;
+    if (cur && Math.abs(cur.angle - r.angle) < 0.01 && cur.visible === r.visible && cur.alpha === r.alpha) {
+      const dx = r.x - cur.x, dy = r.y - cur.y;
+      const u = dx * cur.cos + dy * cur.sin;
+      const v = -dx * cur.sin + dy * cur.cos;
+      const last = cur.runs[cur.runs.length - 1];
+      const fs = Math.max(r.fs, last.fs);
+      const gap = u - cur.end;
+      if (Math.abs(v) < 0.25 * Math.min(r.fs, cur.runs[0].fs) && gap > -0.3 * fs && gap < 0.6 * fs) {
+        if (gap > 0.15 * fs && !/\s$/.test(last.str) && !/^\s/.test(r.str)) last.str += ' ';
+        cur.runs.push(r);
+        cur.end = u + r.width;
+        joined = true;
+      }
+    }
+    if (!joined) {
+      cur = { runs: [r], x: r.x, y: r.y, angle: r.angle, cos: r.cos, sin: r.sin,
+              visible: r.visible, alpha: r.alpha, end: r.width };
+      lines.push(cur);
+    }
+  }
+  return lines;
+}
+
+function _pdfRunStyle(r) {
+  const f = r.font;
+  const st = [
+    `font-size:${Math.round(r.fs * 100) / 100}px`,
+    `font-family:${f.stack}`,
+    `font-weight:${f.weight}`,
+  ];
+  if (f.italic) st.push('font-style:italic');
+  if (r.color) st.push(`color:${r.color}`);
+  return st;
+}
+
+function pdfLineHtml(line) {
+  // line-height:1 everywhere: the baseline sits at the largest ascent part.
+  let baseOff = 0;
+  for (const r of line.runs) {
+    baseOff = Math.max(baseOff, pdfBaselineRatio(r.font.stack, r.font.weight, r.font.italic) * r.fs);
+  }
+  const lastRun = line.runs[line.runs.length - 1];
+  lastRun.str = lastRun.str.replace(/\s+$/, '');
+  const single = line.runs.length === 1;
+  const st = [`left:${line.x.toFixed(2)}px`, `top:${(line.y - baseOff).toFixed(2)}px`];
+  if (single) st.push(..._pdfRunStyle(line.runs[0]));
+  else st.push(`font-size:${Math.round(Math.max(...line.runs.map(r => r.fs)) * 100) / 100}px`);
+  if (!line.visible) st.push('opacity:0');
+  else if (line.alpha < 1) st.push(`opacity:${line.alpha}`);
+  if (Math.abs(line.angle) > 0.001) {
+    // rotate around the baseline origin
+    st.push(`transform-origin:0 ${baseOff.toFixed(2)}px`,
+      `transform:rotate(${(line.angle * 180 / Math.PI).toFixed(3)}deg)`);
+  }
+  const inner = single ? _pdfEsc(line.runs[0].str)
+    : line.runs.map(r => `<span style="${_pdfEsc(_pdfRunStyle(r).join(';'))}">${_pdfEsc(r.str)}</span>`).join('');
+  return `<div class="pdf-text" style="${_pdfEsc(st.join(';'))}">${inner}</div>`;
+}
+
+/** One PDF page → standalone HTML document with a single .slide-frame root. */
+async function pdfPageToHtml(pdf, pageNo, renderScaleMax) {
+  const page = await pdf.getPage(pageNo);
+  const vp1 = page.getViewport({ scale: 1 });
+  const W = Math.round(vp1.width), H = Math.round(vp1.height);
+  const scale = Math.max(0.25, Math.min(renderScaleMax, PDF_MAX_BITMAP / Math.max(vp1.width, vp1.height)));
+  const { canvas, glyphs } = await pdfRenderPageWithoutText(page, page.getViewport({ scale }));
+  const textContent = await page.getTextContent();
+  const fontCache = {};
+  const fontOf = (name) => {
+    if (!fontCache[name]) {
+      let obj = null;
+      try { if (page.commonObjs.has(name)) obj = page.commonObjs.get(name); } catch (e) {}
+      fontCache[name] = pdfFontInfo(obj, textContent.styles[name]);
+    }
+    return fontCache[name];
+  };
+  const runs = pdfMergeRuns(pdfTextItems(textContent, vp1, scale, glyphs, fontOf));
+  const img = pdfCanvasIsBlank(canvas) ? ''
+    : `<img class="pdf-bg" alt="Página ${pageNo}" src="${pdfCanvasToDataUrl(canvas)}">`;
+  canvas.width = canvas.height = 0; // free the bitmap now
+  try { page.cleanup(); } catch (e) {}
+  const css = 'html,body{margin:0;padding:0;background:#fff}'
+    + `.slide-frame{position:relative;width:${W}px;height:${H}px;overflow:hidden;background:#fff}`
+    + `.pdf-bg{position:absolute;left:0;top:0;width:${W}px;height:${H}px}`
+    + '.pdf-text{position:absolute;white-space:pre;line-height:1;margin:0;padding:0}';
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Página ${pageNo}</title><style>${css}</style></head>`
+    + `<body><div class="slide-frame pdf-page">${img}${pdfGroupLines(runs).map(pdfLineHtml).join('')}</div></body></html>`;
+  return { html, width: W, height: H, texts: runs.length };
+}
+
+function _pdfErrorMessage(e) {
+  const n = e && e.name;
+  if (n === 'PasswordException') return 'o PDF é protegido por senha.';
+  if (n === 'InvalidPDFException') return 'o arquivo não é um PDF válido ou está corrompido.';
+  if (n === 'MissingPDFException') return 'o PDF está vazio.';
+  if (/pdf\.js indisponível|falha ao baixar/.test((e && e.message) || ''))
+    return 'não foi possível carregar o leitor de PDF (pdf.js). Verifique a conexão.';
+  return (e && e.message) || String(e);
+}
+
+/**
+ * PDF file → easyhtml-capture bundle (object): one page per PDF page, up to
+ * PDF_MAX_PAGES. onProgress(text, pct) reports "Lendo PDF… página 3/10".
+ */
+async function pdfFileToCaptureBundle(file, onProgress) {
+  const report = onProgress || (() => {});
+  report('Carregando leitor de PDF…', 2);
+  let pdf;
+  try {
+    const lib = await loadPdfJs();
+    const data = new Uint8Array(await file.arrayBuffer());
+    pdf = await lib.getDocument({ data, isEvalSupported: false }).promise;
+  } catch (e) {
+    throw new Error('PDF: ' + _pdfErrorMessage(e));
+  }
+  try {
+    const total = pdf.numPages;
+    const n = Math.min(total, PDF_MAX_PAGES);
+    // Long documents: a lighter bitmap keeps the bundle in memory reasonable.
+    const scaleMax = n > 20 ? 1.5 : 2;
+    const pages = [];
+    for (let i = 1; i <= n; i++) {
+      report(`Lendo PDF… página ${i}/${n}`, 5 + Math.round(90 * (i - 1) / n));
+      const p = await pdfPageToHtml(pdf, i, scaleMax);
+      pages.push({
+        id: 'pdf' + i, url: '', title: `Página ${i}`,
+        viewport: { width: p.width, height: p.height }, html: p.html,
+      });
+    }
+    if (!pages.length) throw new Error('PDF: nenhuma página encontrada.');
+    return {
+      format: 'easyhtml-capture', version: 1, createdAt: new Date().toISOString(),
+      source: 'pdf', kind: 'page', fileName: file.name || 'documento.pdf',
+      totalPages: total, truncated: total > n, pages,
+    };
+  } catch (e) {
+    throw (e && /^PDF: /.test(e.message)) ? e : new Error('PDF: ' + _pdfErrorMessage(e));
+  } finally {
+    try { pdf.destroy(); } catch (e) {}
+  }
+}
+
+/** htmlFromFile hook: the bundle as JSON text (loadCaptureText and the bulk list take it). */
+async function pdfFileToCaptureText(file) {
+  const prefix = _bulkLabel ? _bulkLabel + ' · ' : '';
+  const bundle = await pdfFileToCaptureBundle(file, (text, pct) => setProgress('progress', prefix + text, pct));
+  if (bundle.truncated) {
+    console.warn(`[easyHTML] PDF com ${bundle.totalPages} páginas: importando só as ${PDF_MAX_PAGES} primeiras.`);
+  }
+  return JSON.stringify(bundle);
+}
+
+/** Summary shown in the capture-info bar for a PDF bundle. */
+function pdfBundleSummary(bundle, pageCount) {
+  const name = bundle.fileName || 'PDF';
+  return bundle.truncated
+    ? `PDF: ${name} — ${pageCount} de ${bundle.totalPages} páginas (limite de ${PDF_MAX_PAGES})`
+    : `PDF: ${name} — ${pageCount} página${pageCount === 1 ? '' : 's'}`;
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ENHANCE IMPORT ("Melhorar importação" relaunch button) — UI side
