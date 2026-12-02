@@ -681,6 +681,11 @@ textarea::placeholder { color: var(--text-tertiary); }
       <div class="toggle-switch on" id="tog-components"></div>
       Components for repeated elements
     </div>
+    <div class="modal-option-row">
+      <div class="toggle-switch" id="tog-hires"></div>
+      Imagens em alta resolução (mais lento)
+    </div>
+    <div class="modal-hint">Quando a página oferece uma versão maior da imagem (srcset, &lt;picture&gt;, lazy-load ou image-set()), baixa essa versão em vez da exibida, até 4096 px. Em uma importação existente, selecione-a e use “Melhorar importação” no painel direito.</div>
 
     <div class="modal-section-title">Proxy para importar por link</div>
     <input class="modal-text-input" id="proxy-input" placeholder="https://seu-proxy.workers.dev/?url=" spellcheck="false" style="margin-bottom: 6px;">
@@ -690,6 +695,14 @@ textarea::placeholder { color: var(--text-tertiary); }
       <button class="btn-tertiary" id="opt-cancel">Cancel</button>
       <button class="modal-ok" id="opt-proceed" style="width: auto; padding: 0 16px; background: #0d99ff; border: none;">Proceed</button>
     </div>
+  </div>
+</div>
+
+<!-- Enhance import overlay (relaunch "Melhorar importação") -->
+<div id="enhance-overlay" class="modal-overlay" hidden>
+  <div class="modal-card" style="width: 260px; align-items: stretch; gap: 6px;">
+    <div style="font-weight: 600; font-size: 13px; color: var(--text-primary);">Melhorar importação</div>
+    <div id="enhance-status" class="modal-hint" style="margin-top: 0;">Preparando…</div>
   </div>
 </div>
 
@@ -923,6 +936,8 @@ function selectedViewports() {
 let OPT_LINKS      = false;
 let OPT_TOKENS     = true;
 let OPT_COMPONENTS = true;
+/** "Imagens em alta resolução": fetch the largest available source of each image. */
+let OPT_HIRES      = false;
 let CORS_PROXY     = '';
 /** Page URL when the HTML came from "Importar por link" (drives <base href>). */
 let CURRENT_BASE_URL = null;
@@ -1785,7 +1800,13 @@ function extractFrameStyles(cs) {
     const gradient = extractGradientFromLayer(layer);
     if (gradient) return { type: 'gradient', data: gradient };
     const m = layer.match(/url\(["']?([^"')]+)["']?\)/);
-    if (m) return { type: 'image', url: m[1], bytes: null };
+    if (m) {
+      // image-set(): remember the largest resolution for OPT_HIRES / enhance.
+      let hiResUrl = null;
+      try { hiResUrl = pickImageSetHiResUrl(layer); } catch (e) {}
+      if (hiResUrl === m[1]) hiResUrl = null;
+      return { type: 'image', url: m[1], hiResUrl, bytes: null };
+    }
     return null;
   }).filter(Boolean);
 
@@ -2501,15 +2522,30 @@ async function fetchImageBytes(url) {
 const _imageMap = {};
 let _imageCounter = 0;
 
+/**
+ * "Imagens em alta resolução": with OPT_HIRES on and a bigger source known,
+ * fetch it first and fall back to the displayed src when it fails.
+ * @param {string} src
+ * @param {string|null} hiResSrc
+ * @returns {Promise<Uint8Array|null>}
+ */
+async function fetchPreferringHiRes(src, hiResSrc) {
+  if (OPT_HIRES && hiResSrc && hiResSrc !== src) {
+    const hi = await fetchImageBytes(hiResSrc);
+    if (hi) return hi;
+  }
+  return fetchImageBytes(src);
+}
+
 async function postProcessImageNodes(nodes) {
   const tasks = [];
 
   function collect(node) {
     if (!node) return;
 
-    if (node.type === 'img' && node.src) {
+    if (node.type === 'img' && (node.src || (OPT_HIRES && node.hiResSrc))) {
       tasks.push(
-        fetchImageBytes(node.src).then(bytes => {
+        fetchPreferringHiRes(node.src, node.hiResSrc).then(bytes => {
           if (bytes) {
             const ref = 'img_' + (++_imageCounter);
             _imageMap[ref] = bytes;
@@ -2525,7 +2561,7 @@ async function postProcessImageNodes(nodes) {
         s.backgroundLayers.forEach(layer => {
           if (layer.type === 'image' && layer.url) {
             tasks.push(
-              fetchImageBytes(layer.url).then(bytes => {
+              fetchPreferringHiRes(layer.url, layer.hiResUrl).then(bytes => {
                 if (bytes) {
                   const ref = 'bg_' + (++_imageCounter);
                   _imageMap[ref] = bytes;
@@ -2583,6 +2619,208 @@ function objectFitToScaleMode(objectFit) {
     case 'scale-down': return 'FIT';
     default:           return 'FILL';
   }
+}
+
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 17b — HIGH-RESOLUTION IMAGE SOURCES ("Imagens em alta resolução")
+//
+// The browser loads the srcset candidate that fits the current viewport/DPR
+// (or a lazy-load placeholder). For "Imagens em alta resolução" and for the
+// "Melhorar importação" relaunch button we record, next to the displayed src,
+// the largest source the page itself declares:
+//   - <img srcset> / data-srcset (w descriptors: largest w; x: largest x)
+//   - <picture><source srcset> whose type we can decode and whose media
+//     query matches the rendered viewport (avoids art-direction crops)
+//   - lazy-load attributes (data-src, data-original, data-lazy-src, …) when
+//     the displayed image is a placeholder or smaller than its box
+//   - CSS image-set() / -webkit-image-set(): largest resolution
+// No URL rewriting (CDN width params etc.) is done: only URLs the page lists.
+// Figma caps images at 4096×4096; fetchImageBytes downsizes past that.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Mime types createImageBitmap decodes in Figma's Chromium (re-encoded to PNG when needed). */
+const HIRES_DECODABLE_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp'];
+/** Lazy-load attributes holding a single URL (common lazysizes / lozad / WP conventions). */
+const HIRES_LAZY_SRC_ATTRS = ['data-src', 'data-original', 'data-lazy-src', 'data-lazy', 'data-hi-res-src', 'data-full-src'];
+/** Lazy-load attributes holding a srcset string. */
+const HIRES_LAZY_SRCSET_ATTRS = ['data-srcset', 'data-lazy-srcset'];
+
+/**
+ * Parses a srcset string into [{url, w, x}] (url as written; w/x may be null).
+ * Follows the HTML spec tokenizer closely enough to handle commas inside URLs
+ * (e.g. Cloudinary "w_400,c_fill") and parenthesised descriptors.
+ * @param {string} srcset
+ * @returns {{url:string, w:number|null, x:number|null}[]}
+ */
+function parseSrcset(srcset) {
+  const out = [];
+  if (!srcset || typeof srcset !== 'string') return out;
+  const s = srcset;
+  const n = s.length;
+  const isWs = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+  let i = 0;
+  while (i < n) {
+    while (i < n && (isWs(s[i]) || s[i] === ',')) i++;
+    if (i >= n) break;
+    let start = i;
+    while (i < n && !isWs(s[i])) i++;
+    let url = s.slice(start, i);
+    let descriptors = '';
+    if (/,+$/.test(url)) {
+      url = url.replace(/,+$/, '');
+    } else {
+      // Descriptors run until a comma outside parentheses.
+      let depth = 0;
+      start = i;
+      while (i < n) {
+        const c = s[i];
+        if (c === '(') depth++;
+        else if (c === ')') depth = Math.max(0, depth - 1);
+        else if (c === ',' && depth === 0) break;
+        i++;
+      }
+      descriptors = s.slice(start, i).trim();
+      i++; // skip the comma
+    }
+    if (!url) continue;
+    let w = null, x = null;
+    for (const d of descriptors.split(/\s+/).filter(Boolean)) {
+      const m = d.match(/^(\d*\.?\d+(?:e[+-]?\d+)?)([wxh])$/i);
+      if (!m) continue;
+      const v = parseFloat(m[1]);
+      if (!(v > 0)) continue;
+      const unit = m[2].toLowerCase();
+      if (unit === 'w') w = v;
+      else if (unit === 'x') x = v;
+    }
+    out.push({ url, w, x });
+  }
+  return out;
+}
+
+/** True when the URL / declared type is a raster format Figma can receive (via fetchImageBytes). */
+function isDecodableImageSource(url, type) {
+  const t = (type || '').split(';')[0].trim().toLowerCase();
+  if (t) return HIRES_DECODABLE_TYPES.includes(t);
+  if (!url) return false;
+  if (/^data:/i.test(url)) return /^data:image\/(png|jpe?g|gif|webp|avif|bmp)/i.test(url);
+  const path = url.split(/[?#]/)[0].toLowerCase();
+  return !/\.(svg|svgz|jxl|heic|heif|tiff?)$/.test(path);
+}
+
+/** Resolves a URL against a base; returns '' when it cannot be resolved to http(s)/data/blob. */
+function resolveImageUrl(url, base) {
+  if (!url) return '';
+  try {
+    const abs = new URL(url, base || undefined).href;
+    return /^(https?:|data:|blob:)/i.test(abs) ? abs : '';
+  } catch (e) { return ''; }
+}
+
+/**
+ * Picks the largest image source available for an <img>.
+ * Pure DOM read (no fetch, no globals beyond the helpers above), so it can be
+ * tested in isolation.
+ * @param {HTMLImageElement} el
+ * @param {string} displayedSrc  the src the IR already records
+ * @returns {string|null}  absolute URL of a bigger source, or null
+ */
+function pickImgHiResSrc(el, displayedSrc) {
+  if (!el || !el.getAttribute) return null;
+  const base = el.baseURI || (el.ownerDocument && el.ownerDocument.baseURI) || undefined;
+  let rect = { width: 0 };
+  try { rect = el.getBoundingClientRect(); } catch (e) {}
+  const cssW = Math.max(1, rect.width || el.width || 0);
+  const natural = el.naturalWidth || 0;
+  const current = el.currentSrc || '';
+  // Width of what the import already fetches: naturalWidth only describes
+  // currentSrc, so it is unknown when the IR uses a different URL.
+  const baselineW = (displayedSrc && displayedSrc === current) ? natural : 0;
+
+  const pool = []; // {url, est, declared}
+  function addSrcset(str, type) {
+    for (const c of parseSrcset(str)) {
+      const url = resolveImageUrl(c.url, base);
+      if (!url || !isDecodableImageSource(url, type)) continue;
+      // w = real pixel width; x = density relative to the CSS box.
+      const est = c.w ? c.w : (c.x || 1) * cssW;
+      pool.push({ url, est, declared: !!c.w });
+    }
+  }
+
+  addSrcset(el.getAttribute('srcset'), '');
+  for (const a of HIRES_LAZY_SRCSET_ATTRS) addSrcset(el.getAttribute(a), '');
+
+  const pic = el.parentElement;
+  if (pic && pic.tagName && pic.tagName.toUpperCase() === 'PICTURE') {
+    const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+    for (const source of pic.querySelectorAll(':scope > source')) {
+      const type = source.getAttribute('type') || '';
+      if (type && !isDecodableImageSource('', type)) continue;
+      const media = (source.getAttribute('media') || '').trim();
+      if (media) {
+        let ok = false;
+        try { ok = win.matchMedia(media).matches; } catch (e) {}
+        if (!ok) continue;
+      }
+      addSrcset(source.getAttribute('srcset'), type);
+      for (const a of HIRES_LAZY_SRCSET_ATTRS) addSrcset(source.getAttribute(a), type);
+    }
+  }
+
+  let best = null;
+  for (const c of pool) {
+    if (!best || c.est > best.est || (c.est === best.est && c.declared && !best.declared)) best = c;
+  }
+
+  // Lazy-load single-URL attributes: their size is unknown, so only trust
+  // them when what is displayed is clearly a placeholder or undersized.
+  if (!best) {
+    const placeholder = !displayedSrc || /^data:/i.test(displayedSrc)
+      || (current === displayedSrc && natural > 0 && (natural <= 2 || natural < cssW));
+    if (placeholder) {
+      for (const a of HIRES_LAZY_SRC_ATTRS) {
+        const url = resolveImageUrl((el.getAttribute(a) || '').trim(), base);
+        if (url && !/^data:/i.test(url) && url !== displayedSrc && isDecodableImageSource(url, '')) return url;
+      }
+    }
+    return null;
+  }
+
+  if (best.url === displayedSrc) return null;
+  if (baselineW > 0 && best.est <= baselineW) return null;
+  return best.url;
+}
+
+/**
+ * For one CSS background layer, returns the highest-resolution URL of an
+ * image-set() / -webkit-image-set(), or null when the layer is not one.
+ * @param {string} layer  one layer from splitBackgroundLayers()
+ * @returns {string|null}
+ */
+function pickImageSetHiResUrl(layer) {
+  if (!layer) return null;
+  const m = layer.match(/^\s*(?:-webkit-)?image-set\(([\s\S]*)\)\s*$/i);
+  if (!m) return null;
+  let best = null;
+  for (const part of splitBackgroundLayers(m[1])) {
+    const um = part.match(/url\(\s*["']?([^"')]+)["']?\s*\)/i) || part.match(/^\s*["']([^"']+)["']/);
+    if (!um) continue;
+    const tm = part.match(/type\(\s*["']?([^"')]+)["']?\s*\)/i);
+    if (!isDecodableImageSource(um[1], tm ? tm[1] : '')) continue;
+    let dppx = 1;
+    const rest = part.replace(/url\([^)]*\)|type\([^)]*\)|^\s*["'][^"']*["']/gi, '');
+    const rm = rest.match(/(\d*\.?\d+)(x|dppx|dpi|dpcm)\b/i);
+    if (rm) {
+      const v = parseFloat(rm[1]);
+      const u = rm[2].toLowerCase();
+      dppx = u === 'dpi' ? v / 96 : u === 'dpcm' ? v * 2.54 / 96 : v;
+    }
+    if (!best || dppx > best.dppx) best = { url: um[1], dppx };
+  }
+  return best ? best.url : null;
 }
 
 
@@ -2748,8 +2986,12 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     const rawSrc = (el.getAttribute('src') || '').trim();
     const hasValidSrc = rawSrc && rawSrc !== '#';
     const src = hasValidSrc ? (el.src || rawSrc) : (el.currentSrc || '');
+    // Largest declared source (srcset/<picture>/lazy attrs) — always recorded
+    // so "Melhorar importação" can upgrade later; fetched only with OPT_HIRES.
+    let hiResSrc = null;
+    try { hiResSrc = pickImgHiResSrc(el, src); } catch (e) {}
     return {
-      type: 'img', name, x, y, width: w, height: h, src, opacity: op,
+      type: 'img', name, x, y, width: w, height: h, src, hiResSrc, opacity: op,
       scaleMode:    objectFitToScaleMode(cs.objectFit),
       borderRadius: parseBorderRadius(cs),
       _flex: { ...fc, zIndex },
@@ -4140,12 +4382,14 @@ function setupToggle(el, onChange) {
 
 const togTokens     = document.getElementById('tog-tokens');
 const togComponents = document.getElementById('tog-components');
+const togHires      = document.getElementById('tog-hires');
 const proxyInput    = document.getElementById('proxy-input');
 
 function saveSettings() {
   parent.postMessage({ pluginMessage: { type: 'save-settings', settings: {
     hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS,
     names: OPT_NAMES, proxy: CORS_PROXY, viewports: Array.from(SELECTED_VPS),
+    hires: OPT_HIRES,
   } } }, '*');
 }
 
@@ -4161,6 +4405,8 @@ setupToggle(togHyper, (isOn) => { OPT_LINKS = isOn; saveSettings(); });
 setupToggle(togNames, (isOn) => { OPT_NAMES = isOn; saveSettings(); reparseIfLoaded(); });
 setupToggle(togTokens, (isOn) => { OPT_TOKENS = isOn; saveSettings(); });
 setupToggle(togComponents, (isOn) => { OPT_COMPONENTS = isOn; saveSettings(); });
+// Image bytes are fetched during the parse, so a change must re-parse.
+setupToggle(togHires, (isOn) => { OPT_HIRES = isOn; saveSettings(); reparseIfLoaded(); });
 
 proxyInput.addEventListener('change', () => {
   CORS_PROXY = proxyInput.value.trim();
@@ -4189,6 +4435,7 @@ function applySettings(st) {
   if (typeof st.tokens === 'boolean')     OPT_TOKENS = st.tokens;
   if (typeof st.components === 'boolean') OPT_COMPONENTS = st.components;
   if (typeof st.names === 'boolean')      OPT_NAMES = st.names;
+  if (typeof st.hires === 'boolean')      OPT_HIRES = st.hires;
   if (typeof st.proxy === 'string')       CORS_PROXY = st.proxy;
   if (Array.isArray(st.viewports) && st.viewports.length) {
     SELECTED_VPS = new Set(st.viewports.filter(v => VIEWPORTS[v]));
@@ -4198,6 +4445,7 @@ function applySettings(st) {
   togTokens.classList.toggle('on', OPT_TOKENS);
   togComponents.classList.toggle('on', OPT_COMPONENTS);
   togNames.classList.toggle('on', OPT_NAMES);
+  togHires.classList.toggle('on', OPT_HIRES);
   proxyInput.value = CORS_PROXY;
   document.querySelectorAll('.vp-chip').forEach(c => c.classList.toggle('on', SELECTED_VPS.has(c.dataset.vp)));
 }
@@ -4274,6 +4522,82 @@ urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') importFromU
 
 // Load persisted settings from code.js (figma.clientStorage).
 parent.postMessage({ pluginMessage: { type: 'get-settings' } }, '*');
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ENHANCE IMPORT ("Melhorar importação" relaunch button) — UI side
+//
+// code.js (startEnhance) sends 'enhance-start' with the image nodes found
+// under the selection: [{nodeId, layer, src, hiResSrc, baseUrl}]. For each
+// we fetch hiResSrc (when known) and fall back to src — re-fetching src still
+// helps when the original import failed or used a smaller rendition. Bytes go
+// back one by one ('enhance-image'), then 'enhance-done'. Kept on its own
+// listener so it does not touch the import handler (window.onmessage).
+// ═══════════════════════════════════════════════════════════════════════════
+(function setupEnhance() {
+  const overlay  = document.getElementById('enhance-overlay');
+  const statusEl = document.getElementById('enhance-status');
+  const CONCURRENCY = 4;
+
+  function absolutize(url, base) {
+    if (!url) return '';
+    try { return new URL(url, base || undefined).href; } catch (e) { return url; }
+  }
+
+  async function fetchEnhanced(item) {
+    const tried = new Set();
+    const candidates = [item.hiResSrc, item.src]
+      .map(u => absolutize(u, item.baseUrl))
+      .filter(Boolean);
+    for (const url of candidates) {
+      if (tried.has(url)) continue;
+      tried.add(url);
+      const bytes = await fetchImageBytes(url);
+      if (bytes) return bytes;
+    }
+    return null;
+  }
+
+  async function runEnhance(items) {
+    overlay.hidden = false;
+    let done = 0;
+    const total = items.length;
+    statusEl.textContent = `Baixando imagens… 0 de ${total}`;
+    let next = 0;
+    async function worker() {
+      while (next < items.length) {
+        const item = items[next++];
+        let bytes = null;
+        try { bytes = await fetchEnhanced(item); } catch (e) { bytes = null; }
+        parent.postMessage({ pluginMessage: {
+          type: 'enhance-image', nodeId: item.nodeId, layer: item.layer || 0, bytes,
+        } }, '*');
+        done++;
+        statusEl.textContent = `Baixando imagens… ${done} de ${total}`;
+      }
+    }
+    const workers = [];
+    for (let i = 0; i < Math.min(CONCURRENCY, items.length); i++) workers.push(worker());
+    await Promise.allSettled(workers);
+    statusEl.textContent = 'Aplicando imagens…';
+    parent.postMessage({ pluginMessage: { type: 'enhance-done' } }, '*');
+  }
+
+  window.addEventListener('message', (event) => {
+    const msg = event.data && event.data.pluginMessage;
+    if (!msg) return;
+    if (msg.type === 'enhance-start') {
+      // Settings travel with the request so the CORS proxy is known even if
+      // the regular 'settings' reply has not arrived yet.
+      if (msg.settings) { try { applySettings(msg.settings); } catch (e) {} }
+      runEnhance(Array.isArray(msg.items) ? msg.items : []);
+    } else if (msg.type === 'enhance-finished') {
+      overlay.hidden = true;
+    }
+  });
+
+  // Handshake: code.js only sends 'enhance-start' once this listener exists.
+  parent.postMessage({ pluginMessage: { type: 'enhance-ready' } }, '*');
+})();
 
 </script>
 </body>

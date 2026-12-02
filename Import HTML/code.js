@@ -629,9 +629,11 @@ function applyFills(node, styles) {
   // CSS index 0 = topmost layer. Figma fills: last element = topmost.
   // Iterate from last CSS layer (bottom) to first (top) so each push lands on top.
   var bgLayers = styles.backgroundLayers;
+  var imgSources = []; // one entry per IMAGE paint pushed, in fills order
   if (bgLayers && bgLayers.length > 0) {
     for (var li = bgLayers.length - 1; li >= 0; li--) {
       var layer = bgLayers[li];
+      var paintsBefore = fills.length;
       if (layer.type === 'gradient') {
         var gf = gradientToFill(layer.data);
         if (gf) fills.push(gf);
@@ -646,6 +648,7 @@ function applyFills(node, styles) {
             fills.push({ type: 'IMAGE', imageHash: img.hash, scaleMode: scaleMode });
           } catch (e) {}
         }
+        if (fills.length > paintsBefore) imgSources.push({ src: layer.url || null, hiResSrc: layer.hiResUrl || null });
       }
     }
   } else {
@@ -684,6 +687,7 @@ function applyFills(node, styles) {
   }
 
   try { node.fills = fills; } catch (e) {}
+  if (imgSources.length) tagImageSource(node, imgSources, scaleMode);
 }
 
 /**
@@ -1527,6 +1531,8 @@ function buildImg(ir) {
   safeResize(r, ir.width, ir.height);
   applyOpacity(r, ir.opacity);
 
+  tagImageSource(r, [{ src: src || null, hiResSrc: ir.hiResSrc || null }], ir.scaleMode || 'FILL');
+
   if (ir._imageRef && _imageMapSession[ir._imageRef]) {
     var scaleMode = ir.scaleMode || 'FILL';
     r.fills = [{ type: 'IMAGE', imageHash: _imageMapSession[ir._imageRef], scaleMode: scaleMode }];
@@ -1999,6 +2005,74 @@ async function applyTokens(roots, cssTokens) {
 
 
 // ═══════════════════════════════════════════════════════════════════════════
+// SECTION 8b — IMAGE SOURCE METADATA & RELAUNCH HELPERS
+//
+// Every image node (and frame with background-image fills) keeps where its
+// pixels came from, so "Melhorar importação" can upgrade it later:
+//   pluginData 'easyhtml-img' = JSON { src, hiResSrc, baseUrl, scaleMode,
+//                                      layers?: [{src, hiResSrc}] }
+// `layers` (only when a frame has several image fills) lists one entry per
+// IMAGE paint in node.fills order; otherwise the top-level src/hiResSrc
+// describe the single IMAGE paint. data: URIs are not stored (size).
+// ═══════════════════════════════════════════════════════════════════════════
+
+var IMG_SOURCE_KEY = 'easyhtml-img';
+
+/**
+ * Merges one relaunch button into the node's relaunch data. setRelaunchData
+ * replaces the whole object, so callers adding other keys (e.g. 'reimport')
+ * should use this too to keep every button.
+ * @param {BaseNode} node
+ * @param {string} key  manifest relaunchButtons command
+ * @param {string} desc description shown under the button ('' for none)
+ */
+function addRelaunch(node, key, desc) {
+  if (!node || typeof node.setRelaunchData !== 'function') return;
+  try {
+    var data = {};
+    var prev = node.getRelaunchData ? node.getRelaunchData() : null;
+    if (prev) for (var k in prev) if (Object.prototype.hasOwnProperty.call(prev, k)) data[k] = prev[k];
+    data[key] = desc || '';
+    node.setRelaunchData(data);
+  } catch (e) {}
+}
+
+/** Base URL of the page being imported (link imports), or null. */
+function currentImportBaseUrl() {
+  var o = (_session && _session.options) || {};
+  if (o.baseUrl) return o.baseUrl;
+  return (o.meta && o.meta.url) || null;
+}
+
+function storableImageUrl(u) {
+  return (typeof u === 'string' && u && !/^data:/i.test(u) && u.length < 4096) ? u : null;
+}
+
+/**
+ * Stores IMG_SOURCE_KEY on a node and adds the "Importar imagens em alta
+ * resolução" relaunch button. Skipped when no entry has a usable URL.
+ * @param {SceneNode} node
+ * @param {{src:string|null, hiResSrc:string|null}[]} sources
+ * @param {string} scaleMode
+ */
+function tagImageSource(node, sources, scaleMode) {
+  var clean = [];
+  var useful = false;
+  for (var i = 0; i < sources.length; i++) {
+    var e = { src: storableImageUrl(sources[i].src), hiResSrc: storableImageUrl(sources[i].hiResSrc) };
+    if (e.src || e.hiResSrc) useful = true;
+    clean.push(e);
+  }
+  if (!useful) return;
+  var top = clean[clean.length - 1]; // topmost IMAGE paint
+  var meta = { src: top.src, hiResSrc: top.hiResSrc, baseUrl: currentImportBaseUrl(), scaleMode: scaleMode || 'FILL' };
+  if (clean.length > 1) meta.layers = clean;
+  try { node.setPluginData(IMG_SOURCE_KEY, JSON.stringify(meta)); } catch (e2) { return; }
+  addRelaunch(node, 'enhance', 'Importar imagens em alta resolução');
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
 // SECTION 9 — MASTER CONTAINER
 //
 // When the import yields multiple root frames, they're wrapped in a horizontal
@@ -2191,6 +2265,7 @@ figma.ui.onmessage = async function (msg) {
       if (opts0.meta) {
         try { target.setPluginData(SOURCE_KEY, JSON.stringify(opts0.meta)); } catch (e) {}
       }
+      addRelaunch(target, 'enhance', 'Baixar as imagens desta importação em alta resolução');
 
       // ── Design-system pass ────────────────────────────────────────────
       var opts = _session.options || {};
@@ -2229,3 +2304,199 @@ figma.ui.onmessage = async function (msg) {
 
   if (msg.type === 'close') figma.closePlugin();
 };
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 11 — ENHANCE IMPORT (relaunch command 'enhance')
+//
+// "Melhorar importação" on an imported frame/section, or "Importar imagens em
+// alta resolução" on an image layer (same command, different description).
+// Flow:
+//   1. startEnhance collects nodes under the selection carrying
+//      IMG_SOURCE_KEY and waits for the UI handshake ('enhance-ready').
+//   2. The UI fetches hiResSrc (else src again, via fetchImageBytes and the
+//      CORS proxy) and posts 'enhance-image' per item, then 'enhance-done'.
+//   3. applyEnhancedImage swaps only the IMAGE paint's imageHash (scaleMode,
+//      imageTransform, filters kept) when the new image is larger.
+// Self-contained: uses its own figma.ui.on('message') listener so it never
+// interleaves with the import handler above.
+// ═══════════════════════════════════════════════════════════════════════════
+
+var _enhance = null;        // { items, byKey, closeWhenDone, sent, chain, counts }
+var _enhanceUiReady = false;
+
+/** Nodes under (and including) `roots` that carry IMG_SOURCE_KEY. */
+function findImageSourceNodes(roots) {
+  var out = [];
+  var seen = {};
+  function add(n) {
+    if (!n || seen[n.id]) return;
+    seen[n.id] = true;
+    var raw = '';
+    try { raw = n.getPluginData(IMG_SOURCE_KEY); } catch (e) {}
+    if (raw) out.push(n);
+  }
+  for (var i = 0; i < roots.length; i++) {
+    var r = roots[i];
+    add(r);
+    if (!('findAll' in r)) continue;
+    var found = null;
+    try { found = r.findAllWithCriteria({ pluginData: { keys: [IMG_SOURCE_KEY] } }); } catch (e) { found = null; }
+    if (!found) {
+      try { found = r.findAll(function (n) { return !!n.getPluginData(IMG_SOURCE_KEY); }); } catch (e2) { found = []; }
+    }
+    for (var j = 0; j < found.length; j++) add(found[j]);
+  }
+  return out;
+}
+
+/** Flattens the stored metadata into one request per IMAGE paint. */
+function enhanceItemsFor(nodes) {
+  var items = [];
+  for (var i = 0; i < nodes.length; i++) {
+    var meta;
+    try { meta = JSON.parse(nodes[i].getPluginData(IMG_SOURCE_KEY)); } catch (e) { continue; }
+    if (!meta) continue;
+    var layers = (meta.layers && meta.layers.length) ? meta.layers : [{ src: meta.src, hiResSrc: meta.hiResSrc }];
+    for (var k = 0; k < layers.length; k++) {
+      if (!layers[k].src && !layers[k].hiResSrc) continue;
+      items.push({
+        nodeId: nodes[i].id, layer: k,
+        src: layers[k].src || null, hiResSrc: layers[k].hiResSrc || null,
+        baseUrl: meta.baseUrl || null, scaleMode: meta.scaleMode || 'FILL',
+        layerCount: layers.length,
+      });
+    }
+  }
+  return items;
+}
+
+function finishEnhance(text) {
+  var st = _enhance;
+  _enhance = null;
+  figma.ui.postMessage({ type: 'enhance-finished' });
+  if (st && st.closeWhenDone) {
+    figma.closePlugin(text);
+  } else {
+    figma.notify(text);
+    try { figma.ui.resize(520, 640); } catch (e) {}
+  }
+}
+
+function sendEnhanceRequest() {
+  if (!_enhance || _enhance.sent || !_enhanceUiReady) return;
+  _enhance.sent = true;
+  figma.ui.postMessage({ type: 'enhance-start', items: _enhance.items, settings: _enhance.settings });
+}
+
+/**
+ * Starts "Melhorar importação" on the current selection.
+ * @param {boolean} closeWhenDone  true when the plugin was launched only for this
+ */
+async function startEnhance(closeWhenDone) {
+  var sel = figma.currentPage.selection;
+  if (!sel.length) {
+    var t0 = 'Selecione uma importação ou uma imagem para melhorar.';
+    if (closeWhenDone) figma.closePlugin(t0); else figma.notify(t0);
+    return;
+  }
+  var items = enhanceItemsFor(findImageSourceNodes(sel));
+  if (!items.length) {
+    var t1 = 'Nenhuma imagem importada pelo plugin na seleção.';
+    if (closeWhenDone) figma.closePlugin(t1); else figma.notify(t1);
+    return;
+  }
+  var settings = null;
+  try { settings = await figma.clientStorage.getAsync(SETTINGS_KEY); } catch (e) {}
+  var byKey = {};
+  for (var i = 0; i < items.length; i++) byKey[items[i].nodeId + ':' + items[i].layer] = items[i];
+  _enhance = {
+    items: items, byKey: byKey, settings: settings || null,
+    closeWhenDone: !!closeWhenDone, sent: false,
+    chain: Promise.resolve(),
+    counts: { upgraded: 0, unchanged: 0, failed: 0 },
+  };
+  try { figma.ui.resize(300, 140); } catch (e) {}
+  sendEnhanceRequest();
+}
+
+/** Applies one fetched image to its node. Returns 'upgraded'|'unchanged'|'failed'. */
+async function applyEnhancedImage(msg) {
+  var item = _enhance && _enhance.byKey[msg.nodeId + ':' + (msg.layer || 0)];
+  if (!item || !msg.bytes || !msg.bytes.length) return 'failed';
+  var node = null;
+  try { node = await figma.getNodeByIdAsync(msg.nodeId); } catch (e) {}
+  if (!node || !('fills' in node) || node.fills === figma.mixed) return 'failed';
+
+  var image;
+  try { image = figma.createImage(msg.bytes); } catch (e) { return 'failed'; }
+
+  var fills = node.fills.slice();
+  var imageIdx = [];
+  for (var i = 0; i < fills.length; i++) if (fills[i].type === 'IMAGE') imageIdx.push(i);
+  // Map by position only while the node still has the recorded number of
+  // image paints (the user may have edited fills since the import).
+  var idx = imageIdx.length === item.layerCount ? imageIdx[item.layer] : undefined;
+
+  if (idx === undefined) {
+    // <img> whose bytes failed at import: replace the grey placeholder.
+    var isPlaceholder = item.layerCount === 1 && imageIdx.length === 0
+      && (fills.length === 0 || (fills.length === 1 && fills[0].type === 'SOLID'));
+    if (!isPlaceholder) return 'unchanged';
+    try {
+      node.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: item.scaleMode || 'FILL' }];
+      return 'upgraded';
+    } catch (e) { return 'failed'; }
+  }
+
+  var oldHash = fills[idx].imageHash;
+  if (oldHash === image.hash) return 'unchanged';
+  // Only swap when the new image has more pixels than the current one.
+  try {
+    var old = oldHash ? figma.getImageByHash(oldHash) : null;
+    if (old) {
+      var os = await old.getSizeAsync();
+      var ns = await image.getSizeAsync();
+      if (ns.width * ns.height <= os.width * os.height) return 'unchanged';
+    }
+  } catch (e) { /* size unknown: replace anyway */ }
+
+  var paint = JSON.parse(JSON.stringify(fills[idx]));
+  paint.imageHash = image.hash;
+  fills[idx] = paint;
+  try { node.fills = fills; } catch (e) { return 'failed'; }
+  return 'upgraded';
+}
+
+figma.ui.on('message', function (msg) {
+  if (!msg || typeof msg.type !== 'string' || msg.type.indexOf('enhance-') !== 0) return;
+
+  if (msg.type === 'enhance-ready') {
+    _enhanceUiReady = true;
+    sendEnhanceRequest();
+    return;
+  }
+
+  if (msg.type === 'enhance-image') {
+    var st = _enhance;
+    if (!st) return;
+    st.chain = st.chain.then(function () {
+      return applyEnhancedImage(msg).then(function (res) {
+        st.counts[res] = (st.counts[res] || 0) + 1;
+      }, function () { st.counts.failed++; });
+    });
+    return;
+  }
+
+  if (msg.type === 'enhance-done') {
+    var st2 = _enhance;
+    if (!st2) return;
+    st2.chain.then(function () {
+      var c = st2.counts;
+      finishEnhance('Imagens: ' + c.upgraded + ' melhorada(s), ' + c.unchanged + ' sem mudança, ' + c.failed + ' com falha.');
+    });
+  }
+});
+
+if (figma.command === 'enhance') startEnhance(true);
+// ═══════════════════════ END SECTION 11 — ENHANCE IMPORT ═══════════════════
