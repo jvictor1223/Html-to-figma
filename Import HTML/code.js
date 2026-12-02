@@ -1169,6 +1169,7 @@ async function buildFrame(ir) {
     await buildBlockFrame(f, ir);
   }
 
+  applyScrollFrame(f, ir);
   return f;
 }
 
@@ -1238,7 +1239,9 @@ async function buildFlexFrame(f, ir, layout, pad) {
         childNode.y = Math.round(safeNumber(childIR.y - ir.y, 0));
       } else {
         applyFlexChildSizing(childNode, childIR, layout, f, ir);
+        if (childIR.scroll) lockScrollFrameSize(childNode, childIR);
       }
+      registerStickNode(childNode, childIR);
     } catch (e) {
       console.warn('[easyHTML] Failed to apply sizing/position for flex child ' + i + ' in "' + (ir.name || '?') + '":', e);
     }
@@ -1479,6 +1482,7 @@ async function buildBlockFrame(f, ir) {
     try {
       childNode.x = Math.round(safeNumber(childIR.x - ir.x, 0));
       childNode.y = Math.round(safeNumber(childIR.y - ir.y, 0));
+      registerStickNode(childNode, childIR);
     } catch (e) {
       console.warn('[easyHTML] Failed to set x/y for block child ' + i + ' in "' + (ir.name || '?') + '":', e);
     }
@@ -1576,6 +1580,238 @@ async function buildFigmaNode(ir) {
   if (ir.type === 'img')       return buildImg(ir);
   if (ir.type === 'pseudo')    return await buildPseudo(ir);
   return await buildFrame(ir);
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 8b — PROTÓTIPO: OVERFLOW SCROLL & FIXED/STICKY
+//
+// Consome os campos de IR gerados pela SECTION 18b do ui.html:
+//   ir.scroll   { x, y }          → clipsContent + overflowDirection, e o frame
+//                                   mantém o tamanho da caixa visível (FIXED no
+//                                   eixo rolável) enquanto os filhos mantêm o
+//                                   tamanho real.
+//   ir.stickPos 'fixed'           → o nó vira filho direto do root (posição
+//                                   relativa ao viewport = topo do root), por
+//                                   cima, dentro da seção de "fixed children"
+//                                   (numberOfFixedChildren).
+//   ir.stickPos 'sticky'          → usa node.scrollBehavior = 'STICKY_SCROLLS'
+//                                   se o runtime expuser a propriedade (não está
+//                                   nas typings oficiais). Senão, quando
+//                                   ir.stickPin (sticky que fica grudado do
+//                                   início ao fim), vira fixed no scroller
+//                                   (com um espaçador no lugar, para não mexer
+//                                   no fluxo do auto layout). Os demais sticky
+//                                   rolam normalmente (limitação da API).
+//
+// No Figma, fixed children só têm efeito em frames de topo (soltos na página
+// ou dentro de uma Section) ou em frames com overflow scroll.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Fila de nós com ir.stickPos, preenchida pelos builders e consumida por root. */
+var _stickQueue = [];
+
+/** Gancho dos builders: registra um filho com ir.stickPos. @private */
+function registerStickNode(node, ir) {
+  if (node && ir && ir.stickPos) _stickQueue.push({ node: node, ir: ir });
+}
+
+/**
+ * Frame com overflow rolável: clip + overflowDirection + tamanho travado.
+ * Chamado no fim de buildFrame.
+ */
+function applyScrollFrame(f, ir) {
+  var sc = ir && ir.scroll;
+  if (!sc || !(sc.x || sc.y)) return;
+  try { f.clipsContent = true; } catch (e) {}
+  var dir = (sc.x && sc.y) ? 'BOTH' : (sc.x ? 'HORIZONTAL' : 'VERTICAL');
+  try { f.overflowDirection = dir; } catch (e) {}
+  lockScrollFrameSize(f, ir);
+}
+
+/**
+ * Garante que o frame rolável fique com o tamanho da caixa visível nos eixos
+ * roláveis: HUG cresceria até o conteúdo e acabaria com a rolagem. FILL é
+ * mantido (o tamanho vem do pai, não do conteúdo). Chamado de novo pelo pai
+ * auto layout depois de applyFlexChildSizing, que pode ter posto HUG.
+ */
+function lockScrollFrameSize(f, ir) {
+  var sc = ir && ir.scroll;
+  if (!sc || !f) return;
+  var w = f.width, h = f.height, changed = false;
+  if (sc.x) {
+    var sh = null;
+    try { sh = f.layoutSizingHorizontal; } catch (e) {}
+    if (sh !== 'FILL') {
+      if (sh === 'HUG') setSizingH(f, 'FIXED');
+      w = ir.width; changed = true;
+    }
+  }
+  if (sc.y) {
+    var sv = null;
+    try { sv = f.layoutSizingVertical; } catch (e) {}
+    if (sv !== 'FILL') {
+      if (sv === 'HUG') setSizingV(f, 'FIXED');
+      h = ir.height; changed = true;
+    }
+  }
+  if (changed) safeResize(f, w, h);
+}
+
+/** Tenta a propriedade (não documentada nas typings) scrollBehavior. @private */
+function trySetScrollBehavior(node, value) {
+  try {
+    if (!('scrollBehavior' in node)) return false;
+    node.scrollBehavior = value;
+    return node.scrollBehavior === value;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** True se `node` está dentro de `root` (ou é o próprio root). @private */
+function isInside(node, root) {
+  for (var p = node; p; p = p.parent) {
+    if (p === root) return true;
+    if (p.type === 'PAGE' || p.type === 'DOCUMENT') return false;
+  }
+  return false;
+}
+
+/** Frame rolável mais próximo acima de `node` (até o root). @private */
+function nearestScrollFrame(node, root) {
+  for (var p = node.parent; p && p !== root; p = p.parent) {
+    var od = 'NONE';
+    try { od = p.overflowDirection || 'NONE'; } catch (e) {}
+    if (od !== 'NONE') return p;
+  }
+  return root;
+}
+
+/**
+ * Move `node` para o fim de `target` (seção de fixed children), mantendo a
+ * posição visual. Se o nó estava no fluxo de um auto layout, deixa um
+ * espaçador transparente do mesmo tamanho no lugar.
+ * @private
+ */
+function pinNodeToFrame(node, target) {
+  var parent = node.parent;
+  var nt = node.absoluteTransform;
+  var tt = target.absoluteTransform;
+  var relX = nt[0][2] - tt[0][2];
+  var relY = nt[1][2] - tt[1][2];
+  var w = node.width, h = node.height;
+
+  var inFlow = false;
+  try {
+    inFlow = parent && parent.layoutMode && parent.layoutMode !== 'NONE'
+      && node.layoutPositioning !== 'ABSOLUTE';
+  } catch (e) {}
+
+  if (inFlow) {
+    var sp = figma.createFrame();
+    sp.name  = (node.name || 'sticky') + ' (espaço)';
+    sp.fills = [];
+    try { sp.clipsContent = false; } catch (e) {}
+    safeResize(sp, w, h);
+    parent.insertChild(parent.children.indexOf(node), sp);
+    var sh = 'FIXED', sv = 'FIXED';
+    try { sh = node.layoutSizingHorizontal; } catch (e) {}
+    try { sv = node.layoutSizingVertical; } catch (e) {}
+    setSizingH(sp, sh === 'FILL' ? 'FILL' : 'FIXED');
+    setSizingV(sp, sv === 'FILL' ? 'FILL' : 'FIXED');
+    try { sp.layoutGrow  = node.layoutGrow;  } catch (e) {}
+    try { sp.layoutAlign = node.layoutAlign; } catch (e) {}
+  }
+
+  target.appendChild(node);
+  if (target.layoutMode && target.layoutMode !== 'NONE') {
+    try { node.layoutPositioning = 'ABSOLUTE'; } catch (e) {}
+  }
+  if (node.type !== 'TEXT' && (Math.abs(node.width - w) > 0.5 || Math.abs(node.height - h) > 0.5)) {
+    safeResize(node, w, h);
+  }
+  node.x = Math.round(safeNumber(relX, 0));
+  node.y = Math.round(safeNumber(relY, 0));
+}
+
+/**
+ * Pós-processamento de um root recém-construído: aplica fixed/sticky aos nós
+ * registrados durante o build. Chamado no import-end para cada root.
+ * @param {FrameNode|null} root
+ * @returns {{fixed:number, sticky:number, stickyAsFixed:number, stickyIgnored:number}}
+ */
+function applyScrollBehaviors(root) {
+  var queue = _stickQueue;
+  _stickQueue = [];
+  var stats = { fixed: 0, sticky: 0, stickyAsFixed: 0, stickyIgnored: 0 };
+  if (!root || !queue.length) return stats;
+
+  var pins = [];
+  for (var i = 0; i < queue.length; i++) {
+    var it = queue[i];
+    if (!it.node || it.node.removed || !isInside(it.node, root) || it.node === root) continue;
+    if (it.ir.stickPos === 'fixed') {
+      pins.push({ node: it.node, ir: it.ir, target: root });
+    } else if (it.ir.stickPos === 'sticky') {
+      if (trySetScrollBehavior(it.node, 'STICKY_SCROLLS')) { stats.sticky++; continue; }
+      if (it.ir.stickPin) {
+        pins.push({ node: it.node, ir: it.ir, target: nearestScrollFrame(it.node, root), sticky: true });
+      } else {
+        stats.stickyIgnored++;
+        try { it.node.setPluginData('easyhtml.stickPos', 'sticky'); } catch (e) {}
+      }
+    }
+  }
+
+  // Só o ancestral mais externo é movido (o descendente vai junto).
+  var pinnedIds = {};
+  for (var a = 0; a < pins.length; a++) pinnedIds[pins[a].node.id] = true;
+  pins = pins.filter(function (p) {
+    for (var q = p.node.parent; q && q !== root; q = q.parent) {
+      if (pinnedIds[q.id]) return false;
+    }
+    return true;
+  });
+
+  // Ordem estável por z-index: o maior fica por cima.
+  pins.forEach(function (p, idx) { p.order = idx; });
+  pins.sort(function (a, b) {
+    var za = (a.ir._flex && a.ir._flex.zIndex) || 0;
+    var zb = (b.ir._flex && b.ir._flex.zIndex) || 0;
+    return (za - zb) || (a.order - b.order);
+  });
+
+  var perTarget = [];
+  for (var k = 0; k < pins.length; k++) {
+    var p = pins[k];
+    try {
+      pinNodeToFrame(p.node, p.target);
+    } catch (e) {
+      console.warn('[easyHTML] Falha ao fixar "' + (p.node.name || '?') + '":', e);
+      continue;
+    }
+    var entry = null;
+    for (var t = 0; t < perTarget.length; t++) if (perTarget[t].frame === p.target) entry = perTarget[t];
+    if (!entry) {
+      var prev = 0;
+      try { prev = p.target.numberOfFixedChildren || 0; } catch (e) {}
+      entry = { frame: p.target, count: prev };
+      perTarget.push(entry);
+    }
+    entry.count++;
+    if (p.sticky) stats.stickyAsFixed++; else stats.fixed++;
+  }
+  for (var m = 0; m < perTarget.length; m++) {
+    try {
+      perTarget[m].frame.numberOfFixedChildren = Math.min(perTarget[m].count, perTarget[m].frame.children.length);
+    } catch (e) {
+      console.warn('[easyHTML] numberOfFixedChildren falhou:', e);
+    }
+  }
+
+  console.log('[easyHTML] scroll behaviors:', JSON.stringify(stats));
+  return stats;
 }
 
 
@@ -1697,6 +1933,7 @@ figma.ui.onmessage = async function (msg) {
 
         try {
           var n = await buildFigmaNode(roots[i]);
+          applyScrollBehaviors(n);
           if (!n) continue;
           n.name = (roots[i].name || 'Frame') + ' ' + (i + 1);
           created.push(n);

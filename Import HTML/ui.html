@@ -2454,6 +2454,7 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     for (const child of el.childNodes) {
       if (child.nodeType === 1) {
         const ir = await walkElement(child, rootRect, depth, parentRect, parentCs);
+        _annotateScrollStick(ir, child);
         if (ir) {
           if (ir.type === 'contents') {
             for (const c of ir.children) contentChildren.push(c);
@@ -2821,12 +2822,14 @@ function inferContextualName(node, cs) {
 
 async function collectChildren(el, rootRect, depth, parentCs, parentOpacity, parentRect) {
   const out = [];
+  _resetScrollOffset(el);
   for (const node of el.childNodes) {
     if (node.nodeType === 1) {
       try {
         const nodeCs = _GCS(node);
         if (performance.now() - _lastYield > 8) { await new Promise(r => setTimeout(r, 0)); _lastYield = performance.now(); }
         const ir = await walkElement(node, rootRect, depth + 1, parentRect, parentCs);
+        _annotateScrollStick(ir, node, nodeCs);
         if (ir) {
           // CONTENTS FIX: expand display:contents sentinels inline so their
           // children participate directly in this frame's layout — exactly
@@ -3029,6 +3032,158 @@ function injectAutoMarginSpacers(children, el, cs, rect, rootRect, w, layout) {
     withSpacers.forEach(c => children.push(c));
     // Spacers now own the spacing — the parent must not add its own gap on top.
     if (layout && layout.layout === 'flex') layout.gap = 0;
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 18b — OVERFLOW SCROLL & FIXED/STICKY (protótipo)
+//
+// Anota o IR com o comportamento de rolagem do elemento, para o code.js
+// reproduzir no protótipo do Figma:
+//   ir.scroll    = { x: bool, y: bool }   container com overflow auto/scroll
+//                                          cujo conteúdo excede a caixa
+//   ir.stickPos  = 'fixed' | 'sticky'     position computada
+//   ir.stickPin  = true                   sticky que já começa "grudado" e
+//                                          fica grudado durante toda a rolagem
+//                                          do seu scroller (equivale a fixed)
+//
+// Os filhos de um container rolável já entram no IR (o walker não descarta
+// nada fora da área visível); _resetScrollOffset zera o scroll do container
+// antes de medir os filhos, para que a posição deles seja a posição real no
+// conteúdo rolável, e não a posição rolada.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const _SCROLLABLE_OVERFLOW = { auto: true, scroll: true, overlay: true };
+
+/**
+ * Zera scrollTop/scrollLeft de um container rolado antes de medir os filhos.
+ * Chamado no início de collectChildren. O documento (window) não é tocado:
+ * o rootRect já foi medido no mesmo estado.
+ * @private
+ */
+function _resetScrollOffset(el) {
+  try {
+    if (!el || el === _CDOC.body || el === _CDOC.documentElement) return;
+    if (el.scrollTop)  el.scrollTop  = 0;
+    if (el.scrollLeft) el.scrollLeft = 0;
+  } catch (e) { /* não crítico */ }
+}
+
+/**
+ * Retorna { x, y } se o elemento é um container rolável com conteúdo maior que
+ * a caixa visível; senão null. body/html só contam quando o overflow NÃO é
+ * propagado para o viewport (ex.: app shell com body { height:100vh;
+ * overflow:auto } e html com overflow próprio); a rolagem normal da página é
+ * coberta pelo root frame, que já tem a altura total do documento.
+ * @private
+ */
+function _detectScroll(el, cs) {
+  if (!el || !cs) return null;
+  const ox = _SCROLLABLE_OVERFLOW[cs.overflowX] === true;
+  const oy = _SCROLLABLE_OVERFLOW[cs.overflowY] === true;
+  if (!ox && !oy) return null;
+  const doc = el.ownerDocument;
+  if (el === doc.documentElement) return null;
+  if (el === doc.body) {
+    const hcs = _GCS(doc.documentElement);
+    // Overflow do body propaga para o viewport quando o html é visible.
+    if (hcs.overflowX === 'visible' && hcs.overflowY === 'visible') return null;
+  }
+  const x = ox && el.scrollWidth  > el.clientWidth  + 1;
+  const y = oy && el.scrollHeight > el.clientHeight + 1;
+  return (x || y) ? { x, y } : null;
+}
+
+/**
+ * True se algum ancestral cria containing block para position:fixed
+ * (transform, filter, perspective, contain, will-change). Nesse caso o
+ * elemento se comporta como absolute e não deve ser fixado no viewport.
+ * @private
+ */
+function _hasFixedContainingBlock(el) {
+  const doc = el.ownerDocument;
+  for (let p = el.parentElement; p && p !== doc.documentElement; p = p.parentElement) {
+    const pcs = _GCS(p);
+    if ((pcs.transform && pcs.transform !== 'none') ||
+        (pcs.filter && pcs.filter !== 'none') ||
+        (pcs.backdropFilter && pcs.backdropFilter !== 'none') ||
+        (pcs.perspective && pcs.perspective !== 'none') ||
+        /paint|layout|strict|content/.test(pcs.contain || '') ||
+        /transform|perspective|filter/.test(pcs.willChange || '')) return true;
+  }
+  return false;
+}
+
+/** Ancestral rolável mais próximo (scroller do sticky) ou null = documento. @private */
+function _nearestScroller(el) {
+  const doc = el.ownerDocument;
+  for (let p = el.parentElement; p && p !== doc.body && p !== doc.documentElement; p = p.parentElement) {
+    const pcs = _GCS(p);
+    if (pcs.overflowX !== 'visible' && pcs.overflowX !== 'clip') return p;
+    if (pcs.overflowY !== 'visible' && pcs.overflowY !== 'clip') return p;
+  }
+  return null;
+}
+
+/**
+ * Sticky "pinado": com `top` definido, já está grudado na posição inicial
+ * (scroll 0) e o containing block é alto o bastante para mantê-lo grudado até
+ * o fim da rolagem. Nesse caso o comportamento é idêntico a fixed no scroller.
+ * @private
+ */
+function _isStickyPinned(el, cs) {
+  if (!cs.top || cs.top === 'auto') return false;
+  const topPx = parseFloat(cs.top);
+  if (isNaN(topPx)) return false;
+  const parent = el.parentElement;
+  if (!parent) return false;
+  const rect = el.getBoundingClientRect();
+  const scroller = _nearestScroller(el);
+  let originY, maxScroll;
+  if (scroller) {
+    // Scroller que não rola (overflow hidden ou conteúdo cabe): sticky estático.
+    if (!_detectScroll(scroller, _GCS(scroller))) return false;
+    const sr = scroller.getBoundingClientRect();
+    originY   = sr.top + scroller.clientTop;
+    maxScroll = scroller.scrollHeight - scroller.clientHeight;
+  } else {
+    const de  = el.ownerDocument.documentElement;
+    originY   = 0;
+    maxScroll = de.scrollHeight - de.clientHeight;
+  }
+  const relTop = rect.top - originY;
+  if (Math.abs(relTop - topPx) > 1) return false;          // não começa grudado
+  const pcs = _GCS(parent);
+  const parentContentBottom = parent.getBoundingClientRect().bottom
+    - parsePx(pcs.paddingBottom) - parsePx(pcs.borderBottomWidth) - originY;
+  return parentContentBottom >= Math.max(0, maxScroll) + topPx + rect.height - 1;
+}
+
+/**
+ * Gancho chamado para cada IR gerado a partir de um elemento (filhos em
+ * collectChildren / display:contents e o root em parseHTML).
+ * Anota ir.scroll / ir.stickPos / ir.stickPin (campos exclusivos).
+ * @param {object} ir
+ * @param {Element} el
+ * @param {CSSStyleDeclaration} [cs]
+ */
+function _annotateScrollStick(ir, el, cs) {
+  if (!ir || !el || ir.type === 'contents') return;
+  try {
+    cs = cs || _GCS(el);
+    if (ir.type === 'frame') {
+      const sc = _detectScroll(el, cs);
+      if (sc) ir.scroll = sc;
+    }
+    if (cs.position === 'fixed') {
+      if (!_hasFixedContainingBlock(el)) ir.stickPos = 'fixed';
+    } else if (cs.position === 'sticky' || cs.position === '-webkit-sticky') {
+      ir.stickPos = 'sticky';
+      if (_isStickyPinned(el, cs)) ir.stickPin = true;
+    }
+  } catch (e) {
+    console.warn('[easyHTML] _annotateScrollStick falhou:', e);
   }
 }
 
@@ -3501,6 +3656,7 @@ async function parseHTML(htmlStr) {
         ir.x = 0; ir.y = 0;
         ir.isRoot = true;
         ir.name = host.contentDocument.title || 'Root';
+        _annotateScrollStick(ir, el);
         result.push(ir);
       } catch (rootErr) {
         console.warn('[easyHTML] walkElement threw on root — skipping:', rootErr);
@@ -3817,6 +3973,11 @@ window.onmessage = (event) => {
 //       position:   'static' | 'relative' | 'absolute' | 'fixed' | 'sticky',
 //       zIndex:     number,
 //     },
+//
+//     // Protótipo (SECTION 18b):
+//     scroll:   { x: boolean, y: boolean } | undefined, // overflow auto/scroll com conteúdo maior
+//     stickPos: 'fixed' | 'sticky' | undefined,
+//     stickPin: true | undefined,   // sticky que fica grudado do início ao fim
 //   }
 // ============================================================================
 // Options logic
