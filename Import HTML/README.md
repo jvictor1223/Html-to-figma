@@ -19,6 +19,14 @@ Plugin do Figma para importar HTML gerado pelo sistema figma-html diretamente co
 | **Variáveis e estilos** | Opções → "Create variables & styles". Cores viram variáveis na coleção *HTML Import* (com o nome da variável CSS do `:root` quando existir, ex. `--brand-primary` → `brand-primary`); tipografia vira Text Styles; sombras/blur viram Effect Styles. Variáveis e estilos locais com o mesmo valor são reaproveitados. |
 | **Componentes** | Opções → "Components for repeated elements". Elementos com a mesma estrutura (cards, itens de lista) viram 1 componente principal + instâncias, com textos e imagens como overrides. |
 | **Hyperlinks** | Opções → "Add hyperlinks". Textos dentro de `<a href>` recebem o link no Figma. |
+| **Fontes ausentes** | Depois da prévia, aparece "Fontes ausentes no Figma" com uma sugestão para cada fonte que não está instalada; troque se quiser. O plugin percorre toda a pilha `font-family` (ex.: `"Marca", Georgia, serif`), entende `sans-serif`/`serif`/`monospace` e escolhe o peso mais próximo que existe. Textos em japonês, chinês, coreano, árabe, hebraico, tailandês e indianos usam a Noto correspondente. Obs.: plugins não conseguem instalar fontes; fontes que faltam são mapeadas. |
+| **Cores modernas** | `oklch()`, `oklab()`, `lab()`, `lch()` e `color(display-p3 …)` são convertidas para sRGB. |
+| **Color styles** | Opções → "Also create color styles": cria um Color Style para cada variável de cor (ligado à variável). Color styles locais que já existem são aplicados automaticamente. |
+| **Tema** | Opções → Tema: Auto, Claro, Escuro ou Ambos. Força `prefers-color-scheme` e as convenções `.dark` / `data-theme`. Com "Ambos", os tokens ganham um modo **Dark** na coleção (requer plano Figma com mais de 1 modo; no Starter o frame escuro mantém as cores sem variável). |
+| **Configuração por site** | Opções e mapeamento de fontes ficam salvos por domínio na importação por link. |
+| **Campo de CSS** | No painel "Colar código", o campo "CSS (opcional)" é aplicado junto com o HTML. |
+| **.zip, .mhtml, .eml** | "Carregar arquivo" aceita `.html`, `.zip` (com o `index.html` e os assets), `.mhtml/.mht` (página salva pelo navegador) e e-mails `.eml/.emlx`. |
+| **Quick actions** | No Figma, `Ctrl/Cmd + /` → easyHTML → digite a URL: importa direto. |
 
 As opções ficam salvas entre sessões (`figma.clientStorage`).
 
