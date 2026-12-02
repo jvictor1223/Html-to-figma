@@ -30,8 +30,25 @@ for (const rule of SANDBOX_RULES) {
 }
 if (!failed) console.log('code.js passes the Figma sandbox (SES) checks.');
 
-// Since ui.html contains <script> tags, let's extract them
 const html = fs.readFileSync(path.join(__dirname, 'ui.html'), 'utf8');
+
+// Figma also injects ui.html into the sandbox source as the __html__ string
+// (on line 1, which is why the error says "around line 1"), so the import
+// rule applies to the whole ui.html too. Checked conservatively: any case,
+// with or without a word boundary (sendChunkedImport( would also trip it).
+const STRICT_IMPORT = /import\s*(?:\(|\/[/*])/gi;
+let uiImportOk = true;
+for (const [file, src] of [['ui.html', html], ['code.js', codeJs]]) {
+  let m;
+  STRICT_IMPORT.lastIndex = 0;
+  while ((m = STRICT_IMPORT.exec(src)) !== null) {
+    failed = true; uiImportOk = false;
+    const line = src.slice(0, m.index).split('\n').length;
+    console.error(`${file}:${line}: "import" followed by ( or a comment is rejected by the Figma sandbox: ${JSON.stringify(src.slice(Math.max(0, m.index - 20), m.index + 30))}`);
+  }
+}
+if (uiImportOk) console.log('ui.html and code.js have no "import (" patterns (strict check).');
+
 const scriptRegex = /<script>([\s\S]*?)<\/script>/g;
 let match;
 while ((match = scriptRegex.exec(html)) !== null) {
