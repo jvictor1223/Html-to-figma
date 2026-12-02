@@ -225,6 +225,32 @@ body {
 
 #file-input { display: none; }
 
+/* ── Extension capture (easyhtml-capture bundle) ── */
+.capture-hint {
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-align: center;
+  margin-top: -4px;
+}
+.capture-info {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--text-primary);
+  background: var(--control-bg);
+  border: var(--control-border);
+}
+.capture-info.open { display: flex; }
+.capture-info span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capture-info button {
+  font: inherit; font-size: 11px; cursor: pointer; background: none; border: none;
+  color: var(--text-secondary); text-decoration: underline; padding: 0;
+}
+body.drop-active .scroll-content { outline: 2px dashed var(--text-secondary); outline-offset: -6px; }
+
 /* ── URL panel ── */
 .url-panel {
   display: none;
@@ -794,8 +820,11 @@ textarea::placeholder { color: var(--text-tertiary); }
       </div>
       <span class="ac-label">Importar<br>por link</span>
     </button>
-    <input type="file" id="file-input" accept=".html,.htm,.zip,.mhtml,.mht,.eml,.emlx">
+    <input type="file" id="file-input" accept=".html,.htm,.zip,.mhtml,.mht,.eml,.emlx,.json,.easyhtml.json,application/json">
   </div>
+
+  <div class="capture-hint" id="capture-hint">Capturou pela extensão? Cole aqui (Ctrl/Cmd+V).</div>
+  <div class="capture-info" id="capture-info"><span id="capture-info-text"></span><button type="button" id="capture-clear">Remover</button></div>
 
   <!-- URL input (collapsed by default) -->
   <div class="url-panel" id="url-panel">
@@ -2761,7 +2790,7 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     const contentChildren = [];
     const opRaw0 = parseFloat(cs.opacity);
     const op0    = isNaN(opRaw0) ? 1 : opRaw0;
-    for (const child of el.childNodes) {
+    for (const child of layoutChildNodes(el)) {
       if (child.nodeType === 1) {
         const ir = await walkElement(child, rootRect, depth, parentRect, parentCs);
         if (ir) {
@@ -2821,6 +2850,22 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
   const zIndex  = parseInt(cs.zIndex, 10) || 0;
   const opRaw   = parseFloat(cs.opacity);
   const op      = isNaN(opRaw) ? 1 : opRaw;
+
+  // ── Cross-origin iframe the extension could not capture ───────────────────
+  if (el.getAttribute('data-easyhtml-placeholder') === 'iframe') {
+    const phStyles = extractFrameStyles(cs);
+    phStyles.background = { r: 0.88, g: 0.88, b: 0.88, a: 1 };
+    return {
+      type: 'frame', name: 'iframe (não capturado)', x, y, width: w, height: h,
+      styles: phStyles,
+      layout: { layout: 'block', padding: [0,0,0,0], minWidth:0, maxWidth:1e9, minHeight:0, maxHeight:1e9 },
+      children: [],
+      _flex: { ...fc, zIndex },
+    };
+  }
+
+  // Shadow hosts / elements with <slot>: the light-DOM text is not what renders.
+  const hasShadowContent = !!el.shadowRoot || !!el.querySelector('slot');
 
   // ── SVG ───────────────────────────────────────────────────────────────────
   if (el.tagName === 'SVG') {
@@ -2889,7 +2934,7 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
   }
 
   // ── Rich text leaf ────────────────────────────────────────────────────────
-  if (depth > 0 && isTextLeaf(el, cs)) {
+  if (depth > 0 && !hasShadowContent && isTextLeaf(el, cs)) {
     const rt = buildRichText(el);
     if (!rt.fullText) return null;
 
@@ -3011,7 +3056,7 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
 
   // ── Decorative rect (no visible children, no text) ────────────────────────
   const hasVisibleKids = Array.from(el.children).some(c => _GCS(c).display !== 'none');
-  if (!hasVisibleKids && !el.textContent.trim()) {
+  if (!hasShadowContent && !hasVisibleKids && !el.textContent.trim()) {
     return {
       type: 'rect', name, x, y, width: w, height: h,
       styles: extractFrameStyles(cs),
@@ -3129,9 +3174,23 @@ function inferContextualName(node, cs) {
   return 'Frame';
 }
 
+/**
+ * Child nodes as laid out by the browser: an open shadow root replaces the
+ * host's light DOM (Declarative Shadow DOM from extension captures), and a
+ * <slot> shows its assigned nodes (or its fallback content when none).
+ */
+function layoutChildNodes(el) {
+  if (el.shadowRoot) return el.shadowRoot.childNodes;
+  if (el.tagName === 'SLOT' && typeof el.assignedNodes === 'function') {
+    const assigned = el.assignedNodes({ flatten: true });
+    if (assigned.length) return assigned;
+  }
+  return el.childNodes;
+}
+
 async function collectChildren(el, rootRect, depth, parentCs, parentOpacity, parentRect) {
   const out = [];
-  for (const node of el.childNodes) {
+  for (const node of layoutChildNodes(el)) {
     if (node.nodeType === 1) {
       try {
         const nodeCs = _GCS(node);
@@ -3571,6 +3630,15 @@ async function renderAndExtract(htmlStr, viewport, theme) {
     doc.head.insertBefore(base, doc.head.firstChild);
   }
 
+  // Extension captures: the layout width must be exactly viewport.width, so the
+  // render iframe gets no scrollbar gutter (purely visual, no layout change).
+  const isCapture = vp.id === 'capture';
+  if (isCapture && doc.head) {
+    const noScrollbar = doc.createElement('style');
+    noScrollbar.textContent = 'html{scrollbar-width:none}html::-webkit-scrollbar{display:none}';
+    doc.head.appendChild(noScrollbar);
+  }
+
   stripUnneededResources(doc);
   injectTailwindIfNeeded(doc, htmlStr);
 
@@ -3607,7 +3675,8 @@ async function renderAndExtract(htmlStr, viewport, theme) {
   await new Promise((resolve) => {
     const bail = setTimeout(resolve, 8000);
     iframe.addEventListener('load', () => { clearTimeout(bail); resolve(); }, { once: true });
-    iframe.srcdoc = doc.documentElement.outerHTML;
+    // outerHTML drops the doctype; captures keep standards mode.
+    iframe.srcdoc = (isCapture && doc.doctype ? '<!DOCTYPE html>' : '') + doc.documentElement.outerHTML;
   });
 
   const iWin = iframe.contentWindow;
@@ -3704,6 +3773,18 @@ async function renderAndExtract(htmlStr, viewport, theme) {
  * @returns {Element[]}
  */
 function findRoots(container) {
+  // Extension captures: elements picked by the user (data-easyhtml-root="N"),
+  // in pick order; otherwise the whole document (viewport-wide frame).
+  const doc = container.ownerDocument || container;
+  const marked = Array.from(doc.querySelectorAll('[data-easyhtml-root]'));
+  if (marked.length) {
+    const n = el => parseInt(el.getAttribute('data-easyhtml-root'), 10) || 0;
+    return marked.sort((a, b) => n(a) - n(b));
+  }
+  if (doc.documentElement && doc.documentElement.hasAttribute('data-easyhtml-capture')) {
+    return [doc.documentElement];
+  }
+
   const explicit = Array.from(container.querySelectorAll('.slide-frame, .slide'));
   if (explicit.length) return explicit;
   
@@ -3914,7 +3995,7 @@ async function parseHTML(htmlStr, viewport, theme) {
       if (rootRect.width < 1 && rootRect.height < 1) continue;
 
       // ── Hidden-screen pattern ─────────────────────────────────────────
-      const hiddenScreens = detectHiddenScreens(el);
+      const hiddenScreens = (viewport && viewport.id === 'capture') ? null : detectHiddenScreens(el);
       if (hiddenScreens && hiddenScreens.length >= 2) {
         const visIdx     = hiddenScreens.findIndex(s => _GCS(s).display !== 'none');
         const companions = findCompanionElements(el, hiddenScreens.length, visIdx);
@@ -3940,6 +4021,15 @@ async function parseHTML(htmlStr, viewport, theme) {
         ir.x = 0; ir.y = 0;
         ir.isRoot = true;
         ir.name = host.contentDocument.title || 'Root';
+        if (el.hasAttribute('data-easyhtml-root')) ir._captureLabel = captureRootLabel(el);
+        if (el === host.contentDocument.documentElement && ir.styles && !ir.styles.background
+            && !(ir.styles.backgroundLayers || []).length) {
+          // CSS canvas: <body>'s background paints the whole viewport.
+          const bodyCs = _GCS(host.contentDocument.body);
+          ir.styles.background = parseColor(bodyCs.backgroundColor)
+            || (/dark/.test(_GCS(el).colorScheme || '') && !/light/.test(_GCS(el).colorScheme || '')
+              ? { r: 0.07, g: 0.07, b: 0.07, a: 1 } : { r: 1, g: 1, b: 1, a: 1 });
+        }
         result.push(ir);
       } catch (rootErr) {
         console.warn('[easyHTML] walkElement threw on root — skipping:', rootErr);
@@ -4074,7 +4164,7 @@ function selectMode(pixelPerfect) {
   modePixel.setAttribute('aria-selected', PIXEL_PERFECT ? 'true' : 'false');
   modeAuto .setAttribute('aria-selected', PIXEL_PERFECT ? 'false' : 'true');
   // Re-parse with the new mode if there is already HTML in the textarea.
-  if (textarea.value.trim()) {
+  if (textarea.value.trim() || CAPTURE_BUNDLE) {
     clearTimeout(debTimer);
     debTimer = setTimeout(() => runParse(textarea.value), 50);
   }
@@ -4089,12 +4179,19 @@ modeAuto .addEventListener('click', () => selectMode(false));
  */
 async function runParse(html) {
   if (parsing) return;
+  // Extension capture bundle typed/pasted into the textarea, or kept in memory.
+  if (html && html.trim()) {
+    const bundle = parseCaptureBundleText(html);
+    if (bundle) { setCaptureBundle(bundle); html = ''; }
+    else if (CAPTURE_BUNDLE) setCaptureBundle(null);
+  }
+  const capture = (html && html.trim()) ? null : CAPTURE_BUNDLE;
   parsedNodes = [];
   _colorCache.clear();
   importBtn.disabled = true;
   if (previewBtn) previewBtn.disabled = true;
 
-  if (!html.trim()) {
+  if (!html.trim() && !capture) {
     previewEl.innerHTML = '<span class="preview-empty">Aguardando HTML…</span>';
     setProgress('idle');
     return;
@@ -4106,8 +4203,11 @@ async function runParse(html) {
 
   try {
     _cssTokens = [];
-    const vps = selectedViewports();
-    const themes = OPT_THEME === 'both' ? ['light', 'dark'] : [OPT_THEME];
+    // Captures use each page's own viewport and its captured colors
+    // (Options viewports and themes are ignored).
+    if (capture) await parseCaptureBundle(capture);
+    const vps = capture ? [] : selectedViewports();
+    const themes = capture ? [] : (OPT_THEME === 'both' ? ['light', 'dark'] : [OPT_THEME]);
     const THEME_LABEL = { light: 'Claro', dark: 'Escuro' };
     const multi = vps.length > 1;
     for (const theme of themes) {
@@ -4136,7 +4236,7 @@ async function runParse(html) {
     parsedNodes.forEach((n, i) => {
       const row = document.createElement('div');
       row.className = 'preview-item';
-      row.innerHTML = `<div class="preview-dot"></div>Frame ${i + 1} &mdash; <span style="color:var(--t3);font-family:monospace">${n.name || 'frame'} &middot; ${Math.round(n.width)}&times;${Math.round(n.height)}</span>`;
+      row.innerHTML = `<div class="preview-dot"></div>Frame ${i + 1} &mdash; <span style="color:var(--t3);font-family:monospace">${String(n.name || 'frame').replace(/&/g, '&amp;').replace(/</g, '&lt;')} &middot; ${Math.round(n.width)}&times;${Math.round(n.height)}</span>`;
       previewEl.appendChild(row);
     });
 
@@ -4398,21 +4498,153 @@ async function htmlFromFile(file) {
   return await file.text();
 }
 
-fileInput.addEventListener('change', async () => {
+fileInput.addEventListener('change', () => {
   const file = fileInput.files[0];
   fileInput.value = '';
   if (!file) return;
+  loadDroppedFile(file);
+});
+
+/**
+ * Any supported file, from the picker or drag & drop: extension capture
+ * (.easyhtml.json), .zip, .mhtml/.mht, .eml/.emlx or plain .html.
+ */
+async function loadDroppedFile(file) {
   CURRENT_BASE_URL = null;
   setProgress('indeterminate', 'Lendo arquivo…');
   let html;
   try { html = await htmlFromFile(file); }
   catch (e) { setProgress('error', 'Não foi possível ler o arquivo: ' + (e && e.message ? e.message : e)); return; }
+  if (loadCaptureText(html)) return;
   _pasteOpen = true;
   textarePanel.classList.add('open');
   cardPaste.classList.add('active');
   textarea.value = html;
   clearTimeout(debTimer);
   runParse(html);
+}
+
+// ── Extension captures (browser-extension/FORMAT.md, "easyhtml-capture") ──
+/** Bundle kept in memory: tens of MB of data: URIs would freeze the textarea. */
+let CAPTURE_BUNDLE = null;
+const captureInfo     = document.getElementById('capture-info');
+const captureInfoText = document.getElementById('capture-info-text');
+
+/** Returns the bundle object when `text` is an easyhtml-capture JSON, else null. */
+function parseCaptureBundleText(text) {
+  if (typeof text !== 'string') return null;
+  let i = 0;
+  while (i < text.length && /\s/.test(text[i])) i++;
+  if (text[i] !== '{') return null;
+  if (text.slice(i, i + 4096).indexOf('easyhtml-capture') === -1 && text.indexOf('"easyhtml-capture"') === -1) return null;
+  try {
+    const obj = JSON.parse(text);
+    if (obj && obj.format === 'easyhtml-capture' && Array.isArray(obj.pages)
+        && obj.pages.some(p => p && typeof p.html === 'string')) return obj;
+  } catch (e) { /* not JSON */ }
+  return null;
+}
+
+function captureHost(url) {
+  try { return new URL(url).host || url; } catch (e) { return url || ''; }
+}
+
+/** Frame name for a picked element: aria-label, else tag.class#id. */
+function captureRootLabel(el) {
+  const aria = (el.getAttribute('aria-label') || '').trim();
+  if (aria) return aria.slice(0, 60);
+  const cls = (el.classList && el.classList.length) ? '.' + el.classList[0] : '';
+  return el.tagName.toLowerCase() + cls + (el.id ? '#' + el.id : '');
+}
+
+function setCaptureBundle(bundle) {
+  CAPTURE_BUNDLE = bundle;
+  if (!bundle) { captureInfo.classList.remove('open'); return; }
+  const pages = bundle.pages.filter(p => p && typeof p.html === 'string');
+  const hosts = Array.from(new Set(pages.map(p => captureHost(p.url)).filter(Boolean)));
+  const what  = bundle.kind === 'selection' ? 'seleção' : bundle.kind === 'flow' ? 'fluxo' : 'página';
+  captureInfoText.textContent = `Captura da extensão (${what}): ${pages.length} tela${pages.length === 1 ? '' : 's'}`
+    + (hosts.length ? ' — ' + hosts.slice(0, 2).join(', ') + (hosts.length > 2 ? '…' : '') : '');
+  captureInfo.title = captureInfoText.textContent;
+  captureInfo.classList.add('open');
+}
+
+/** Loads a bundle from raw text; returns false when it is not a capture. */
+function loadCaptureText(text) {
+  const bundle = parseCaptureBundleText(text);
+  if (!bundle) return false;
+  CURRENT_BASE_URL = null;
+  textarea.value = '';
+  setCaptureBundle(bundle);
+  clearTimeout(debTimer);
+  runParse('');
+  return true;
+}
+
+/** Parses every page of a capture into parsedNodes, in order. */
+async function parseCaptureBundle(bundle) {
+  const pages = bundle.pages.filter(p => p && typeof p.html === 'string');
+  const prevBase = CURRENT_BASE_URL;
+  try {
+    for (let i = 0; i < pages.length; i++) {
+      const p  = pages[i];
+      const pv = p.viewport || {};
+      const vp = {
+        id: 'capture', label: 'Captura',
+        width:  Math.min(10000, Math.max(100, Math.round(Number(pv.width))  || 1440)),
+        height: Math.min(20000, Math.max(100, Math.round(Number(pv.height)) || 900)),
+      };
+      CURRENT_BASE_URL = /^https?:/i.test(p.url || '') ? p.url : null;
+      setProgress('indeterminate', pages.length > 1
+        ? `Calculando layout (tela ${i + 1} de ${pages.length})…` : 'Calculando layout…');
+      const roots = await parseHTML(p.html, vp);
+      let base = (p.title || '').trim() || captureHost(p.url) || `Tela ${i + 1}`;
+      if (bundle.kind === 'flow') base = `${i + 1}. ${base}`;
+      for (const r of roots) {
+        r.name = r._captureLabel ? `${base} — ${r._captureLabel}` : base;
+        // Whole-page frame: at least one viewport tall.
+        if (!r._captureLabel && r.height < vp.height) r.height = vp.height;
+        delete r._captureLabel;
+        r.viewport = 'capture';
+        parsedNodes.push(r);
+      }
+    }
+  } finally {
+    CURRENT_BASE_URL = prevBase;
+  }
+}
+
+document.getElementById('capture-clear').addEventListener('click', () => {
+  setCaptureBundle(null);
+  clearTimeout(debTimer);
+  runParse(textarea.value);
+});
+
+// Ctrl/Cmd+V anywhere in the plugin window: a capture bundle is taken before
+// it reaches the textarea (capture phase), so the big JSON is never inserted.
+document.addEventListener('paste', (e) => {
+  const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+  if (!parseCaptureBundleText(text)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  loadCaptureText(text);
+}, true);
+
+// Drag & drop of an .html / .easyhtml.json file onto the plugin window.
+document.addEventListener('dragover', (e) => {
+  if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+  e.preventDefault();
+  document.body.classList.add('drop-active');
+});
+document.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) document.body.classList.remove('drop-active');
+});
+document.addEventListener('drop', (e) => {
+  document.body.classList.remove('drop-active');
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (!file) return;
+  e.preventDefault();
+  loadDroppedFile(file);
 });
 
 // Import button → post IR to code.js.
@@ -4601,7 +4833,7 @@ function saveSettings() {
 }
 
 function reparseIfLoaded() {
-  if (textarea.value.trim()) {
+  if (textarea.value.trim() || CAPTURE_BUNDLE) {
     clearTimeout(debTimer);
     debTimer = setTimeout(() => runParse(textarea.value), 50);
   }
