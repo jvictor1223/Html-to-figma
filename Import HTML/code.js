@@ -2040,6 +2040,10 @@ function createMasterContainer(frames) {
 
 let _session = null;
 var SETTINGS_KEY = 'easyhtml-settings-v1';
+// pluginData key on the top imported node (frame/section): JSON describing
+// where the import came from ({ kind:'url'|'html', url, viewports, mode, ... }).
+var SOURCE_KEY = 'easyhtml-source';
+var SECTION_PADDING = 80;
 let _imageMapSession = {};
 
 figma.ui.onmessage = async function (msg) {
@@ -2145,7 +2149,7 @@ figma.ui.onmessage = async function (msg) {
       }
 
       if (!created.length) {
-        figma.ui.postMessage({ type: 'done', count: 0 });
+        figma.ui.postMessage({ type: 'done', count: 0, nodeId: null });
         return;
       }
 
@@ -2167,6 +2171,26 @@ figma.ui.onmessage = async function (msg) {
       }
       target.x = Math.round(maxX);
       target.y = 0;
+
+      // ── Section wrapper + source metadata (bulk import, re-import) ─────
+      var opts0 = _session.options || {};
+      if (opts0.section) {
+        try {
+          var section = figma.createSection();
+          section.name = opts0.sectionName || target.name;
+          figma.currentPage.appendChild(section);
+          section.x = target.x;
+          section.y = target.y;
+          section.appendChild(target);
+          target.x = SECTION_PADDING;
+          target.y = SECTION_PADDING;
+          section.resizeWithoutConstraints(target.width + SECTION_PADDING * 2, target.height + SECTION_PADDING * 2);
+          target = section;
+        } catch (e) { console.warn('[easyHTML] section wrap failed:', e); }
+      }
+      if (opts0.meta) {
+        try { target.setPluginData(SOURCE_KEY, JSON.stringify(opts0.meta)); } catch (e) {}
+      }
 
       // ── Design-system pass ────────────────────────────────────────────
       var opts = _session.options || {};
@@ -2192,7 +2216,7 @@ figma.ui.onmessage = async function (msg) {
 
       figma.currentPage.selection = [target];
       figma.viewport.scrollAndZoomIntoView([target]);
-      figma.ui.postMessage({ type: 'done', count: created.length, summary: summary });
+      figma.ui.postMessage({ type: 'done', count: created.length, summary: summary, nodeId: target.id });
 
     } catch (err) {
       figma.ui.postMessage({

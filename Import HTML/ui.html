@@ -3735,7 +3735,27 @@ let debTimer = null;
 
 const _fontSeen = new Set();
 
-function sendChunkedImport(nodes) {
+/**
+ * Describes where the current import came from. Stored on the imported node
+ * (pluginData) so it can be re-imported later.
+ */
+function currentSourceMeta(html) {
+  const meta = {
+    kind: CURRENT_BASE_URL ? 'url' : 'html',
+    url: CURRENT_BASE_URL || null,
+    viewports: Array.from(SELECTED_VPS),
+    pixelPerfect: PIXEL_PERFECT,
+    importedAt: new Date().toISOString(),
+  };
+  return meta;
+}
+
+/**
+ * Sends one import to code.js.
+ * extra: { section: bool, sectionName: string, meta: object } — optional.
+ */
+function sendChunkedImport(nodes, extra) {
+  extra = extra || {};
   _fontSeen.clear();
   parent.postMessage({ pluginMessage: { type: 'import-start' } }, '*');
   parent.postMessage({ pluginMessage: { type: 'import-options', options: {
@@ -3743,6 +3763,9 @@ function sendChunkedImport(nodes) {
     tokens:     OPT_TOKENS,
     components: OPT_COMPONENTS,
     cssTokens:  _cssTokens,
+    section:     !!extra.section,
+    sectionName: extra.sectionName || null,
+    meta:        extra.meta || currentSourceMeta(),
   } } }, '*');
 
   const jsonStr = JSON.stringify(nodes);
@@ -3770,6 +3793,17 @@ function sendChunkedImport(nodes) {
   }
 
   parent.postMessage({ pluginMessage: { type: 'import-end' } }, '*');
+}
+
+// Promise wrapper: resolves with the 'done' message (or rejects on 'error').
+// Used by sequential flows (bulk import, re-import) that must wait for
+// code.js to finish one import before sending the next.
+let _pendingImport = null;
+function runImportJob(nodes, extra) {
+  return new Promise((resolve, reject) => {
+    _pendingImport = { resolve, reject };
+    sendChunkedImport(nodes, extra);
+  });
 }
 let _pasteOpen  = false;
 let isPreviewVisible = false;
@@ -3960,6 +3994,16 @@ window.onmessage = (event) => {
   if (msg.type === 'status') {
     const pct = Math.round(10 + ((msg.i || 0) / Math.max(msg.total || 1, 1)) * 85);
     setProgress('progress', msg.text, pct);
+  }
+  if (msg.type === 'done' && _pendingImport) {
+    const p = _pendingImport; _pendingImport = null;
+    p.resolve(msg);
+    return;
+  }
+  if (msg.type === 'error' && _pendingImport) {
+    const p = _pendingImport; _pendingImport = null;
+    p.reject(new Error(msg.text));
+    return;
   }
   if (msg.type === 'done') {
     setProgress('idle');
