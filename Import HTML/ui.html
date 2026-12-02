@@ -2802,21 +2802,23 @@ async function fetchPreferringHiRes(src, hiResSrc) {
 }
 
 async function postProcessImageNodes(nodes) {
-  const tasks = [];
+  // One fetch per distinct URL (40 cards with the same picture = 1 request,
+  // 1 image in Figma), at most 8 requests at a time so CORS proxies and CDNs
+  // do not start rate-limiting.
+  const byKey = new Map();   // key → { run: () => Promise<bytes>, prefix, ref?, assign: [] }
+  function want(key, prefix, run, assign) {
+    let e = byKey.get(key);
+    if (!e) { e = { run, prefix, assign: [] }; byKey.set(key, e); }
+    e.assign.push(assign);
+  }
 
   function collect(node) {
     if (!node) return;
 
     if (node.type === 'img' && (node.src || (OPT_HIRES && node.hiResSrc))) {
-      tasks.push(
-        fetchPreferringHiRes(node.src, node.hiResSrc).then(bytes => {
-          if (bytes) {
-            const ref = 'img_' + (++_imageCounter);
-            _imageMap[ref] = bytes;
-            node._imageRef = ref;
-          }
-        })
-      );
+      const hi = OPT_HIRES ? (node.hiResSrc || '') : '';
+      want('img|' + (node.src || '') + '|' + hi, 'img_',
+        () => fetchPreferringHiRes(node.src, node.hiResSrc), ref => { node._imageRef = ref; });
     }
 
     if (node.styles) {
@@ -2824,36 +2826,40 @@ async function postProcessImageNodes(nodes) {
       if (s.backgroundLayers && s.backgroundLayers.length) {
         s.backgroundLayers.forEach(layer => {
           if (layer.type === 'image' && layer.url) {
-            tasks.push(
-              fetchPreferringHiRes(layer.url, layer.hiResUrl).then(bytes => {
-                if (bytes) {
-                  const ref = 'bg_' + (++_imageCounter);
-                  _imageMap[ref] = bytes;
-                  layer._imageRef = ref;
-                }
-              })
-            );
+            const hi = OPT_HIRES ? (layer.hiResUrl || '') : '';
+            want('img|' + layer.url + '|' + hi, 'bg_',
+              () => fetchPreferringHiRes(layer.url, layer.hiResUrl), ref => { layer._imageRef = ref; });
           }
         });
       } else if (s.backgroundImageUrl) {
-        tasks.push(
-          fetchImageBytes(s.backgroundImageUrl).then(bytes => {
-            if (bytes) {
-              const ref = 'bg_' + (++_imageCounter);
-              _imageMap[ref] = bytes;
-              s._bgImageRef = ref;
-            }
-          })
-        );
+        want('bg|' + s.backgroundImageUrl, 'bg_',
+          () => fetchImageBytes(s.backgroundImageUrl), ref => { s._bgImageRef = ref; });
       }
     }
 
     for (const child of (node.children || [])) collect(child);
+    // Hover variants carry their own IR (with its own images).
+    if (node.hover && node.hover.ir) collect(node.hover.ir);
   }
 
   for (const root of nodes) collect(root);
 
-  await Promise.allSettled(tasks);
+  const queue = Array.from(byKey.values());
+  let next = 0;
+  async function worker() {
+    while (next < queue.length) {
+      const e = queue[next++];
+      let bytes = null;
+      try { bytes = await e.run(); } catch (err) { bytes = null; }
+      if (!bytes) continue;
+      const ref = e.prefix + (++_imageCounter);
+      _imageMap[ref] = bytes;
+      e.assign.forEach(fn => fn(ref));
+    }
+  }
+  const workers = [];
+  for (let w = 0; w < Math.min(8, queue.length); w++) workers.push(worker());
+  await Promise.all(workers);
 }
 
 
@@ -5034,6 +5040,14 @@ function currentSourceMeta(html) {
   };
   // Pasted/uploaded HTML has no URL to fetch again: keep the source itself so
   // "Re-importar" works, unless it is too big for pluginData.
+  if (meta.kind === 'html' && typeof html !== 'string' && !textarea.value.trim()
+      && typeof CAPTURE_BUNDLE !== 'undefined' && CAPTURE_BUNDLE) {
+    // Extension capture: the page state cannot be fetched again.
+    meta.kind = 'capture';
+    const first = (CAPTURE_BUNDLE.pages || [])[0];
+    meta.url = (first && first.url) || null;
+    return meta;
+  }
   if (meta.kind === 'html') {
     const src = typeof html === 'string' ? html : textarea.value;
     if (src && src.length <= MAX_STORED_HTML) meta.html = src;
@@ -5241,7 +5255,10 @@ async function runParse(html) {
     _cssTokens = [];
     // Captures use each page's own viewport and its captured colors
     // (Options viewports and themes are ignored).
-    if (capture) await parseCaptureBundle(capture);
+    if (capture) {
+      for (const k of Object.keys(_imageMap)) delete _imageMap[k]; // one parse = one image set
+      await parseCaptureBundle(capture);
+    }
     else parsedNodes = await parseAllViewports(html, selectedViewports());
 
     if (!parsedNodes.length) {
@@ -5857,6 +5874,8 @@ async function parseCaptureBundle(bundle) {
         if (!r._captureLabel && r.height < vp.height) r.height = vp.height;
         delete r._captureLabel;
         r.viewport = 'capture';
+        r.theme = 'auto';
+        r.sourceUrl = protoSourceUrl(); // links between captured screens (flows)
         parsedNodes.push(r);
       }
     }
@@ -6393,6 +6412,7 @@ async function runBulk() {
   const items = _bulkItems.slice();
   const N = items.length;
   const vps = selectedViewports();
+  const baseBefore = CURRENT_BASE_URL;
   _bulkRunning = true;
   _bulkCancelled = false;
   parsing = true; // keeps runParse (textarea / mode switch) from overlapping the sandbox
@@ -6447,15 +6467,22 @@ async function runBulk() {
   const skipped = items.filter(it => it.status === 'pending').length;
   // Keep only what still needs attention (failed + not processed) in the list.
   _bulkItems = _bulkItems.filter(it => it.status !== 'done');
-  CURRENT_BASE_URL = null;
+  CURRENT_BASE_URL = baseBefore;
   _bulkLabel = '';
   _bulkRunning = false;
   parsing = false;
   urlGo.disabled = false;
   fileInput.disabled = false;
-  importBtn.disabled = !parsedNodes.length;
   renderBulk();
   setProgress('idle');
+  // Each bulk page replaced the image map and tokens: re-parse what is in the
+  // editor so "Importar" does not send the old preview without its images.
+  parsedNodes = [];
+  importBtn.disabled = true;
+  if (textarea.value.trim() || (typeof CAPTURE_BUNDLE !== 'undefined' && CAPTURE_BUNDLE)) {
+    clearTimeout(debTimer);
+    runParse(textarea.value);
+  }
 
   const lines = [`${ok} página${ok === 1 ? '' : 's'} importada${ok === 1 ? '' : 's'} (${frames} frame${frames === 1 ? '' : 's'})${ok ? ', cada uma em sua seção' : ''}.`];
   if (_bulkCancelled && skipped) lines.push(`Cancelado: ${skipped} página${skipped === 1 ? '' : 's'} não processada${skipped === 1 ? '' : 's'} (continua${skipped === 1 ? '' : 'm'} na lista).`);
@@ -6534,15 +6561,16 @@ function showReimportBar(info) {
   _selSource = info || null;
   if (!info) { reimportBar.hidden = true; return; }
   const from = info.kind === 'url' && info.url ? info.url
+    : info.kind === 'capture' ? 'captura da extensão'
     : info.hasHtml ? 'HTML colado' : 'HTML colado (não guardado)';
   reimportText.innerHTML = `<strong>${escHtml(info.name)}</strong> · ${escHtml(from)}`;
   reimportText.title = `${info.name} — ${from}`;
-  reimportBtn.disabled = _reimporting;
+  reimportBtn.disabled = importBusy();
   reimportBar.hidden = false;
 }
 
 reimportBtn.addEventListener('click', () => {
-  if (!_selSource || _reimporting) return;
+  if (!_selSource || importBusy()) return;
   // code.js answers with { type:'reimport', meta (with stored HTML), ... }.
   parent.postMessage({ pluginMessage: { type: 'reimport-request', nodeId: _selSource.nodeId } }, '*');
 });
@@ -6551,10 +6579,22 @@ reimportBtn.addEventListener('click', () => {
  * msg: { meta, nodeId, nodeType, name, auto } from code.js.
  * auto = launched from the relaunch button → close the plugin on success.
  */
+function importBusy() { return parsing || _bulkRunning || !!_protoBatch || _reimporting; }
+
 async function reimportFromSource(msg) {
-  if (_reimporting) return;
+  if (importBusy()) {
+    setProgress('error', 'Aguarde a importação em andamento terminar para re-importar.');
+    return;
+  }
   const meta = msg.meta || {};
   const isUrl = meta.kind === 'url' && meta.url;
+  if (meta.kind === 'capture') {
+    const text = 'Este frame veio de uma captura da extensão (o estado da página na hora). '
+      + 'Para atualizar, capture a página de novo com a extensão e cole no plugin.';
+    setProgress('error', 'Re-importar: capture de novo pela extensão.');
+    previewEl.innerHTML = `<span class="preview-empty" style="color:var(--re)">${escHtml(text)}</span>`;
+    return;
+  }
   if (!isUrl && !meta.html) {
     const text = 'Este frame veio de HTML colado grande demais para ser guardado no arquivo. '
       + 'Para re-importar, carregue ou cole o HTML original e importe de novo.';
@@ -6636,6 +6676,7 @@ function requestFontCheck(nodes) {
       }
     }
     (n.children || []).forEach(walk);
+    if (n.hover && n.hover.ir) walk(n.hover.ir);
   })({ children: nodes });
   parent.postMessage({ pluginMessage: { type: 'check-fonts', families: Array.from(families), stacks } }, '*');
 }
@@ -6654,8 +6695,9 @@ function renderMissingFonts(missing, families) {
     name.title = m.family + ' não está instalada no Figma';
     const sel = document.createElement('select');
     sel.innerHTML = optionsHtml;
+    // Only a choice the user makes is saved; the automatic suggestion is
+    // recomputed on each import (so installing the font later just works).
     sel.value = FONT_MAP[m.family] || m.suggestion;
-    FONT_MAP[m.family] = sel.value;
     sel.addEventListener('change', () => { FONT_MAP[m.family] = sel.value; saveSettings(); });
     row.append(name, document.createTextNode('→'), sel);
     fontsBox.appendChild(row);

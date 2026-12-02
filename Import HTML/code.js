@@ -405,6 +405,8 @@ function resolveFontName(family, weight, fontStyle, stack) {
   var requested = names[0] || 'Inter';
   var chosen = null;
 
+  // 0. the requested font is installed now: it wins over an old mapping
+  chosen = availableFamily(requested);
   // 1. explicit user mapping for any family in the stack (first wins)
   for (var i = 0; i < names.length && !chosen; i++) {
     var mapped = _fontMap[names[i].toLowerCase()];
@@ -1738,6 +1740,8 @@ function buildImg(ir) {
     var scaleMode = ir.scaleMode || 'FILL';
     r.fills = [{ type: 'IMAGE', imageHash: _imageMapSession[ir._imageRef], scaleMode: scaleMode }];
     r.name  = label;
+    if (ir.borderRadius) applyBorderRadius(r, ir.borderRadius);
+    return r;
   } else if (ir.imageBytes && ir.imageBytes.length) {
     try {
       var img       = figma.createImage(ir.imageBytes);
@@ -2095,9 +2099,10 @@ async function applyTokens(roots, cssTokens, extra) {
     for (var nr = 0; nr < nodesOfRoot.length; nr++) if (dark) isDarkNode[nodesOfRoot[nr].id] = true;
     all = all.concat(nodesOfRoot);
   }
-  // Instance sublayers inherit from their main component; touching them
-  // would only create redundant overrides.
-  all = all.filter(function (n) { return n.type === 'INSTANCE' || !isInsideInstanceOrComponent(n); });
+  // Instances (and their sublayers) inherit from their main component:
+  // binding there would create overrides, and overrides survive variant
+  // swaps, which would cancel the color change of hover variants.
+  all = all.filter(function (n) { return n.type !== 'INSTANCE' && !isInsideInstanceOrComponent(n); });
   var hasDarkRoots = Object.keys(isDarkNode).length > 0;
   var hasLightRoots = roots.some(function (rt) { return themeOf[rt.id] !== 'dark'; });
 
@@ -2177,13 +2182,19 @@ async function applyTokens(roots, cssTokens, extra) {
     if (!targetColl) {
       targetColl = collections.filter(function (c) { return c.name === 'HTML Import'; })[0]
         || figma.variables.createVariableCollection('HTML Import');
+      var collVarByName = {};
+      localVars.forEach(function (lv2) { if (lv2.variableCollectionId === targetColl.id) collVarByName[lv2.name] = lv2; });
     }
     var base = cssByKey[key] ? cssByKey[key] : 'color/' + colorFamily(usage[key].color) + '/' + key;
     var name = base, dup = 2;
-    while (usedNames[name]) name = base + '-' + (dup++);
+    // Outside a re-import, never repaint another import's variable that
+    // happens to share the token name: use a suffix instead.
+    while (usedNames[name] || (!extra.reimport && collVarByName[name])) name = base + '-' + (dup++);
     usedNames[name] = true;
     try {
-      var nv = figma.variables.createVariable(name, targetColl, 'COLOR');
+      // Re-import after a token changed value (--primary blue → red): the
+      // variable keeps its name and identity, only the value is updated.
+      var nv = collVarByName[name] || figma.variables.createVariable(name, targetColl, 'COLOR');
       var c = usage[key].color;
       nv.setValueForMode(targetColl.defaultModeId, { r: c.r, g: c.g, b: c.b, a: 1 });
       try { nv.scopes = ['ALL_FILLS', 'STROKE_COLOR', 'EFFECT_COLOR']; } catch (e) {}
@@ -2754,6 +2765,8 @@ function createHoverSection(target) {
   figma.currentPage.appendChild(sec);
   sec.x = Math.round(target.x + target.width + 200);
   sec.y = Math.round(target.y);
+  // Remembered on the import so a re-import can drop the old section.
+  try { target.setPluginData('easyhtml-hover-section', sec.id); } catch (e) {}
   return sec;
 }
 
@@ -2808,7 +2821,7 @@ async function makeHoverComponentSet(node, ir, section) {
     // Marcas de link de protótipo (pluginData) do subtree, para a instância.
     var protoMarks = flattenTree(node).map(function (n) {
       var m = {};
-      ['protoHref', 'protoAnchor', 'anchorId'].forEach(function (k) {
+      ['protoHref', 'protoAnchor', 'anchorId', IMG_SOURCE_KEY].forEach(function (k) {
         try { var v = n.getPluginData(k); if (v) m[k] = v; } catch (e) {}
       });
       return m;
@@ -3012,7 +3025,7 @@ function protoTagNode(ir, node) {
  * original subtree onto the matching instance layers.
  */
 function protoCarryOver(srcList, dstList) {
-  var keys = ['protoHref', 'protoAnchor', 'anchorId'];
+  var keys = ['protoHref', 'protoAnchor', 'anchorId', IMG_SOURCE_KEY];
   for (var i = 0; i < srcList.length && i < dstList.length; i++) {
     for (var k = 0; k < keys.length; k++) {
       try {
@@ -3176,8 +3189,11 @@ async function applyPrototypeLinks(created, opts) {
     for (var wi = 0; wi < waiting.length; wi++) {
       var wn = waiting[wi];
       if (seen[wn.id]) continue;
-      var wvp = wn.getPluginData('protoVp');
-      if (!wvp) { var wr = protoRootOf(wn); wvp = wr ? wr.getPluginData('viewport') : 'desktop'; }
+      // Layers of hover main components (outside any imported page) would
+      // pass a wrong destination on to every instance: skip them.
+      var wr = protoRootOf(wn);
+      if (!wr) continue;
+      var wvp = wn.getPluginData('protoVp') || wr.getPluginData('viewport') || 'desktop';
       var target = newKeys[protoKey(wn.getPluginData('protoHref'), wvp)];
       if (!target || protoRootOf(wn) === target) continue;
       // Only links still waiting: no reaction yet, or their old destination is gone.
@@ -3330,17 +3346,36 @@ async function replaceOldNode(target, oldId) {
   parent.insertChild(Math.max(0, idx), target);
   target.x = x;
   target.y = y;
+  var oldHover = '';
+  try { oldHover = old.getPluginData('easyhtml-hover-section'); } catch (e) {}
   old.remove();
+  if (oldHover) {
+    try { var hs = await figma.getNodeByIdAsync(oldHover); if (hs && !hs.removed) hs.remove(); } catch (e) {}
+  }
   return true;
 }
 
-figma.ui.onmessage = async function (msg) {
+// Import messages are handled strictly one after another: a second import
+// (re-import, bulk page, MCP job) must not replace _session while an earlier
+// import-end is still awaiting fonts or images.
+var _importQueue = Promise.resolve();
+figma.ui.onmessage = function (msg) {
+  if (msg && typeof msg.type === 'string' && /^import-/.test(msg.type)) {
+    _importQueue = _importQueue.then(function () { return handleUiMessage(msg); })
+      .catch(function (e) { console.error('[easyHTML] import message failed:', e); });
+    return _importQueue;
+  }
+  return handleUiMessage(msg);
+};
+
+async function handleUiMessage(msg) {
 
   if (msg.type === 'import-start') {
     _session = { chunks: [], receivedImages: 0, options: {} };
     _imageMapSession = {};
     _sigNodes = {};
     _hoverQueue = [];
+    _stickQueue = [];
     return;
   }
 
@@ -3434,6 +3469,7 @@ figma.ui.onmessage = async function (msg) {
     let roots;
     try {
       roots = JSON.parse(_session.chunks.join(''));
+      _session.chunks = null; // the IR can be tens of MB: free it now
     } catch(e) {
       figma.notify('Failed to parse JSON chunks');
       figma.ui.postMessage({ type: 'error', text: 'Falha ao ler os dados da importação.' });
@@ -3520,7 +3556,10 @@ figma.ui.onmessage = async function (msg) {
 
       // ── Section wrapper + source metadata (bulk import, re-import) ─────
       var opts0 = _session.options || {};
-      if (opts0.section) {
+      if (opts0.section && target.type === 'SECTION') {
+        // Already a Section (several viewports/themes): just name it.
+        target.name = opts0.sectionName || target.name;
+      } else if (opts0.section) {
         try {
           var section = figma.createSection();
           section.name = opts0.sectionName || target.name;
@@ -3564,8 +3603,15 @@ figma.ui.onmessage = async function (msg) {
       if (opts.tokens) {
         figma.ui.postMessage({ type: 'status', text: 'Criando vari\u00e1veis e estilos\u2026', i: total, total: total });
         try {
-          var tres = await applyTokens(created.map(function (c) { return c.removed ? null : c; }).filter(Boolean), opts.cssTokens,
-            { themes: createdThemes, colorStyles: !!opts.colorStyles, libraryVars: opts.libraryVars !== false });
+          var tokRoots = created.map(function (c) { return c.removed ? null : c; }).filter(Boolean);
+          // Hover main components live in their own Section, outside the roots.
+          try {
+            var hsId = target.getPluginData('easyhtml-hover-section');
+            var hsNode = hsId ? await figma.getNodeByIdAsync(hsId) : null;
+            if (hsNode && !hsNode.removed) tokRoots.push(hsNode);
+          } catch (e) {}
+          var tres = await applyTokens(tokRoots, opts.cssTokens,
+            { themes: createdThemes, colorStyles: !!opts.colorStyles, libraryVars: opts.libraryVars !== false, reimport: !!opts.replaceNodeId });
           summary.colorStyles  = tres.colorStyles;
           summary.darkMode     = tres.darkMode;
           summary.darkModeError = tres.darkModeError;
@@ -3588,6 +3634,8 @@ figma.ui.onmessage = async function (msg) {
       if (replaced) figma.notify('Re-importado');
       summary.fontSubstitutions = _fontSubstitutions;
       figma.ui.postMessage({ type: 'done', count: created.length, summary: summary, nodeId: target.id, replaced: replaced });
+      // Free per-import state (IR references can be large).
+      _sigNodes = {}; _hoverQueue = []; _stickQueue = [];
 
     } catch (err) {
       figma.ui.postMessage({
@@ -3599,7 +3647,7 @@ figma.ui.onmessage = async function (msg) {
   }
 
   if (msg.type === 'close') figma.closePlugin();
-};
+}
 
 
 // ═══════════════════════════════════════════════════════════════════════════
