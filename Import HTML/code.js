@@ -2033,6 +2033,57 @@ function textStyleKey(seg) {
   return [seg.fontName.family, seg.fontName.style, Math.round(seg.fontSize * 100) / 100, lh, ls, seg.textCase || 'ORIGINAL'].join('|');
 }
 
+/**
+ * Looks for COLOR variables in the team libraries enabled in this file whose
+ * resolved value matches one of `wanted` (colorKey → true). Imports only the
+ * variables it needs to read; semantic tokens (alias values) win over
+ * primitives with the same color. Needs the "teamlibrary" permission.
+ * @returns {Promise<Object<string, Variable>>} colorKey → imported variable
+ */
+async function findLibraryColorVariables(wanted) {
+  if (!figma.teamLibrary || !figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync) return {};
+  var libColls = await figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync();
+  var out = {}, outIsAlias = {};
+  var budget = 400;                       // imports are network calls: cap them
+  var collCache = {};
+  async function resolveColor(v, depth) {
+    if (!v || depth > 6) return null;
+    var coll = collCache[v.variableCollectionId];
+    if (coll === undefined) {
+      coll = await figma.variables.getVariableCollectionByIdAsync(v.variableCollectionId);
+      collCache[v.variableCollectionId] = coll;
+    }
+    var modeId = coll ? coll.defaultModeId : Object.keys(v.valuesByMode)[0];
+    var val = v.valuesByMode[modeId];
+    if (val === undefined) val = v.valuesByMode[Object.keys(v.valuesByMode)[0]];
+    if (val && val.type === 'VARIABLE_ALIAS') {
+      var target = await figma.variables.getVariableByIdAsync(val.id);
+      return resolveColor(target, depth + 1);
+    }
+    return (val && typeof val === 'object' && 'r' in val) ? val : null;
+  }
+  for (var ci = 0; ci < libColls.length && budget > 0; ci++) {
+    var libVars;
+    try { libVars = await figma.teamLibrary.getVariablesInLibraryCollectionAsync(libColls[ci].key); }
+    catch (e) { continue; }
+    for (var vi = 0; vi < libVars.length && budget > 0; vi++) {
+      if (libVars[vi].resolvedType !== 'COLOR') continue;
+      budget--;
+      var v;
+      try { v = await figma.variables.importVariableByKeyAsync(libVars[vi].key); } catch (e) { continue; }
+      var raw = v.valuesByMode[Object.keys(v.valuesByMode)[0]];
+      var isAlias = !!(raw && raw.type === 'VARIABLE_ALIAS');
+      var col;
+      try { col = await resolveColor(v, 0); } catch (e) { col = null; }
+      if (!col || (col.a !== undefined && col.a < 0.99)) continue;
+      var k = colorKey(col);
+      if (!wanted[k]) continue;
+      if (!out[k] || (isAlias && !outIsAlias[k])) { out[k] = v; outIsAlias[k] = isAlias; }
+    }
+  }
+  return out;
+}
+
 async function applyTokens(roots, cssTokens, extra) {
   extra = extra || {};
   var themeOf = extra.themes || {};          // root id → 'dark' | 'light' | 'auto'
@@ -2101,14 +2152,26 @@ async function applyTokens(roots, cssTokens, extra) {
   }
 
   var keys = Object.keys(usage);
+  // Library variables (published + enabled in this file) for colors that have
+  // no local match yet. Local variables keep priority.
+  var libByKey = {};
+  if (extra && extra.libraryVars) {
+    var wanted = {};
+    for (var wk = 0; wk < keys.length; wk++) if (!existingByKey[keys[wk]]) wanted[keys[wk]] = true;
+    if (Object.keys(wanted).length) {
+      try { libByKey = await findLibraryColorVariables(wanted); }
+      catch (e) { console.warn('[easyHTML] library variables unavailable:', e); }
+    }
+  }
   var varByKey = {};
-  var created = { variables: 0, textStyles: 0, effectStyles: 0, colorStyles: 0, reused: 0, darkMode: false };
+  var created = { variables: 0, textStyles: 0, effectStyles: 0, colorStyles: 0, reused: 0, libraryVars: 0, darkMode: false };
   var targetColl = null;
   var usedNames = {};
   var namedVars = {};      // token name → variable created for it
   for (var ki = 0; ki < keys.length; ki++) {
     var key = keys[ki];
     if (existingByKey[key]) { varByKey[key] = existingByKey[key]; created.reused++; continue; }
+    if (libByKey[key]) { varByKey[key] = libByKey[key]; created.libraryVars++; continue; }
     // Unnamed colors used once are usually incidental — keep them raw.
     if (!cssByKey[key] && usage[key].count < 2) continue;
     if (!targetColl) {
@@ -3502,7 +3565,7 @@ figma.ui.onmessage = async function (msg) {
         figma.ui.postMessage({ type: 'status', text: 'Criando vari\u00e1veis e estilos\u2026', i: total, total: total });
         try {
           var tres = await applyTokens(created.map(function (c) { return c.removed ? null : c; }).filter(Boolean), opts.cssTokens,
-            { themes: createdThemes, colorStyles: !!opts.colorStyles });
+            { themes: createdThemes, colorStyles: !!opts.colorStyles, libraryVars: opts.libraryVars !== false });
           summary.colorStyles  = tres.colorStyles;
           summary.darkMode     = tres.darkMode;
           summary.darkModeError = tres.darkModeError;
@@ -3510,6 +3573,7 @@ figma.ui.onmessage = async function (msg) {
           summary.textStyles   = tres.textStyles;
           summary.effectStyles = tres.effectStyles;
           summary.reused       = tres.reused;
+          summary.libraryVars  = tres.libraryVars;
         } catch (e) { console.warn('[easyHTML] tokens pass failed:', e); }
       }
 

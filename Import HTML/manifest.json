@@ -9,8 +9,15 @@
   ],
   "documentAccess": "dynamic-page",
   "relaunchButtons": [
-    { "command": "reimport", "name": "Re-importar" },
-    { "command": "enhance", "name": "Melhorar importação", "multipleSelection": true }
+    {
+      "command": "reimport",
+      "name": "Re-importar"
+    },
+    {
+      "command": "enhance",
+      "name": "Melhorar importação",
+      "multipleSelection": true
+    }
   ],
   "networkAccess": {
     "allowedDomains": [
@@ -27,5 +34,8 @@
       "optional": true
     }
   ],
-  "parameterOnly": false
+  "parameterOnly": false,
+  "permissions": [
+    "teamlibrary"
+  ]
 }

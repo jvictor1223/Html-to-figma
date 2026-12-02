@@ -774,6 +774,11 @@ textarea::placeholder { color: var(--text-tertiary); }
       Also create color styles
     </div>
     <div class="modal-option-row">
+      <div class="toggle-switch on" id="tog-libvars"></div>
+      Usar variáveis das bibliotecas
+    </div>
+    <div class="modal-hint">Cores iguais a uma variável de uma biblioteca habilitada no arquivo (Assets → Libraries) usam essa variável em vez de criar uma nova. Tokens semânticos têm preferência sobre os primitivos.</div>
+    <div class="modal-option-row">
       <div class="toggle-switch on" id="tog-components"></div>
       Components for repeated elements
     </div>
@@ -1090,6 +1095,7 @@ let OPT_HOVER      = true;
 let OPT_PROTO      = true;  // "Prototype links" (SECTION 18b / 23)
 let CORS_PROXY     = '';
 let OPT_COLOR_STYLES = false;
+let OPT_LIB_VARS     = true;   // match colors against enabled library variables
 /** 'auto' (as the browser renders) | 'light' | 'dark' | 'both' */
 let OPT_THEME      = 'auto';
 let CURRENT_THEME_PASS = 'auto';
@@ -5059,6 +5065,7 @@ function sendChunkedImport(nodes, extra) {
     replaceNodeId: extra.replaceNodeId || null,
     fontMap:    FONT_MAP,
     colorStyles: OPT_COLOR_STYLES,
+    libraryVars: OPT_LIB_VARS,
   } } }, '*');
 
   const jsonStr = JSON.stringify(nodes);
@@ -5966,6 +5973,7 @@ window.onmessage = (event) => {
     if (sm.hoverSets)    extras.push(`${sm.hoverSets} componente(s) de hover`);
     if (sm.variables)    extras.push(`${sm.variables} variável(is) de cor`);
     if (sm.reused)       extras.push(`${sm.reused} variável(is) reaproveitada(s)`);
+    if (sm.libraryVars)  extras.push(`${sm.libraryVars} variável(is) de biblioteca`);
     if (sm.textStyles)   extras.push(`${sm.textStyles} estilo(s) de texto`);
     if (sm.effectStyles) extras.push(`${sm.effectStyles} estilo(s) de efeito`);
     if (sm.colorStyles)  extras.push(`${sm.colorStyles} estilo(s) de cor`);
@@ -6094,7 +6102,7 @@ function currentSnapshot() {
   return {
     hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS, hover: OPT_HOVER, protoLinks: OPT_PROTO,
     names: OPT_NAMES, viewports: Array.from(SELECTED_VPS), pixelPerfect: PIXEL_PERFECT,
-    colorStyles: OPT_COLOR_STYLES, theme: OPT_THEME, fontMap: FONT_MAP,
+    colorStyles: OPT_COLOR_STYLES, libraryVars: OPT_LIB_VARS, theme: OPT_THEME, fontMap: FONT_MAP,
     hires: OPT_HIRES,
   };
 }
@@ -6127,9 +6135,12 @@ setupToggle(togHover, (isOn) => { OPT_HOVER = isOn; saveSettings(); reparseIfLoa
 
 const togColorStyles = document.getElementById('tog-colorstyles');
 setupToggle(togColorStyles, (isOn) => { OPT_COLOR_STYLES = isOn; saveSettings(); });
+const togLibVars = document.getElementById('tog-libvars');
+setupToggle(togLibVars, (isOn) => { OPT_LIB_VARS = isOn; saveSettings(); });
 
 function syncExtraOptionsUI() {
   togColorStyles.classList.toggle('on', OPT_COLOR_STYLES);
+  togLibVars.classList.toggle('on', OPT_LIB_VARS);
   document.querySelectorAll('[data-theme-pass]').forEach(c => c.classList.toggle('on', c.dataset.themePass === OPT_THEME));
 }
 document.querySelectorAll('[data-theme-pass]').forEach(chip => {
@@ -6173,6 +6184,7 @@ function applySettings(st) {
   if (st.sites) _allSettings = st;
   if (st.fontMap && typeof st.fontMap === 'object') FONT_MAP = Object.assign({}, st.fontMap);
   if (typeof st.colorStyles === 'boolean') OPT_COLOR_STYLES = st.colorStyles;
+  if (typeof st.libraryVars === 'boolean') OPT_LIB_VARS = st.libraryVars;
   if (typeof st.theme === 'string')        OPT_THEME = st.theme;
   if (typeof st.pixelPerfect === 'boolean' && st.pixelPerfect !== PIXEL_PERFECT) {
     PIXEL_PERFECT = st.pixelPerfect;
