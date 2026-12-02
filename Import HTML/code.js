@@ -459,7 +459,20 @@ async function applyScriptFallbacks(t) {
   }
 }
 
+// Per-import memo of ensureFont results and of fonts that failed to load
+// (reset with _fontSubstitutions at each import).
+var _ensureMemo = {};
+var _fontFailed = {};
+
 async function ensureFont(family, weight, fontStyle, stack) {
+  var memoKey = (family || '') + '\x01' + weight + '\x01' + (fontStyle || '') + '\x01' + (stack ? stack.join(',') : '');
+  if (_ensureMemo[memoKey]) return _ensureMemo[memoKey];
+  var res = await ensureFontUncached(family, weight, fontStyle, stack);
+  _ensureMemo[memoKey] = res;
+  return res;
+}
+
+async function ensureFontUncached(family, weight, fontStyle, stack) {
   var resolved = resolveFontName(family, weight, fontStyle, stack);
   var resolvedStyle = resolveStyle(family || 'Inter', weight, fontStyle);
 
@@ -476,11 +489,12 @@ async function ensureFont(family, weight, fontStyle, stack) {
     var sty = candidates[i][1];
     var key = fam + '\x00' + sty;
     if (_fontCache[key]) return { family: fam, style: sty };
+    if (_fontFailed[key]) continue;
     try {
       await figma.loadFontAsync({ family: fam, style: sty });
       _fontCache[key] = true;
       return { family: fam, style: sty };
-    } catch (e) { /* try next candidate */ }
+    } catch (e) { _fontFailed[key] = true; /* try next candidate */ }
   }
 
   return { family: 'Inter', style: 'Regular' };
@@ -1851,9 +1865,11 @@ function irSignature(ir) {
 
 function irNodeCount(ir) {
   if (!ir) return 0;
+  if (ir._count) return ir._count; // memoised: called for every frame
   var n = 1;
   var kids = ir.children || [];
   for (var i = 0; i < kids.length; i++) n += irNodeCount(kids[i]);
+  ir._count = n;
   return n;
 }
 
@@ -2044,8 +2060,17 @@ function textStyleKey(seg) {
  * primitives with the same color. Needs the "teamlibrary" permission.
  * @returns {Promise<Object<string, Variable>>} colorKey → imported variable
  */
+var _libColorIndex = null; // colorKey → library variable, built once per plugin run
+
 async function findLibraryColorVariables(wanted) {
   if (!figma.teamLibrary || !figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync) return {};
+  if (!_libColorIndex) _libColorIndex = await buildLibraryColorIndex();
+  var res = {};
+  Object.keys(wanted).forEach(function (k) { if (_libColorIndex[k]) res[k] = _libColorIndex[k]; });
+  return res;
+}
+
+async function buildLibraryColorIndex() {
   var libColls = await figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync();
   var out = {}, outIsAlias = {};
   var budget = 400;                       // imports are network calls: cap them
@@ -2081,7 +2106,6 @@ async function findLibraryColorVariables(wanted) {
       try { col = await resolveColor(v, 0); } catch (e) { col = null; }
       if (!col || (col.a !== undefined && col.a < 0.99)) continue;
       var k = colorKey(col);
-      if (!wanted[k]) continue;
       if (!out[k] || (isAlias && !outIsAlias[k])) { out[k] = v; outIsAlias[k] = isAlias; }
     }
   }
@@ -3495,6 +3519,8 @@ async function handleUiMessage(msg) {
       // Font resolution: what Figma has installed + the user's mapping.
       await loadAvailableFonts();
       _fontSubstitutions = {};
+      _ensureMemo = {};
+      _fontFailed = {};
       _fontMap = {};
       var fm = (_session.options && _session.options.fontMap) || {};
       Object.keys(fm).forEach(function (k) { if (fm[k]) _fontMap[k.toLowerCase()] = fm[k]; });

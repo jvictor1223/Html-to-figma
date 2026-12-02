@@ -3122,6 +3122,104 @@ const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'HEAD', 'NOSCRIPT'
 const TABLE_TAGS = new Set(['TABLE', 'TR', 'TD', 'TH', 'TBODY', 'THEAD', 'TFOOT']);
 
 /**
+ * True when `el` contains a <slot>. Computed once per document (all slot
+ * ancestors), instead of a querySelector over every subtree, which made the
+ * walk quadratic on deep pages.
+ */
+const _slotAncestors = new WeakMap();
+function hasSlotDescendant(el) {
+  const doc = el.getRootNode ? el.getRootNode() : el.ownerDocument; // document or shadow root
+  if (!doc || !doc.querySelectorAll) return false;
+  let set = _slotAncestors.get(doc);
+  if (!set) {
+    set = new WeakSet();
+    for (const slot of doc.querySelectorAll('slot')) {
+      for (let p = slot.parentElement; p && !set.has(p); p = p.parentElement) set.add(p);
+    }
+    _slotAncestors.set(doc, set);
+  }
+  return set.has(el);
+}
+
+/**
+ * outerHTML of an inline <svg> with its external references made local:
+ * <use href="#icon"> pointing to a sprite elsewhere in the page is expanded
+ * (a <symbol> becomes a nested <svg> with its viewBox), and url(#id)
+ * targets (gradients, clip paths, masks, filters) defined outside the svg
+ * are copied into a local <defs>. Without this, Figma draws sprite icons
+ * (GitHub, Stripe, most icon systems) as empty frames.
+ */
+function svgSelfContainedMarkup(svgEl) {
+  const root = svgEl.getRootNode ? svgEl.getRootNode() : svgEl.ownerDocument;
+  const byId = (id) => {
+    try { return (root && root.getElementById ? root.getElementById(id) : null) || svgEl.ownerDocument.getElementById(id); }
+    catch (e) { return null; }
+  };
+  if (!svgEl.querySelector('use') && !/url\(\s*['"]?#/.test(svgEl.outerHTML)) return svgEl.outerHTML;
+  const clone = svgEl.cloneNode(true);
+  const NS = 'http://www.w3.org/2000/svg';
+  // 1. Expand <use> (a few rounds: symbols may <use> other symbols).
+  for (let round = 0; round < 4; round++) {
+    const uses = Array.from(clone.querySelectorAll('use'));
+    if (!uses.length) break;
+    let changed = false;
+    for (const u of uses) {
+      const href = u.getAttribute('href') || u.getAttribute('xlink:href') || '';
+      if (!href.startsWith('#')) continue;
+      const target = clone.querySelector('[id="' + href.slice(1).replace(/"/g, '') + '"]') || byId(href.slice(1));
+      if (!target || target === u || target.contains(u)) continue;
+      const x = u.getAttribute('x') || '0', y = u.getAttribute('y') || '0';
+      let repl;
+      if (target.tagName.toLowerCase() === 'symbol' || target.tagName.toLowerCase() === 'svg') {
+        repl = document.createElementNS(NS, 'svg');
+        const vb = target.getAttribute('viewBox');
+        if (vb) repl.setAttribute('viewBox', vb);
+        const par = target.getAttribute('preserveAspectRatio');
+        if (par) repl.setAttribute('preserveAspectRatio', par);
+        repl.setAttribute('x', x); repl.setAttribute('y', y);
+        repl.setAttribute('width', u.getAttribute('width') || target.getAttribute('width') || '100%');
+        repl.setAttribute('height', u.getAttribute('height') || target.getAttribute('height') || '100%');
+        for (const c of Array.from(target.childNodes)) repl.appendChild(c.cloneNode(true));
+      } else {
+        repl = document.createElementNS(NS, 'g');
+        if (x !== '0' || y !== '0') repl.setAttribute('transform', `translate(${x},${y})`);
+        const c = target.cloneNode(true); c.removeAttribute('id');
+        repl.appendChild(c);
+      }
+      // Presentation attributes on <use> (fill, stroke, class, style) apply to the copy.
+      for (const a of Array.from(u.attributes)) {
+        if (/^(href|xlink:href|x|y|width|height)$/.test(a.name)) continue;
+        if (!repl.hasAttribute(a.name)) repl.setAttribute(a.name, a.value);
+      }
+      if (!repl.hasAttribute('fill')) { const f = _GCS(u).fill; if (f && f !== 'none') repl.setAttribute('fill', f); }
+      u.replaceWith(repl);
+      changed = true;
+    }
+    if (!changed) break;
+  }
+  // 2. url(#id) references defined outside this svg → local <defs>.
+  const missing = new Set();
+  const scan = (txt) => { (txt.match(/url\(\s*['"]?#([^'")\s]+)/g) || []).forEach(m => missing.add(m.replace(/^url\(\s*['"]?#/, ''))); };
+  scan(clone.outerHTML);
+  let defs = null;
+  for (let round = 0; round < 3 && missing.size; round++) {
+    const ids = Array.from(missing); missing.clear();
+    for (const id of ids) {
+      if (clone.querySelector('[id="' + id.replace(/"/g, '') + '"]')) continue;
+      const t = byId(id);
+      if (!t) continue;
+      if (!defs) { defs = document.createElementNS(NS, 'defs'); clone.insertBefore(defs, clone.firstChild); }
+      const c = t.cloneNode(true);
+      defs.appendChild(c);
+      scan(c.outerHTML);
+      const h = c.getAttribute('href') || c.getAttribute('xlink:href'); // gradient inheritance
+      if (h && h.startsWith('#')) missing.add(h.slice(1));
+    }
+  }
+  return clone.outerHTML;
+}
+
+/**
  * Walks a single DOM element and returns its IR representation.
  * Returns null when the element is invisible, zero-size, or in SKIP_TAGS.
  * @param {Element} el
@@ -3224,16 +3322,16 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
   }
 
   // Shadow hosts / elements with <slot>: the light-DOM text is not what renders.
-  const hasShadowContent = !!el.shadowRoot || !!el.querySelector('slot');
+  const hasShadowContent = !!el.shadowRoot || hasSlotDescendant(el);
 
   // ── SVG ───────────────────────────────────────────────────────────────────
-  if (el.tagName === 'SVG') {
+  if (el.localName === 'svg' && el.namespaceURI === 'http://www.w3.org/2000/svg') {
     // figma.createNodeFromSvg() parses as XML and requires xmlns on the root
     // to resolve SVG-namespaced elements (filter, use, mask). Browsers are
     // inconsistent about auto-adding xmlns to outerHTML — Chrome does, Safari
     // may not. Inject if missing (regex matches xmlns on the opening <svg>
     // allowing whitespace, attributes before it, and any case).
-    let svgMarkup = el.outerHTML;
+    let svgMarkup = svgSelfContainedMarkup(el);
 
     // Resolve `currentColor` before extracting outerHTML.
     // Figma's SVG parser treats `currentColor` as black; the browser inherits
