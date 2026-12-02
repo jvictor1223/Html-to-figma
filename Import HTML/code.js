@@ -171,6 +171,33 @@ function safeResize(node, w, h) {
   try { node.resize(rw, rh); } catch (e) { /* unresizable node — skip */ }
 }
 
+/** Clamps to [0, 1]; Figma rejects colors, opacities and stop positions outside it. */
+function unit01(n, fallback) {
+  return Math.max(0, Math.min(1, safeNumber(n, fallback)));
+}
+
+/** Figma's layoutGrow only takes integers ("Expected int"): flex-grow .5 → 1. */
+function growValue(g) {
+  var n = safeNumber(g, 0);
+  return n > 0 ? Math.max(1, Math.round(n)) : 0;
+}
+
+/**
+ * node.fills = fills, without losing every layer to one bad paint: Figma
+ * validates the whole array and rejects it all when a single paint is invalid
+ * (background colour and images included). On rejection, the paints that
+ * Figma accepts on their own are kept.
+ */
+function setFillsSafe(node, fills) {
+  try { node.fills = fills; return true; } catch (e) {}
+  var ok = [];
+  for (var i = 0; i < fills.length; i++) {
+    try { node.fills = ok.concat([fills[i]]); ok.push(fills[i]); } catch (e2) {}
+  }
+  try { node.fills = ok; } catch (e3) {}
+  return false;
+}
+
 /** Safe horizontal sizing — wraps try/catch (Figma throws on non-layout nodes). */
 function setSizingH(node, value) {
   try { node.layoutSizingHorizontal = value; } catch (e) {}
@@ -201,11 +228,11 @@ function toPaint(c) {
   return {
     type: 'SOLID',
     color: {
-      r: safeNumber(c.r, 0),
-      g: safeNumber(c.g, 0),
-      b: safeNumber(c.b, 0),
+      r: unit01(c.r, 0),
+      g: unit01(c.g, 0),
+      b: unit01(c.b, 0),
     },
-    opacity: (c.a !== undefined) ? safeNumber(c.a, 1) : 1,
+    opacity: (c.a !== undefined) ? unit01(c.a, 1) : 1,
   };
 }
 
@@ -314,6 +341,18 @@ var GENERIC_FAMILIES = {
   'emoji':              ['Noto Color Emoji', 'Apple Color Emoji'],
 };
 
+/**
+ * Common system fonts that Figma usually lacks (no local font helper) →
+ * the generic family they stand for, so "Times New Roman" (the browser's
+ * default when a page sets no font) stays a serif instead of becoming Inter.
+ */
+var SYSTEM_FONT_GENERIC = {
+  'times new roman': 'serif', 'times': 'serif', 'georgia': 'serif', 'cambria': 'serif', 'garamond': 'serif',
+  'courier new': 'monospace', 'courier': 'monospace', 'consolas': 'monospace', 'menlo': 'monospace',
+  'monaco': 'monospace', 'sf mono': 'monospace', 'lucida console': 'monospace',
+  'comic sans ms': 'cursive', 'impact': 'fantasy',
+};
+
 /** Scripts Inter and most Latin fonts don't cover → Noto family per script. */
 var SCRIPT_FONTS = [
   { re: /[぀-ヿㇰ-ㇿ]/, fonts: ['Noto Sans JP'] },
@@ -416,6 +455,11 @@ function resolveFontName(family, weight, fontStyle, stack) {
   for (var j = 0; j < names.length && !chosen; j++) {
     chosen = availableFamily(names[j]);
     if (!chosen && GENERIC_FAMILIES[names[j].toLowerCase()]) chosen = firstAvailable(GENERIC_FAMILIES[names[j].toLowerCase()]);
+  }
+  // 3b. a known system font that is missing → its generic family
+  for (var g = 0; g < names.length && !chosen && _availFonts && Object.keys(_availFonts).length; g++) {
+    var gen = SYSTEM_FONT_GENERIC[names[g].toLowerCase()];
+    if (gen) chosen = firstAvailable(GENERIC_FAMILIES[gen]);
   }
   // Old behaviour when the font list is unavailable: trust the first name.
   if (!chosen && (!_availFonts || !Object.keys(_availFonts).length)) chosen = requested;
@@ -659,10 +703,10 @@ function shadowToEffect(shadow) {
   return {
     type:   shadow.type === 'INNER_SHADOW' ? 'INNER_SHADOW' : 'DROP_SHADOW',
     color: {
-      r: safeNumber(shadow.color.r, 0),
-      g: safeNumber(shadow.color.g, 0),
-      b: safeNumber(shadow.color.b, 0),
-      a: safeNumber(shadow.color.a, 1),
+      r: unit01(shadow.color.r, 0),
+      g: unit01(shadow.color.g, 0),
+      b: unit01(shadow.color.b, 0),
+      a: unit01(shadow.color.a, 1),
     },
     offset:    { x: safeNumber(shadow.x, 0), y: safeNumber(shadow.y, 0) },
     radius:    Math.max(0, safeNumber(shadow.blur,   0)),
@@ -770,15 +814,22 @@ function gradientToFill(gradient) {
   var validStops = gradient.stops.filter(function (s) { return s && s.color; });
   if (validStops.length < 2) return null;
 
-  var stops = validStops.map(function (stop) {
+  // Figma rejects stop positions outside [0, 1] (CSS allows "red -20%",
+  // "blue 150%") and with them the node's whole fills array. Clamping keeps
+  // the colours at the edges, which is what the visible part shows.
+  var lastPos = 0;
+  var stops = validStops.map(function (stop, i) {
     var c = stop.color;
+    var pos = unit01(stop.position, validStops.length > 1 ? i / (validStops.length - 1) : 0);
+    if (pos < lastPos) pos = lastPos;  // CSS clamps a stop to the previous one
+    lastPos = pos;
     return {
-      position: safeNumber(stop.position, 0),
+      position: pos,
       color: {
-        r: safeNumber(c.r, 0),
-        g: safeNumber(c.g, 0),
-        b: safeNumber(c.b, 0),
-        a: safeNumber(c.a, 1),
+        r: unit01(c.r, 0),
+        g: unit01(c.g, 0),
+        b: unit01(c.b, 0),
+        a: unit01(c.a, 1),
       },
     };
   });
@@ -896,7 +947,7 @@ function applyFills(node, styles) {
     }
   }
 
-  try { node.fills = fills; } catch (e) {}
+  setFillsSafe(node, fills);
   if (imgSources.length) tagImageSource(node, imgSources, scaleMode);
 }
 
@@ -1041,7 +1092,7 @@ function applyFlexChildSizing(childNode, childIR, parentLayout, parentNode, pare
       if (!parentIsHug(parentNode, 'V')) setSizingV(childNode, 'FILL');
       else                               setSizingV(childNode, 'FIXED');
     }
-    try { childNode.layoutGrow = fl.flexGrow; } catch (e) {}
+    try { childNode.layoutGrow = growValue(fl.flexGrow); } catch (e) {}
   } else {
     if (isFlexFrame) {
       // Default: HUG to content. Exception: when the child's DOM rect has
@@ -1125,7 +1176,7 @@ function applyTextChildSizing(childNode, childIR, fl, isRow, parentNode, crossSh
       if (!parentIsHug(parentNode, 'V')) setSizingV(childNode, 'FILL');
       else                               setSizingV(childNode, 'FIXED');
     }
-    try { childNode.layoutGrow = fl.flexGrow; } catch (e) {}
+    try { childNode.layoutGrow = growValue(fl.flexGrow); } catch (e) {}
   } else {
     try { childNode.layoutGrow = 0; } catch (e) {}
   }
@@ -1500,7 +1551,9 @@ function configureFlexFrameSizing(f, ir, layout) {
   if (wSem === 'auto') {
     setSizingH(f, isWrapRow ? 'FIXED' : 'HUG');
   } else if (wSem === 'fill') {
-    setSizingH(f, isWrapRow ? 'FIXED' : 'FILL');
+    // FILL needs an auto-layout parent, and this frame is not attached yet
+    // (Figma rejects it); applyFlexChildSizing sets FILL after appendChild.
+    setSizingH(f, (isWrapRow || !f.parent) ? 'FIXED' : 'FILL');
   } else {
     setSizingH(f, 'FIXED');
   }
@@ -2079,7 +2132,11 @@ function colorFamily(c) {
 }
 
 function cssTokenToVarName(name) {
-  return name.replace(/^--/, '').replace(/[-_]+/g, '-').replace(/^color-|^clr-/, '');
+  var n = name.replace(/^--/, '').replace(/[-_]+/g, '-').replace(/^color-|^clr-/, '');
+  // Figma refuses ".", "{", "}" and "$" ("invalid variable name"), empty
+  // names and empty groups ("//", leading/trailing "/").
+  n = n.replace(/[.{}$]+/g, '-').replace(/\/{2,}/g, '/').replace(/^[\/-]+|[\/-]+$/g, '').trim();
+  return n || 'color';
 }
 
 function sizeBucket(size) {
