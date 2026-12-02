@@ -779,6 +779,11 @@ textarea::placeholder { color: var(--text-tertiary); }
     </div>
     <div class="modal-hint">Cores iguais a uma variável de uma biblioteca habilitada no arquivo (Assets → Libraries) usam essa variável em vez de criar uma nova. Tokens semânticos têm preferência sobre os primitivos.</div>
     <div class="modal-option-row">
+      <div class="toggle-switch on" id="tog-clean"></div>
+      Remover banners de cookies, chats e pop-ups
+    </div>
+    <div class="modal-hint">Esconde avisos de cookies/consentimento, widgets de chat (Intercom, HubSpot, Zendesk…) e pop-ups fixos que cobrem a página, para o frame sair limpo.</div>
+    <div class="modal-option-row">
       <div class="toggle-switch on" id="tog-components"></div>
       Components for repeated elements
     </div>
@@ -1106,6 +1111,7 @@ let OPT_PROTO      = true;  // "Prototype links" (SECTION 18b / 23)
 let CORS_PROXY     = '';
 let OPT_COLOR_STYLES = false;
 let OPT_LIB_VARS     = true;   // match colors against enabled library variables
+let OPT_CLEAN        = true;   // hide cookie banners, chat widgets and blocking pop-ups
 /** 'auto' (as the browser renders) | 'light' | 'dark' | 'both' */
 let OPT_THEME      = 'auto';
 let CURRENT_THEME_PASS = 'auto';
@@ -4281,6 +4287,65 @@ async function waitForFonts(iDoc) {
 }
 
 /**
+ * Hides what nobody wants in a design file: cookie/consent banners, chat
+ * launchers and pop-ups that block the page. Conservative: a "cookie" or
+ * "consent" class only counts on a fixed/sticky element (a recipe card named
+ * "cookie" stays), vendor containers are matched by their known ids, and a
+ * generic overlay must be fixed, cover 60%+ of the viewport and sit on top.
+ * @returns {number} elements hidden
+ */
+function hidePageClutter(doc, win, vp) {
+  if (!doc || !doc.body) return 0;
+  const VENDORS = [
+    '#onetrust-consent-sdk', '#onetrust-banner-sdk', '#CybotCookiebotDialog', '#cookiebanner', '.cc-window', '.cc-banner',
+    '#didomi-host', '#usercentrics-root', '.qc-cmp2-container', '#truste-consent-track', '#cmpbox', '#cmpbox2',
+    '#iubenda-cs-banner', '.osano-cm-window', '#termly-code-snippet-support', '#lgpd-cookie', '.adopt-c-container',
+    '#intercom-container', '.intercom-lightweight-app', '#intercom-frame', '#hubspot-messages-iframe-container',
+    '#drift-widget-container', '#drift-frame-controller', '.crisp-client', 'iframe#launcher', '#webWidget',
+    '#tawkchat-container', '[id^="tidio"]', '#fc_frame', '#chat-widget-container', '.zsiq_floatmain', '#zsiq_float',
+    '[id^="jivo"]', '#blip-chat-container', '#octadesk-octachat-appBar',
+  ];
+  const hide = new Set();
+  for (const sel of VENDORS) { try { doc.querySelectorAll(sel).forEach(el => hide.add(el)); } catch (e) {} }
+  const isFixed = (el) => {
+    for (let p = el, i = 0; p && p !== doc.body && i < 4; p = p.parentElement, i++) {
+      const pos = win.getComputedStyle(p).position;
+      if (pos === 'fixed' || pos === 'sticky') return true;
+    }
+    return false;
+  };
+  doc.querySelectorAll('[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [aria-label*="cookie" i], [id*="gdpr" i], [class*="gdpr" i], [class*="lgpd" i]')
+    .forEach(el => { if (isFixed(el)) hide.add(el); });
+  const area = vp.width * vp.height;
+  for (const el of doc.body.querySelectorAll('*')) {
+    const cs = win.getComputedStyle(el);
+    if (cs.position !== 'fixed') continue;
+    const z = parseInt(cs.zIndex, 10);
+    if (!(z >= 100)) continue;
+    const r = el.getBoundingClientRect();
+    const w = Math.max(0, Math.min(r.right, vp.width) - Math.max(r.left, 0));
+    const h = Math.max(0, Math.min(r.bottom, vp.height) - Math.max(r.top, 0));
+    if (w * h >= area * 0.6) hide.add(el);
+  }
+  // Keep only outermost elements.
+  let n = 0;
+  for (const el of hide) {
+    let covered = false;
+    for (let p = el.parentElement; p; p = p.parentElement) if (hide.has(p)) { covered = true; break; }
+    if (covered) continue;
+    el.style.setProperty('display', 'none', 'important');
+    n++;
+  }
+  if (n) {
+    // Modals usually lock scrolling on <html>/<body>.
+    for (const el of [doc.documentElement, doc.body]) {
+      if (win.getComputedStyle(el).overflow === 'hidden') el.style.setProperty('overflow', 'visible', 'important');
+    }
+  }
+  return n;
+}
+
+/**
  * Waits for the iframe's layout to settle via double requestAnimationFrame.
  * In Figma's sandboxed plugin env, rAF can silently never fire — the 2s race
  * prevents an infinite hang.
@@ -4390,6 +4455,11 @@ async function renderAndExtract(htmlStr, viewport, theme) {
 
   await waitForFonts(iDoc);
   await waitForLayoutSettle(iWin);
+  if (OPT_CLEAN) {
+    let hidden = 0;
+    try { hidden = hidePageClutter(iDoc, iWin, vp); } catch (e) { console.warn('[easyHTML] clean-up failed:', e); }
+    if (hidden) await waitForLayoutSettle(iWin);
+  }
 
   // Force disable Chart.js animations and trigger immediate render if any exist
   try {
@@ -6229,7 +6299,7 @@ function currentSnapshot() {
   return {
     hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS, hover: OPT_HOVER, protoLinks: OPT_PROTO,
     names: OPT_NAMES, viewports: Array.from(SELECTED_VPS), pixelPerfect: PIXEL_PERFECT,
-    colorStyles: OPT_COLOR_STYLES, libraryVars: OPT_LIB_VARS, theme: OPT_THEME, fontMap: FONT_MAP,
+    colorStyles: OPT_COLOR_STYLES, libraryVars: OPT_LIB_VARS, cleanPage: OPT_CLEAN, theme: OPT_THEME, fontMap: FONT_MAP,
     hires: OPT_HIRES,
   };
 }
@@ -6264,10 +6334,13 @@ const togColorStyles = document.getElementById('tog-colorstyles');
 setupToggle(togColorStyles, (isOn) => { OPT_COLOR_STYLES = isOn; saveSettings(); });
 const togLibVars = document.getElementById('tog-libvars');
 setupToggle(togLibVars, (isOn) => { OPT_LIB_VARS = isOn; saveSettings(); });
+const togClean = document.getElementById('tog-clean');
+setupToggle(togClean, (isOn) => { OPT_CLEAN = isOn; saveSettings(); reparseIfLoaded(); });
 
 function syncExtraOptionsUI() {
   togColorStyles.classList.toggle('on', OPT_COLOR_STYLES);
   togLibVars.classList.toggle('on', OPT_LIB_VARS);
+  togClean.classList.toggle('on', OPT_CLEAN);
   document.querySelectorAll('[data-theme-pass]').forEach(c => c.classList.toggle('on', c.dataset.themePass === OPT_THEME));
 }
 document.querySelectorAll('[data-theme-pass]').forEach(chip => {
@@ -6312,6 +6385,7 @@ function applySettings(st) {
   if (st.fontMap && typeof st.fontMap === 'object') FONT_MAP = Object.assign({}, st.fontMap);
   if (typeof st.colorStyles === 'boolean') OPT_COLOR_STYLES = st.colorStyles;
   if (typeof st.libraryVars === 'boolean') OPT_LIB_VARS = st.libraryVars;
+  if (typeof st.cleanPage === 'boolean')   OPT_CLEAN = st.cleanPage;
   if (typeof st.theme === 'string')        OPT_THEME = st.theme;
   if (typeof st.pixelPerfect === 'boolean' && st.pixelPerfect !== PIXEL_PERFECT) {
     PIXEL_PERFECT = st.pixelPerfect;
