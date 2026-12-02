@@ -1,0 +1,37 @@
+:root {
+  --bg: #ffffff; --fg: #1d1b26; --muted: #6b6880; --line: #e7e5ef; --btn: #f2f1f7; --btn-hover: #e8e6f2;
+  --primary: #7b61ff; --primary-hover: #6a4ff5; --ok: #1a7f37; --err: #c4302b;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1c1b22; --fg: #f1f0f6; --muted: #a29fb5; --line: #2f2d39; --btn: #2a2833; --btn-hover: #34313f; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; width: 340px; background: var(--bg); color: var(--fg); font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 14px; margin: 0; }
+h1 span { font-weight: 400; color: var(--muted); }
+section { padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+section[hidden] { display: none; }
+.row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.row.buttons { justify-content: flex-start; flex-wrap: wrap; }
+button { font: inherit; font-weight: 500; border: 0; border-radius: 8px; padding: 8px 12px; background: var(--btn); color: var(--fg); cursor: pointer; }
+button:hover { background: var(--btn-hover); }
+button.primary { background: var(--primary); color: #fff; }
+button.primary:hover { background: var(--primary-hover); }
+button.ghost { background: transparent; color: var(--muted); }
+button:disabled { opacity: .55; cursor: default; }
+button[hidden] { display: none; }
+#actions > button { width: 100%; }
+.check { display: flex; gap: 8px; align-items: flex-start; color: var(--muted); font-size: 12px; cursor: pointer; }
+.check input { margin: 2px 0 0; }
+.muted { color: var(--muted); font-size: 12px; }
+.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge { background: var(--btn); border-radius: 999px; padding: 2px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.hint { margin: 0; color: var(--muted); font-size: 12px; }
+#status { font-size: 12px; }
+#status.err { color: var(--err); }
+#status.ok { color: var(--ok); }
+.rec { color: #e5484d; }
+footer { padding: 10px 14px; font-size: 11px; }
+kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
