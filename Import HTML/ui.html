@@ -284,6 +284,24 @@ body {
   cursor: pointer;
 }
 .url-go:disabled { opacity: .5; cursor: default; }
+/* ── Bulk import (several links / files) ── */
+.bulk-panel { display: none; flex-direction: column; gap: 6px; }
+.bulk-panel.open { display: flex; }
+.bulk-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 500; color: var(--text-secondary); }
+.bulk-link { background: none; border: none; padding: 0; font-family: inherit; font-size: 11px; color: #0d99ff; cursor: pointer; }
+.bulk-link:disabled { opacity: .5; cursor: default; }
+.bulk-list { max-height: 132px; }
+.bulk-list .preview-item { min-width: 0; }
+.bulk-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; font-size: 11px; }
+.bulk-x { flex-shrink: 0; width: 18px; height: 18px; border: none; border-radius: 4px; background: none; color: var(--text-tertiary); font-size: 14px; line-height: 18px; cursor: pointer; padding: 0; }
+.bulk-x:hover { color: var(--text-primary); background: var(--control-bg-active); }
+.bulk-item.running .preview-dot { background: #0d99ff; }
+.bulk-item.failed .preview-dot { background: #ff3b30; }
+.bulk-item.pending .preview-dot { background: var(--text-tertiary); }
+.bulk-actions { display: flex; gap: 8px; }
+.bulk-actions .url-go { flex: 1; }
+.bulk-cancel { background: var(--control-bg); color: var(--text-primary); border: var(--control-border); }
+.modal-sub { white-space: pre-line; max-width: 280px; max-height: 160px; overflow-y: auto; }
 .vp-chips { display: flex; gap: 6px; margin-bottom: 12px; }
 .vp-chip {
   flex: 1;
@@ -806,13 +824,26 @@ textarea::placeholder { color: var(--text-tertiary); }
       </div>
       <span class="ac-label">Importar<br>por link</span>
     </button>
-    <input type="file" id="file-input" accept=".html,.htm">
+    <input type="file" id="file-input" accept=".html,.htm" multiple>
   </div>
 
   <!-- URL input (collapsed by default) -->
   <div class="url-panel" id="url-panel">
     <input type="url" id="url-input" placeholder="https://exemplo.com" spellcheck="false">
     <button type="button" class="url-go" id="url-go">Buscar</button>
+  </div>
+
+  <!-- Bulk list (2+ links pasted, or 2+ files dropped) -->
+  <div class="bulk-panel" id="bulk-panel">
+    <div class="bulk-head">
+      <span id="bulk-count">0 links detectados</span>
+      <button type="button" class="bulk-link" id="bulk-clear">Limpar</button>
+    </div>
+    <div class="preview-box bulk-list" id="bulk-list"></div>
+    <div class="bulk-actions">
+      <button type="button" class="url-go" id="bulk-go">Importar 0 páginas</button>
+      <button type="button" class="url-go bulk-cancel" id="bulk-cancel" hidden>Cancelar</button>
+    </div>
   </div>
 
   <!-- Textarea (collapsed by default) -->
@@ -4003,6 +4034,12 @@ textarea.addEventListener('paste', () => {
 
 // File upload via the "Carregar arquivo HTML" card.
 fileInput.addEventListener('change', () => {
+  if (fileInput.files.length > 1) {
+    const files = Array.from(fileInput.files);
+    fileInput.value = '';
+    startFileBulk(files);
+    return;
+  }
   const file = fileInput.files[0];
   if (!file) return;
   const reader = new FileReader();
@@ -4060,7 +4097,7 @@ window.onmessage = (event) => {
   }
   if (msg.type === 'status') {
     const pct = Math.round(10 + ((msg.i || 0) / Math.max(msg.total || 1, 1)) * 85);
-    setProgress('progress', msg.text, pct);
+    setProgress('progress', (_bulkLabel ? _bulkLabel + ' · ' : '') + msg.text, pct);
   }
   if (msg.type === 'done' && _pendingImport) {
     const p = _pendingImport; _pendingImport = null;
@@ -4319,8 +4356,235 @@ async function importFromUrl() {
     urlGo.disabled = false;
   }
 }
-urlGo.addEventListener('click', importFromUrl);
-urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') importFromUrl(); });
+// ── Bulk import (several links or several files) ──────────────────────
+// Each page is fetched/read, parsed in every selected viewport and imported
+// into its own Figma Section, one after another (runImportJob waits for
+// code.js to finish before the next page starts).
+const bulkPanel  = document.getElementById('bulk-panel');
+const bulkCount  = document.getElementById('bulk-count');
+const bulkList   = document.getElementById('bulk-list');
+const bulkGo     = document.getElementById('bulk-go');
+const bulkCancel = document.getElementById('bulk-cancel');
+const bulkClear  = document.getElementById('bulk-clear');
+const BULK_MAX = 10000;
+let _bulkItems   = [];    // { kind: 'url', url } | { kind: 'file', name, file }, plus status/error
+let _bulkRunning = false;
+let _bulkCancelled = false;
+let _bulkLabel   = '';    // prefix for code.js status messages during a bulk run
+
+const _URL_TOKEN = /^(https?:\/\/\S+|localhost(:\d+)?([\/?#]\S*)?|[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([\/?#]\S*)?)$/i;
+/** Every URL found in free text (split on whitespace/commas), normalized and deduped. */
+function extractUrls(text) {
+  const out = [];
+  const seen = new Set();
+  for (let tok of String(text || '').split(/[\s,;]+/)) {
+    tok = tok.replace(/^[<("'\[]+|[>)"'\].]+$/g, '');
+    if (!tok || !_URL_TOKEN.test(tok)) continue;
+    const u = normalizeUrl(tok);
+    if (u && !seen.has(u)) { seen.add(u); out.push(u); }
+  }
+  return out;
+}
+
+function bulkMode() { return _bulkItems.length > 0 || _bulkRunning; }
+
+/** Adds URLs to the bulk list (skipping ones already listed). Returns how many were added. */
+function addBulkUrls(urls) {
+  const have = new Set(_bulkItems.filter(it => it.kind === 'url').map(it => it.url));
+  let added = 0;
+  for (const u of urls) {
+    if (_bulkItems.length >= BULK_MAX) { setProgress('error', `Limite de ${BULK_MAX} links atingido.`); break; }
+    if (have.has(u)) continue;
+    have.add(u);
+    _bulkItems.push({ kind: 'url', url: u, status: 'pending' });
+    added++;
+  }
+  renderBulk();
+  return added;
+}
+
+function renderBulk() {
+  const n = _bulkItems.length;
+  bulkPanel.classList.toggle('open', n > 0 || _bulkRunning);
+  const allUrls  = _bulkItems.every(it => it.kind === 'url');
+  const allFiles = _bulkItems.every(it => it.kind === 'file');
+  bulkCount.textContent = allUrls  ? `${n} link${n === 1 ? '' : 's'} detectado${n === 1 ? '' : 's'}`
+                        : allFiles ? `${n} arquivo${n === 1 ? '' : 's'}`
+                        : `${n} página${n === 1 ? '' : 's'} na lista`;
+  bulkGo.textContent = `Importar ${n} página${n === 1 ? '' : 's'}`;
+  bulkGo.disabled    = _bulkRunning || !n;
+  bulkGo.hidden      = _bulkRunning;
+  bulkCancel.hidden  = !_bulkRunning;
+  if (!_bulkRunning) { bulkCancel.disabled = false; bulkCancel.textContent = 'Cancelar'; }
+  bulkClear.disabled = _bulkRunning;
+  urlGo.textContent  = bulkMode() ? 'Adicionar' : 'Buscar';
+
+  bulkList.innerHTML = '';
+  _bulkItems.forEach((it, i) => {
+    const row = document.createElement('div');
+    row.className = 'preview-item bulk-item ' + (it.status || 'pending');
+    const dot = document.createElement('div');
+    dot.className = 'preview-dot';
+    const txt = document.createElement('span');
+    txt.className = 'bulk-url';
+    txt.textContent = it.kind === 'url' ? it.url : it.name;
+    txt.title = it.error ? `${txt.textContent}\n${it.error}` : txt.textContent;
+    row.append(dot, txt);
+    if (!_bulkRunning) {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'bulk-x';
+      x.textContent = '×';
+      x.title = 'Remover da lista';
+      x.addEventListener('click', () => { _bulkItems.splice(i, 1); renderBulk(); });
+      row.appendChild(x);
+    }
+    bulkList.appendChild(row);
+  });
+}
+
+/** Section name for a fetched page: its <title>, else hostname + path. */
+function pageSectionName(html, url) {
+  const m = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html || '');
+  if (m) {
+    const d = document.createElement('textarea');
+    d.innerHTML = m[1];
+    const t = d.value.replace(/\s+/g, ' ').trim();
+    if (t) return t.slice(0, 120);
+  }
+  try {
+    const u = new URL(url);
+    return u.hostname + (u.pathname !== '/' ? u.pathname : '');
+  } catch (e) { return url || 'Página'; }
+}
+
+async function runBulk() {
+  if (_bulkRunning || parsing || !_bulkItems.length) return;
+  const items = _bulkItems.slice();
+  const N = items.length;
+  const vps = selectedViewports();
+  _bulkRunning = true;
+  _bulkCancelled = false;
+  parsing = true; // keeps runParse (textarea / mode switch) from overlapping the sandbox
+  items.forEach(it => { it.status = 'pending'; it.error = null; });
+  importBtn.disabled = true;
+  urlGo.disabled = true;
+  fileInput.disabled = true;
+  renderBulk();
+
+  let ok = 0, frames = 0;
+  const failures = [];
+  for (let i = 0; i < N; i++) {
+    if (_bulkCancelled) break;
+    const it = items[i];
+    const label = `Página ${i + 1} de ${N}`;
+    _bulkLabel = label;
+    it.status = 'running';
+    renderBulk();
+    try {
+      let html, sectionName;
+      if (it.kind === 'url') {
+        setProgress('indeterminate', `${label} · Baixando ${it.url}…`);
+        const r = await fetchPageHtml(it.url);
+        CURRENT_BASE_URL = r.finalUrl;
+        html = r.html;
+        sectionName = pageSectionName(html, r.finalUrl);
+      } else {
+        setProgress('indeterminate', `${label} · Lendo ${it.name}…`);
+        CURRENT_BASE_URL = null;
+        html = await it.file.text();
+        sectionName = it.name;
+      }
+      _colorCache.clear();
+      const nodes = await parseAllViewports(html, vps, label);
+      if (!nodes.length) throw new Error('Nenhum frame encontrado.');
+      const meta = currentSourceMeta();
+      if (it.kind === 'file') meta.fileName = it.name;
+      setProgress('progress', `${label} · Enviando ${nodes.length} frame(s)…`, 5);
+      const done = await runImportJob(nodes, { section: true, sectionName, meta });
+      ok++;
+      frames += (done && done.count) || 0;
+      it.status = 'done';
+    } catch (e) {
+      it.status = 'failed';
+      it.error = (e && e.message) || String(e);
+      failures.push(it);
+      console.error('[easyHTML] bulk import failed:', it.url || it.name, e);
+    }
+    renderBulk();
+  }
+
+  const skipped = items.filter(it => it.status === 'pending').length;
+  // Keep only what still needs attention (failed + not processed) in the list.
+  _bulkItems = _bulkItems.filter(it => it.status !== 'done');
+  CURRENT_BASE_URL = null;
+  _bulkLabel = '';
+  _bulkRunning = false;
+  parsing = false;
+  urlGo.disabled = false;
+  fileInput.disabled = false;
+  importBtn.disabled = !parsedNodes.length;
+  renderBulk();
+  setProgress('idle');
+
+  const lines = [`${ok} página${ok === 1 ? '' : 's'} importada${ok === 1 ? '' : 's'} (${frames} frame${frames === 1 ? '' : 's'})${ok ? ', cada uma em sua seção' : ''}.`];
+  if (_bulkCancelled && skipped) lines.push(`Cancelado: ${skipped} página${skipped === 1 ? '' : 's'} não processada${skipped === 1 ? '' : 's'} (continua${skipped === 1 ? '' : 'm'} na lista).`);
+  if (failures.length) {
+    lines.push(`Falharam ${failures.length} (continua${failures.length === 1 ? '' : 'm'} na lista):`);
+    failures.slice(0, 20).forEach(f => lines.push(`• ${f.kind === 'url' ? f.url : f.name} — ${f.error}`));
+    if (failures.length > 20) lines.push(`… e mais ${failures.length - 20}.`);
+  }
+  modalSub.textContent = lines.join('\n');
+  successModal.hidden = false;
+}
+
+bulkGo.addEventListener('click', runBulk);
+bulkCancel.addEventListener('click', () => {
+  _bulkCancelled = true;
+  bulkCancel.disabled = true;
+  bulkCancel.textContent = 'Cancelando…';
+  setProgress('indeterminate', 'Cancelando após a página atual…');
+});
+bulkClear.addEventListener('click', () => { _bulkItems = []; renderBulk(); });
+
+/** Several files from the "Carregar arquivo HTML" card: list them and import right away. */
+function startFileBulk(files) {
+  if (_bulkRunning) return;
+  for (const f of files) {
+    if (_bulkItems.length >= BULK_MAX) break;
+    _bulkItems.push({ kind: 'file', name: f.name, file: f, status: 'pending' });
+  }
+  renderBulk();
+  runBulk();
+}
+
+/** "Buscar"/Enter: one URL keeps the single-page flow; 2+ (or an open list) go to the list. */
+function submitUrlInput() {
+  if (_bulkRunning) return;
+  const urls = extractUrls(urlInput.value);
+  if (urls.length >= 2 || (bulkMode() && urlInput.value.trim())) {
+    const list = urls.length ? urls : [normalizeUrl(urlInput.value)].filter(Boolean);
+    if (!list.length) { setProgress('error', 'Link inválido.'); return; }
+    addBulkUrls(list);
+    urlInput.value = '';
+    return;
+  }
+  if (bulkMode()) return; // empty input while a list is open: nothing to do
+  importFromUrl();
+}
+urlGo.addEventListener('click', submitUrlInput);
+urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitUrlInput(); } });
+// A single-line <input> drops the newlines of pasted text, so detect lists here.
+urlInput.addEventListener('paste', (e) => {
+  const text = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+  const urls = extractUrls(text);
+  if (urls.length >= 2 || (bulkMode() && urls.length >= 1)) {
+    e.preventDefault();
+    if (_bulkRunning) return;
+    addBulkUrls(urls);
+    urlInput.value = '';
+  }
+});
 
 // ── Re-import ("Re-importar" relaunch button / "Re-importar seleção") ──
 // code.js stores the import source (meta) on the imported node. Re-import
