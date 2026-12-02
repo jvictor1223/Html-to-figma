@@ -26,6 +26,23 @@
 
 figma.showUI(__html__, { width: 520, height: 640, title: 'easyHTML - by JoCalix' });
 
+// Quick actions: "easyHTML" + a URL typed in the parameter field imports it
+// straight away (html.to.design offers the same from Figma's quick actions).
+// The UI may not be listening yet when 'run' fires, so the URL is held until
+// the UI asks for its settings (its first message).
+var _pendingQuickUrl = null;
+var _uiReady = false;
+figma.on('run', function (event) {
+  var url = event && event.parameters && event.parameters.url;
+  if (!url) return;
+  if (_uiReady) figma.ui.postMessage({ type: 'quick-import-url', url: String(url) });
+  else _pendingQuickUrl = String(url);
+});
+figma.parameters.on('input', function (ev) {
+  var q = (ev.query || '').trim();
+  ev.result.setSuggestions(q ? [q] : []);
+});
+
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SECTION 1 — CONSTANTS & MAPPINGS
@@ -266,12 +283,203 @@ function resolveStyle(family, weight, fontStyle) {
  * @param {string} fontStyle
  * @returns {Promise<{family:string, style:string}>}
  */
-async function ensureFont(family, weight, fontStyle) {
+// ── Font resolution against the fonts Figma actually has ────────────────────
+// html.to.design maps missing fonts to available ones; we do the same:
+//   1. user mapping (UI "Fontes ausentes" panel, saved per site)
+//   2. first family of the CSS font-family stack that Figma has installed
+//   3. CSS generic families (sans-serif, serif, monospace…) → common fonts
+//   4. Inter
+// Styles are matched by nearest weight + italic instead of exact names, so a
+// family that only ships "Medium" and "Bold" still gets the closest one.
+
+/** lowercased family → { family, styles: [style names] } */
+var _availFonts = null;
+/** requested family (lowercase) → family actually used, for the summary. */
+var _fontSubstitutions = {};
+/** user mapping from the UI: lowercased CSS family → Figma family. */
+var _fontMap = {};
+
+var GENERIC_FAMILIES = {
+  'sans-serif':         ['Inter', 'Roboto', 'Arial', 'Helvetica'],
+  'system-ui':          ['Inter', 'SF Pro Text', 'Segoe UI', 'Roboto'],
+  '-apple-system':      ['SF Pro Text', 'Inter'],
+  'blinkmacsystemfont': ['SF Pro Text', 'Inter'],
+  'ui-sans-serif':      ['Inter', 'Roboto'],
+  'serif':              ['Noto Serif', 'Georgia', 'Times New Roman', 'Merriweather', 'PT Serif'],
+  'ui-serif':           ['Noto Serif', 'Georgia'],
+  'monospace':          ['JetBrains Mono', 'Roboto Mono', 'Source Code Pro', 'IBM Plex Mono', 'Courier New'],
+  'ui-monospace':       ['JetBrains Mono', 'Roboto Mono', 'SF Mono', 'Menlo'],
+  'cursive':            ['Caveat', 'Dancing Script', 'Comic Neue'],
+  'fantasy':            ['Bebas Neue', 'Impact'],
+  'emoji':              ['Noto Color Emoji', 'Apple Color Emoji'],
+};
+
+/** Scripts Inter and most Latin fonts don't cover → Noto family per script. */
+var SCRIPT_FONTS = [
+  { re: /[぀-ヿㇰ-ㇿ]/, fonts: ['Noto Sans JP'] },
+  { re: /[가-힯ᄀ-ᇿ㄰-㆏]/, fonts: ['Noto Sans KR'] },
+  { re: /[一-鿿㐀-䶿]/, fonts: ['Noto Sans SC', 'Noto Sans TC', 'Noto Sans JP'] },
+  { re: /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/, fonts: ['Noto Sans Arabic', 'Noto Naskh Arabic'] },
+  { re: /[֐-׿]/, fonts: ['Noto Sans Hebrew'] },
+  { re: /[฀-๿]/, fonts: ['Noto Sans Thai'] },
+  { re: /[ऀ-ॿ]/, fonts: ['Noto Sans Devanagari'] },
+  { re: /[ঀ-৿]/, fonts: ['Noto Sans Bengali'] },
+  { re: /[஀-௿]/, fonts: ['Noto Sans Tamil'] },
+];
+
+async function loadAvailableFonts() {
+  if (_availFonts) return _availFonts;
+  _availFonts = {};
+  try {
+    var list = await figma.listAvailableFontsAsync();
+    for (var i = 0; i < list.length; i++) {
+      var fn = list[i].fontName;
+      var k = fn.family.toLowerCase();
+      if (!_availFonts[k]) _availFonts[k] = { family: fn.family, styles: [] };
+      _availFonts[k].styles.push(fn.style);
+    }
+  } catch (e) { /* keep empty map → old behaviour (try-load) */ }
+  return _availFonts;
+}
+
+function cleanFamily(name) {
+  return String(name || '').trim().replace(/^['"]|['"]$/g, '').trim();
+}
+
+function availableFamily(name) {
+  if (!_availFonts) return null;
+  var e = _availFonts[cleanFamily(name).toLowerCase()];
+  return e ? e.family : null;
+}
+
+function firstAvailable(names) {
+  for (var i = 0; i < names.length; i++) {
+    var f = availableFamily(names[i]);
+    if (f) return f;
+  }
+  return null;
+}
+
+/** Figma style name → { weight, italic }. */
+function parseStyleName(style) {
+  var s = String(style).toLowerCase().replace(/[\s_-]+/g, '');
+  var italic = /italic|oblique/.test(s);
+  var w = 400;
+  if (/hairline|thin/.test(s)) w = 100;
+  else if (/extralight|ultralight/.test(s)) w = 200;
+  else if (/light/.test(s)) w = 300;
+  else if (/medium/.test(s)) w = 500;
+  else if (/semibold|demibold/.test(s)) w = 600;
+  else if (/extrabold|ultrabold/.test(s)) w = 800;
+  else if (/black|heavy/.test(s)) w = 900;
+  else if (/bold/.test(s)) w = 700;
+  var m = s.match(/(\d{3})/);
+  if (m) w = parseInt(m[1], 10);
+  var odd = /condensed|narrow|compressed|expanded|extended|wide|display|caption|text$|small/.test(s);
+  return { weight: w, italic: italic, odd: odd };
+}
+
+/** Nearest available style for a CSS weight / italic flag. */
+function pickStyle(family, weight, italic) {
+  var e = _availFonts && _availFonts[family.toLowerCase()];
+  if (!e || !e.styles.length) return weightToStyle(weight, italic);
+  var target = parseInt(weight, 10) || 400;
+  var best = null, bestScore = Infinity;
+  for (var i = 0; i < e.styles.length; i++) {
+    var p = parseStyleName(e.styles[i]);
+    var score = Math.abs(p.weight - target) + (p.italic !== italic ? 1000 : 0) + (p.odd ? 60 : 0);
+    // CSS rule: for weights > 500 prefer heavier on ties, otherwise lighter.
+    if (p.weight !== target) score += (target > 500 ? (p.weight < target ? 1 : 0) : (p.weight > target ? 1 : 0));
+    if (score < bestScore) { bestScore = score; best = e.styles[i]; }
+  }
+  return best;
+}
+
+/**
+ * CSS (family stack, weight, style) → Figma { family, style } that exists.
+ * Records substitutions so the UI can report them.
+ */
+function resolveFontName(family, weight, fontStyle, stack) {
+  var italic = fontStyle === 'italic' || fontStyle === 'oblique';
+  var names = (stack && stack.length ? stack : [family || 'Inter']).map(cleanFamily).filter(Boolean);
+  var requested = names[0] || 'Inter';
+  var chosen = null;
+
+  // 0. the requested font is installed now: it wins over an old mapping
+  chosen = availableFamily(requested);
+  // 1. explicit user mapping for any family in the stack (first wins)
+  for (var i = 0; i < names.length && !chosen; i++) {
+    var mapped = _fontMap[names[i].toLowerCase()];
+    if (mapped && (!_availFonts || availableFamily(mapped))) chosen = availableFamily(mapped) || mapped;
+  }
+  // 2/3. installed family or generic keyword, in stack order
+  for (var j = 0; j < names.length && !chosen; j++) {
+    chosen = availableFamily(names[j]);
+    if (!chosen && GENERIC_FAMILIES[names[j].toLowerCase()]) chosen = firstAvailable(GENERIC_FAMILIES[names[j].toLowerCase()]);
+  }
+  // Old behaviour when the font list is unavailable: trust the first name.
+  if (!chosen && (!_availFonts || !Object.keys(_availFonts).length)) chosen = requested;
+  if (!chosen) chosen = availableFamily('Inter') || 'Inter';
+
+  if (chosen.toLowerCase() !== requested.toLowerCase() && !GENERIC_FAMILIES[requested.toLowerCase()]) {
+    _fontSubstitutions[requested] = chosen;
+  }
+  return { family: chosen, style: FAMILY_STYLES[chosen] ? resolveStyle(chosen, weight, fontStyle) : pickStyle(chosen, weight, italic) };
+}
+
+/** After characters are set: give non-Latin runs a font that has the glyphs. */
+async function applyScriptFallbacks(t) {
+  var text = t.characters;
+  if (!text || /^[\u0000-׿Ḁ-⃏]*$/.test(text)) return; // Latin/Greek/Cyrillic only
+  // Han ideographs follow the language around them: Japanese when the text
+  // has kana, Korean when it has Hangul, Chinese otherwise.
+  var hasKana = SCRIPT_FONTS[0].re.test(text), hasHangul = SCRIPT_FONTS[1].re.test(text);
+  for (var si = 0; si < SCRIPT_FONTS.length; si++) {
+    var sf = SCRIPT_FONTS[si];
+    if (!sf.re.test(text)) continue;
+    var candidates = sf.fonts;
+    if (si === 2 && hasKana)   candidates = ['Noto Sans JP'].concat(sf.fonts);
+    if (si === 2 && hasHangul) candidates = ['Noto Sans KR'].concat(sf.fonts);
+    var fam = firstAvailable(candidates);
+    if (!fam) continue;
+    var i = 0;
+    while (i < text.length) {
+      if (!sf.re.test(text.charAt(i))) { i++; continue; }
+      var start = i;
+      while (i < text.length && (sf.re.test(text.charAt(i)) || /[\s\d.,!?:;、。・ー]/.test(text.charAt(i)))) i++;
+      try {
+        var cur = t.getRangeFontName(start, start + 1);
+        if (cur !== figma.mixed && cur.family.toLowerCase().indexOf('noto') === 0) continue;
+        var w = cur !== figma.mixed ? parseStyleName(cur.style) : { weight: 400, italic: false };
+        var fn = { family: fam, style: pickStyle(fam, w.weight, false) };
+        await figma.loadFontAsync(fn);
+        t.setRangeFontName(start, i, fn);
+      } catch (e) {}
+    }
+  }
+}
+
+// Per-import memo of ensureFont results and of fonts that failed to load
+// (reset with _fontSubstitutions at each import).
+var _ensureMemo = {};
+var _fontFailed = {};
+
+async function ensureFont(family, weight, fontStyle, stack) {
+  var memoKey = (family || '') + '\x01' + weight + '\x01' + (fontStyle || '') + '\x01' + (stack ? stack.join(',') : '');
+  if (_ensureMemo[memoKey]) return _ensureMemo[memoKey];
+  var res = await ensureFontUncached(family, weight, fontStyle, stack);
+  _ensureMemo[memoKey] = res;
+  return res;
+}
+
+async function ensureFontUncached(family, weight, fontStyle, stack) {
+  var resolved = resolveFontName(family, weight, fontStyle, stack);
   var resolvedStyle = resolveStyle(family || 'Inter', weight, fontStyle);
 
   var candidates = [
+    [resolved.family,   resolved.style],
     [family || 'Inter', resolvedStyle],
-    [family || 'Inter', 'Regular'],
+    [resolved.family,   'Regular'],
     ['Inter',           resolvedStyle],
     ['Inter',           'Regular'],
   ];
@@ -281,11 +489,12 @@ async function ensureFont(family, weight, fontStyle) {
     var sty = candidates[i][1];
     var key = fam + '\x00' + sty;
     if (_fontCache[key]) return { family: fam, style: sty };
+    if (_fontFailed[key]) continue;
     try {
       await figma.loadFontAsync({ family: fam, style: sty });
       _fontCache[key] = true;
       return { family: fam, style: sty };
-    } catch (e) { /* try next candidate */ }
+    } catch (e) { _fontFailed[key] = true; /* try next candidate */ }
   }
 
   return { family: 'Inter', style: 'Regular' };
@@ -304,7 +513,7 @@ function collectFontsFromIR(node, seen) {
   if (node.type === 'rich_text' && node.ranges) {
     for (var i = 0; i < node.ranges.length; i++) {
       var st = node.ranges[i].styles || {};
-      var key = (st.fontFamily || 'Inter') + '\x01'
+      var key = (st.fontStack ? st.fontStack.join(',') : (st.fontFamily || 'Inter')) + '\x01'
               + (st.fontWeight || 400)     + '\x01'
               + (st.fontStyle  || 'normal');
       if (!seen[key]) {
@@ -312,6 +521,7 @@ function collectFontsFromIR(node, seen) {
           family:    st.fontFamily,
           weight:    st.fontWeight,
           fontStyle: st.fontStyle,
+          stack:     st.fontStack,
         };
       }
     }
@@ -629,9 +839,11 @@ function applyFills(node, styles) {
   // CSS index 0 = topmost layer. Figma fills: last element = topmost.
   // Iterate from last CSS layer (bottom) to first (top) so each push lands on top.
   var bgLayers = styles.backgroundLayers;
+  var imgSources = []; // one entry per IMAGE paint pushed, in fills order
   if (bgLayers && bgLayers.length > 0) {
     for (var li = bgLayers.length - 1; li >= 0; li--) {
       var layer = bgLayers[li];
+      var paintsBefore = fills.length;
       if (layer.type === 'gradient') {
         var gf = gradientToFill(layer.data);
         if (gf) fills.push(gf);
@@ -646,6 +858,7 @@ function applyFills(node, styles) {
             fills.push({ type: 'IMAGE', imageHash: img.hash, scaleMode: scaleMode });
           } catch (e) {}
         }
+        if (fills.length > paintsBefore) imgSources.push({ src: layer.url || null, hiResSrc: layer.hiResUrl || null });
       }
     }
   } else {
@@ -684,6 +897,7 @@ function applyFills(node, styles) {
   }
 
   try { node.fills = fills; } catch (e) {}
+  if (imgSources.length) tagImageSource(node, imgSources, scaleMode);
 }
 
 /**
@@ -978,7 +1192,7 @@ async function buildRichText(ir) {
   // Pre-load every font referenced in this node's ranges.
   for (var pi = 0; pi < ranges.length; pi++) {
     var ps = ranges[pi].styles || {};
-    await ensureFont(ps.fontFamily, ps.fontWeight, ps.fontStyle);
+    await ensureFont(ps.fontFamily, ps.fontWeight, ps.fontStyle, ps.fontStack);
   }
 
   var t  = figma.createText();
@@ -986,7 +1200,7 @@ async function buildRichText(ir) {
 
   // Base style = first range — must be applied before characters are written.
   var base     = ranges.length ? (ranges[0].styles || {}) : {};
-  var baseFont = await ensureFont(base.fontFamily, base.fontWeight, base.fontStyle);
+  var baseFont = await ensureFont(base.fontFamily, base.fontWeight, base.fontStyle, base.fontStack);
   t.fontName   = baseFont;
   t.fontSize   = Math.max(1, safeNumber(base.fontSize, 14));
   // Default to black (browser's initial text color) when no color is resolvable.
@@ -1012,7 +1226,7 @@ async function buildRichText(ir) {
     if (s >= e) continue;
 
     var st   = range.styles || {};
-    var font = await ensureFont(st.fontFamily, st.fontWeight, st.fontStyle);
+    var font = await ensureFont(st.fontFamily, st.fontWeight, st.fontStyle, st.fontStack);
 
     try { t.setRangeFontName(s, e, font); }                                    catch (err) {}
     try { t.setRangeFontSize(s, e, Math.max(1, safeNumber(st.fontSize, 14))); }catch (err) {}
@@ -1036,7 +1250,14 @@ async function buildRichText(ir) {
       var TD = { underline: 'UNDERLINE', 'line-through': 'STRIKETHROUGH', none: 'NONE' };
       try { t.setRangeTextDecoration(s, e, TD[st.textDecoration] || 'NONE'); } catch (err) {}
     }
+    // "Add hyperlinks" option: <a href> ancestors become text hyperlinks.
+    if (range.href && _session && _session.options && _session.options.hyperlinks) {
+      try { t.setRangeHyperlink(s, e, { type: 'URL', value: range.href }); } catch (err) {}
+    }
   }
+
+  // Non-Latin scripts (CJK, Arabic, Hebrew, Thai, Indic) → Noto per script.
+  await applyScriptFallbacks(t);
 
   // Step 5 + 6: horizontal sizing + textAutoResize.
   // Read base font size from IR (not t.fontSize — which returns figma.mixed
@@ -1169,6 +1390,7 @@ async function buildFrame(ir) {
     await buildBlockFrame(f, ir);
   }
 
+  applyScrollFrame(f, ir);
   return f;
 }
 
@@ -1238,7 +1460,9 @@ async function buildFlexFrame(f, ir, layout, pad) {
         childNode.y = Math.round(safeNumber(childIR.y - ir.y, 0));
       } else {
         applyFlexChildSizing(childNode, childIR, layout, f, ir);
+        if (childIR.scroll) lockScrollFrameSize(childNode, childIR);
       }
+      registerStickNode(childNode, childIR);
     } catch (e) {
       console.warn('[easyHTML] Failed to apply sizing/position for flex child ' + i + ' in "' + (ir.name || '?') + '":', e);
     }
@@ -1479,6 +1703,7 @@ async function buildBlockFrame(f, ir) {
     try {
       childNode.x = Math.round(safeNumber(childIR.x - ir.x, 0));
       childNode.y = Math.round(safeNumber(childIR.y - ir.y, 0));
+      registerStickNode(childNode, childIR);
     } catch (e) {
       console.warn('[easyHTML] Failed to set x/y for block child ' + i + ' in "' + (ir.name || '?') + '":', e);
     }
@@ -1523,16 +1748,20 @@ function buildImg(ir) {
   safeResize(r, ir.width, ir.height);
   applyOpacity(r, ir.opacity);
 
+  tagImageSource(r, [{ src: src || null, hiResSrc: ir.hiResSrc || null }], ir.scaleMode || 'FILL');
+
   if (ir._imageRef && _imageMapSession[ir._imageRef]) {
     var scaleMode = ir.scaleMode || 'FILL';
     r.fills = [{ type: 'IMAGE', imageHash: _imageMapSession[ir._imageRef], scaleMode: scaleMode }];
-    r.name  = label;
+    r.name  = ir.role ? ir.name : label;
+    if (ir.borderRadius) applyBorderRadius(r, ir.borderRadius);
+    return r;
   } else if (ir.imageBytes && ir.imageBytes.length) {
     try {
       var img       = figma.createImage(ir.imageBytes);
       var scaleMode = ir.scaleMode || 'FILL';
       r.fills = [{ type: 'IMAGE', imageHash: img.hash, scaleMode: scaleMode }];
-      r.name  = label;
+      r.name  = ir.role ? ir.name : label;
 
       // Inherit border radius from object-fit: cover clipping intent.
       if (ir.borderRadius) applyBorderRadius(r, ir.borderRadius);
@@ -1569,13 +1798,1175 @@ async function buildPseudo(ir) {
  */
 async function buildFigmaNode(ir) {
   if (!ir) return null;
+  var built = await buildFigmaNodeInner(ir);
+  if (built && (ir.role || ir.selector)) {
+    // Semantic metadata from the page source (ui.html SECTION 25): the
+    // element kind ("Card", "Button") and a CSS selector to find it again.
+    try {
+      if (ir.role) built.setPluginData('easyhtml-role', ir.role);
+      if (ir.selector) built.setPluginData('easyhtml-selector', ir.selector);
+    } catch (e) {}
+  }
+  return built;
+}
+
+async function buildFigmaNodeInner(ir) {
+  if (ir.hover && !ir._hoverQueued) return await buildAndQueueHover(ir);
   if (ir.type === 'rich_text') return await buildRichText(ir);
   if (ir.type === 'text')      return await buildText(ir);
   if (ir.type === 'rect')      return buildRect(ir);
   if (ir.type === 'svg')       return await buildSvg(ir);
   if (ir.type === 'img')       return buildImg(ir);
   if (ir.type === 'pseudo')    return await buildPseudo(ir);
-  return await buildFrame(ir);
+  var frame = await buildFrame(ir);
+  registerForComponents(ir, frame);
+  return frame;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 11 — DESIGN SYSTEM PASS (components, variables, styles)
+//
+// Runs after every root is built and placed. Two independent passes:
+//   1. Components: structurally identical subtrees (same tags/layout/widths,
+//      text content ignored) become one main component + instances. Text and
+//      image differences are written back as instance overrides.
+//   2. Tokens: solid colors → COLOR variables (CSS :root names when the page
+//      declares them), typography → Text Styles, shadows → Effect Styles.
+//      Existing local variables/styles with the same value are reused, so a
+//      re-import binds to the file's design system instead of duplicating it.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** IR signature → list of built SceneNodes (filled during buildFigmaNode). */
+var _sigNodes = {};
+
+function _hashStr(str) {
+  var h = 5381;
+  for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/**
+ * Structural signature of an IR subtree. Text content and image sources are
+ * deliberately left out (they become overrides); SVG markup is included so
+ * two different icons never share a component.
+ */
+function irSignature(ir) {
+  if (!ir) return '';
+  if (ir._sig) return ir._sig;
+  var w = Math.round(safeNumber(ir.width, 0));
+  var sig;
+  if (ir.type === 'rich_text' || ir.type === 'text') {
+    var st = (ir.ranges && ir.ranges[0] && ir.ranges[0].styles) || {};
+    sig = 't:' + (st.fontFamily || '') + ':' + (st.fontWeight || '') + ':' + Math.round(safeNumber(st.fontSize, 0));
+  } else if (ir.type === 'svg') {
+    sig = 's:' + _hashStr(ir.outerHTML || '');
+  } else if (ir.type === 'img') {
+    sig = 'i:' + w + 'x' + Math.round(safeNumber(ir.height, 0));
+  } else if (ir.type === 'rect') {
+    sig = 'r:' + w;
+  } else {
+    var l = ir.layout || {};
+    var kids = (ir.children || []).map(irSignature).join(',');
+    var s = ir.styles || {};
+    var bg = s.background ? [s.background.r, s.background.g, s.background.b].map(function (v) { return Math.round(v * 255); }).join('.') : '-';
+    sig = 'f:' + (ir.nodeKey || ir.name || '') + ':' + (l.layout || '') + ':' + (l.direction || '') + ':' + w + ':' + bg + '[' + kids + ']';
+  }
+  ir._sig = sig;
+  return sig;
+}
+
+function irNodeCount(ir) {
+  if (!ir) return 0;
+  if (ir._count) return ir._count; // memoised: called for every frame
+  var n = 1;
+  var kids = ir.children || [];
+  for (var i = 0; i < kids.length; i++) n += irNodeCount(kids[i]);
+  ir._count = n;
+  return n;
+}
+
+/** Called from buildFigmaNode for every built frame-like node. */
+function registerForComponents(ir, node) {
+  if (!_session || !_session.options || !_session.options.components) return;
+  if (!node || node.type !== 'FRAME' || ir.isRoot) return;
+  if (ir.type !== 'frame' && ir.type !== undefined) return;
+  // Only meaningful groups: at least one container + two leaves.
+  if (irNodeCount(ir) < 3) return;
+  var sig = irSignature(ir);
+  (_sigNodes[sig] = _sigNodes[sig] || []).push(node);
+}
+
+function nodeDepth(node) {
+  var d = 0;
+  var p = node.parent;
+  while (p && p.type !== 'PAGE' && p.type !== 'DOCUMENT') { d++; p = p.parent; }
+  return d;
+}
+
+function isInsideInstanceOrComponent(node) {
+  var p = node.parent;
+  while (p && p.type !== 'PAGE') {
+    if (p.type === 'INSTANCE') return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+function flattenTree(node) {
+  var out = [node];
+  if ('findAll' in node) out = out.concat(node.findAll(function () { return true; }));
+  return out;
+}
+
+async function copyTextOverride(src, dst) {
+  if (src.characters === dst.characters) return;
+  var segs = src.getStyledTextSegments(['fontName', 'fontSize', 'fills', 'textDecoration', 'hyperlink']);
+  for (var i = 0; i < segs.length; i++) {
+    try { await figma.loadFontAsync(segs[i].fontName); } catch (e) {}
+  }
+  try { await figma.loadFontAsync(dst.getRangeFontName(0, 1)); } catch (e) {}
+  dst.characters = src.characters;
+  // Single-style text: characters only, so the instance keeps following the
+  // main component's typography (and the Text Style applied to it later).
+  if (segs.length <= 1) {
+    if (segs[0] && segs[0].hyperlink) { try { dst.setRangeHyperlink(0, dst.characters.length, segs[0].hyperlink); } catch (e) {} }
+    return;
+  }
+  for (var j = 0; j < segs.length; j++) {
+    var sg = segs[j];
+    try { dst.setRangeFontName(sg.start, sg.end, sg.fontName); } catch (e) {}
+    try { dst.setRangeFontSize(sg.start, sg.end, sg.fontSize); } catch (e) {}
+    try { dst.setRangeFills(sg.start, sg.end, sg.fills); } catch (e) {}
+    try { dst.setRangeTextDecoration(sg.start, sg.end, sg.textDecoration); } catch (e) {}
+    try { if (sg.hyperlink) dst.setRangeHyperlink(sg.start, sg.end, sg.hyperlink); } catch (e) {}
+  }
+}
+
+function copyLayoutChildProps(src, dst) {
+  var parent = src.parent;
+  var inAuto = parent && 'layoutMode' in parent && parent.layoutMode !== 'NONE';
+  if (inAuto && src.layoutPositioning !== 'ABSOLUTE') {
+    try { dst.layoutSizingHorizontal = src.layoutSizingHorizontal; } catch (e) {}
+    try { dst.layoutSizingVertical   = src.layoutSizingVertical;   } catch (e) {}
+    try { dst.layoutGrow  = src.layoutGrow;  } catch (e) {}
+    try { dst.layoutAlign = src.layoutAlign; } catch (e) {}
+  } else {
+    if (inAuto) { try { dst.layoutPositioning = 'ABSOLUTE'; } catch (e) {} }
+    dst.x = src.x;
+    dst.y = src.y;
+  }
+  try {
+    if (dst.layoutSizingHorizontal === 'FIXED' || !inAuto) dst.resize(src.width, dst.height);
+    if (dst.layoutSizingVertical   === 'FIXED' || !inAuto) dst.resize(dst.width, src.height);
+  } catch (e) {}
+}
+
+/** Replaces `node` by an instance of `main`, carrying text/image overrides. */
+async function replaceWithInstance(node, main) {
+  var parent = node.parent;
+  if (!parent) return false;
+  var inst = main.createInstance();
+  var srcList = flattenTree(node);
+  var dstList = flattenTree(inst);
+  if (srcList.length !== dstList.length) { inst.remove(); return false; }
+
+  var idx = parent.children.indexOf(node);
+  parent.insertChild(idx, inst);
+  copyLayoutChildProps(node, inst);
+  inst.name = node.name;
+
+  for (var i = 1; i < srcList.length; i++) {
+    var s = srcList[i], d = dstList[i];
+    if (s.type !== d.type) continue;
+    try {
+      if (s.type === 'TEXT') {
+        await copyTextOverride(s, d);
+      } else if ('fills' in s && s.fills !== figma.mixed) {
+        var hasImage = s.fills.some(function (p) { return p.type === 'IMAGE'; });
+        if (hasImage) d.fills = s.fills;
+      }
+      if (s.visible !== d.visible) d.visible = s.visible;
+    } catch (e) {}
+  }
+  protoCarryOver(srcList, dstList); // SECTION 12: keep prototype link tags
+  node.remove();
+  return true;
+}
+
+/**
+ * Component name from the semantic role shared by its copies ("Card",
+ * "Button / Primary"), so the Assets panel reads like a design system:
+ * the copy-specific label ("Card / Plano Pro") stays on the instances.
+ * The description keeps where it came from (selector + page).
+ */
+function nameComponent(main, copies, firstName) {
+  var role = '';
+  try { role = main.getPluginData('easyhtml-role'); } catch (e) {}
+  var base = role || String(firstName || main.name).split(' / ')[0];
+  if (base) {
+    var nm = base, n = 2;
+    while (_usedComponentNames[nm]) nm = base + ' ' + (n++);
+    _usedComponentNames[nm] = true;
+    main.name = nm;
+  }
+  try {
+    var sel = main.getPluginData('easyhtml-selector');
+    var url = (_session && _session.options && _session.options.meta && _session.options.meta.url) || '';
+    var desc = [];
+    desc.push(copies.length + ' ocorrência(s) na página importada.');
+    if (sel) desc.push('Seletor: ' + sel);
+    if (url) desc.push('Origem: ' + url);
+    main.description = desc.join('\n');
+  } catch (e) {}
+}
+var _usedComponentNames = {};
+
+async function componentizeRepeated() {
+  _usedComponentNames = {};
+  var groups = [];
+  Object.keys(_sigNodes).forEach(function (sig) {
+    var nodes = _sigNodes[sig];
+    if (nodes.length >= 2) groups.push(nodes);
+  });
+  // Outer containers first: once a card becomes an instance, its inner
+  // repeated pieces are already covered and are skipped below.
+  groups.sort(function (a, b) { return nodeDepth(a[0]) - nodeDepth(b[0]); });
+
+  var made = 0, instances = 0;
+  for (var g = 0; g < groups.length; g++) {
+    var alive = groups[g].filter(function (n) {
+      return !n.removed && n.type === 'FRAME' && !isInsideInstanceOrComponent(n) && !isInsideComponentSet(n);
+    });
+    if (alive.length < 2) continue;
+    var main;
+    var instName = alive[0].name;
+    try { main = figma.createComponentFromNode(alive[0]); }
+    catch (e) { console.warn('[easyHTML] createComponentFromNode failed:', e); continue; }
+    made++;
+    nameComponent(main, alive, instName);
+    for (var k = 1; k < alive.length; k++) {
+      try { if (await replaceWithInstance(alive[k], main)) instances++; }
+      catch (e) { console.warn('[easyHTML] instance swap failed:', e); }
+    }
+  }
+  return { components: made, instances: instances };
+}
+
+// ── Tokens ────────────────────────────────────────────────────────────────
+
+function _hex2(v) { var h = Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16); return h.length === 1 ? '0' + h : h; }
+function colorKey(c) { return (_hex2(c.r) + _hex2(c.g) + _hex2(c.b)).toUpperCase(); }
+
+/** Human-readable family for an unnamed color: gray/red/…/purple. */
+function colorFamily(c) {
+  var max = Math.max(c.r, c.g, c.b), min = Math.min(c.r, c.g, c.b);
+  var l = (max + min) / 2, d = max - min;
+  if (d < 0.08) return l > 0.97 ? 'white' : (l < 0.04 ? 'black' : 'gray');
+  var h;
+  if (max === c.r)      h = ((c.g - c.b) / d) % 6;
+  else if (max === c.g) h = (c.b - c.r) / d + 2;
+  else                  h = (c.r - c.g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  if (h < 15 || h >= 345) return 'red';
+  if (h < 45)  return 'orange';
+  if (h < 70)  return 'yellow';
+  if (h < 165) return 'green';
+  if (h < 200) return 'teal';
+  if (h < 255) return 'blue';
+  if (h < 290) return 'purple';
+  return 'pink';
+}
+
+function cssTokenToVarName(name) {
+  return name.replace(/^--/, '').replace(/[-_]+/g, '-').replace(/^color-|^clr-/, '');
+}
+
+function sizeBucket(size) {
+  if (size >= 40) return 'Display';
+  if (size >= 28) return 'Heading';
+  if (size >= 20) return 'Title';
+  if (size >= 15) return 'Body Large';
+  if (size >= 13) return 'Body';
+  return 'Caption';
+}
+
+function textStyleKey(seg) {
+  var lh = seg.lineHeight && seg.lineHeight.unit !== 'AUTO' ? seg.lineHeight.unit + Math.round(seg.lineHeight.value * 100) / 100 : 'AUTO';
+  var ls = seg.letterSpacing ? seg.letterSpacing.unit + Math.round(seg.letterSpacing.value * 100) / 100 : '0';
+  return [seg.fontName.family, seg.fontName.style, Math.round(seg.fontSize * 100) / 100, lh, ls, seg.textCase || 'ORIGINAL'].join('|');
+}
+
+/**
+ * Looks for COLOR variables in the team libraries enabled in this file whose
+ * resolved value matches one of `wanted` (colorKey → true). Imports only the
+ * variables it needs to read; semantic tokens (alias values) win over
+ * primitives with the same color. Needs the "teamlibrary" permission.
+ * @returns {Promise<Object<string, Variable>>} colorKey → imported variable
+ */
+var _libColorIndex = null; // colorKey → library variable, built once per plugin run
+
+async function findLibraryColorVariables(wanted) {
+  if (!figma.teamLibrary || !figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync) return {};
+  if (!_libColorIndex) _libColorIndex = await buildLibraryColorIndex();
+  var res = {};
+  Object.keys(wanted).forEach(function (k) { if (_libColorIndex[k]) res[k] = _libColorIndex[k]; });
+  return res;
+}
+
+async function buildLibraryColorIndex() {
+  var libColls = await figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync();
+  var out = {}, outIsAlias = {};
+  var budget = 400;                       // imports are network calls: cap them
+  var collCache = {};
+  async function resolveColor(v, depth) {
+    if (!v || depth > 6) return null;
+    var coll = collCache[v.variableCollectionId];
+    if (coll === undefined) {
+      coll = await figma.variables.getVariableCollectionByIdAsync(v.variableCollectionId);
+      collCache[v.variableCollectionId] = coll;
+    }
+    var modeId = coll ? coll.defaultModeId : Object.keys(v.valuesByMode)[0];
+    var val = v.valuesByMode[modeId];
+    if (val === undefined) val = v.valuesByMode[Object.keys(v.valuesByMode)[0]];
+    if (val && val.type === 'VARIABLE_ALIAS') {
+      var target = await figma.variables.getVariableByIdAsync(val.id);
+      return resolveColor(target, depth + 1);
+    }
+    return (val && typeof val === 'object' && 'r' in val) ? val : null;
+  }
+  for (var ci = 0; ci < libColls.length && budget > 0; ci++) {
+    var libVars;
+    try { libVars = await figma.teamLibrary.getVariablesInLibraryCollectionAsync(libColls[ci].key); }
+    catch (e) { continue; }
+    for (var vi = 0; vi < libVars.length && budget > 0; vi++) {
+      if (libVars[vi].resolvedType !== 'COLOR') continue;
+      budget--;
+      var v;
+      try { v = await figma.variables.importVariableByKeyAsync(libVars[vi].key); } catch (e) { continue; }
+      var raw = v.valuesByMode[Object.keys(v.valuesByMode)[0]];
+      var isAlias = !!(raw && raw.type === 'VARIABLE_ALIAS');
+      var col;
+      try { col = await resolveColor(v, 0); } catch (e) { col = null; }
+      if (!col || (col.a !== undefined && col.a < 0.99)) continue;
+      var k = colorKey(col);
+      if (!out[k] || (isAlias && !outIsAlias[k])) { out[k] = v; outIsAlias[k] = isAlias; }
+    }
+  }
+  return out;
+}
+
+async function applyTokens(roots, cssTokens, extra) {
+  extra = extra || {};
+  var themeOf = extra.themes || {};          // root id → 'dark' | 'light' | 'auto'
+  var all = [];
+  var isDarkNode = {};                       // node id → true when under a dark root
+  for (var r = 0; r < roots.length; r++) {
+    var nodesOfRoot = flattenTree(roots[r]);
+    var dark = themeOf[roots[r].id] === 'dark';
+    for (var nr = 0; nr < nodesOfRoot.length; nr++) if (dark) isDarkNode[nodesOfRoot[nr].id] = true;
+    all = all.concat(nodesOfRoot);
+  }
+  // Instances (and their sublayers) inherit from their main component:
+  // binding there would create overrides, and overrides survive variant
+  // swaps, which would cancel the color change of hover variants.
+  all = all.filter(function (n) { return n.type !== 'INSTANCE' && !isInsideInstanceOrComponent(n); });
+  var hasDarkRoots = Object.keys(isDarkNode).length > 0;
+  var hasLightRoots = roots.some(function (rt) { return themeOf[rt.id] !== 'dark'; });
+
+  // ── 1. Colors → variables ───────────────────────────────────────────────
+  // Usage is counted on light/auto frames; dark frames reuse the same
+  // variables through a "Dark" mode when the page declares dark tokens.
+  var usage = {};          // key → { color, count }
+  function countPaints(paints) {
+    if (!paints || paints === figma.mixed) return;
+    for (var i = 0; i < paints.length; i++) {
+      var p = paints[i];
+      if (p.type !== 'SOLID' || p.visible === false || p.boundVariables && p.boundVariables.color) continue;
+      var k = colorKey(p.color);
+      usage[k] = usage[k] || { color: p.color, count: 0 };
+      usage[k].count++;
+    }
+  }
+  for (var i = 0; i < all.length; i++) {
+    var n = all[i];
+    if (hasLightRoots && isDarkNode[n.id]) continue;
+    if (n.type === 'TEXT') {
+      var segs = n.getStyledTextSegments(['fills']);
+      for (var si = 0; si < segs.length; si++) countPaints(segs[si].fills);
+    } else {
+      if ('fills' in n) countPaints(n.fills);
+      if ('strokes' in n) countPaints(n.strokes);
+    }
+  }
+
+  var cssByKey = {};       // light color key → token name
+  var darkByName = {};     // token name → dark color
+  (cssTokens || []).forEach(function (t) {
+    if (!t || !t.color) return;
+    var k = colorKey(hasLightRoots ? t.color : (t.dark || t.color));
+    var nm = cssTokenToVarName(t.name);
+    if (!cssByKey[k]) cssByKey[k] = nm;
+    if (t.dark) darkByName[nm] = t.dark;
+  });
+
+  // Reuse local COLOR variables with an identical value.
+  var existingByKey = {};
+  var collections = await figma.variables.getLocalVariableCollectionsAsync();
+  var localVars = await figma.variables.getLocalVariablesAsync('COLOR');
+  for (var lv = 0; lv < localVars.length; lv++) {
+    var v = localVars[lv];
+    var coll = collections.filter(function (c) { return c.id === v.variableCollectionId; })[0];
+    if (!coll) continue;
+    var val = v.valuesByMode[coll.defaultModeId];
+    if (val && typeof val === 'object' && 'r' in val && (val.a === undefined || val.a > 0.99)) {
+      existingByKey[colorKey(val)] = existingByKey[colorKey(val)] || v;
+    }
+  }
+
+  var keys = Object.keys(usage);
+  // Library variables (published + enabled in this file) for colors that have
+  // no local match yet. Local variables keep priority.
+  var libByKey = {};
+  if (extra && extra.libraryVars) {
+    var wanted = {};
+    for (var wk = 0; wk < keys.length; wk++) if (!existingByKey[keys[wk]]) wanted[keys[wk]] = true;
+    if (Object.keys(wanted).length) {
+      try { libByKey = await findLibraryColorVariables(wanted); }
+      catch (e) { console.warn('[easyHTML] library variables unavailable:', e); }
+    }
+  }
+  var varByKey = {};
+  var created = { variables: 0, textStyles: 0, effectStyles: 0, colorStyles: 0, reused: 0, libraryVars: 0, darkMode: false };
+  var targetColl = null;
+  var usedNames = {};
+  var namedVars = {};      // token name → variable created for it
+  for (var ki = 0; ki < keys.length; ki++) {
+    var key = keys[ki];
+    if (existingByKey[key]) { varByKey[key] = existingByKey[key]; created.reused++; continue; }
+    if (libByKey[key]) { varByKey[key] = libByKey[key]; created.libraryVars++; continue; }
+    // Unnamed colors used once are usually incidental — keep them raw.
+    if (!cssByKey[key] && usage[key].count < 2) continue;
+    if (!targetColl) {
+      targetColl = collections.filter(function (c) { return c.name === 'HTML Import'; })[0]
+        || figma.variables.createVariableCollection('HTML Import');
+      var collVarByName = {};
+      localVars.forEach(function (lv2) { if (lv2.variableCollectionId === targetColl.id) collVarByName[lv2.name] = lv2; });
+    }
+    var base = cssByKey[key] ? cssByKey[key] : 'color/' + colorFamily(usage[key].color) + '/' + key;
+    var name = base, dup = 2;
+    // Outside a re-import, never repaint another import's variable that
+    // happens to share the token name: use a suffix instead.
+    while (usedNames[name] || (!extra.reimport && collVarByName[name])) name = base + '-' + (dup++);
+    usedNames[name] = true;
+    try {
+      // Re-import after a token changed value (--primary blue → red): the
+      // variable keeps its name and identity, only the value is updated.
+      var nv = collVarByName[name] || figma.variables.createVariable(name, targetColl, 'COLOR');
+      var c = usage[key].color;
+      nv.setValueForMode(targetColl.defaultModeId, { r: c.r, g: c.g, b: c.b, a: 1 });
+      try { nv.scopes = ['ALL_FILLS', 'STROKE_COLOR', 'EFFECT_COLOR']; } catch (e) {}
+      varByKey[key] = nv;
+      if (cssByKey[key]) namedVars[cssByKey[key]] = nv;
+      created.variables++;
+    } catch (e) { console.warn('[easyHTML] createVariable failed for', name, e); }
+  }
+
+  // ── Dark mode: a second mode on the collection, filled from dark tokens ──
+  var darkModeId = null;
+  var darkVarByKey = {};
+  if (hasDarkRoots && hasLightRoots && targetColl && Object.keys(darkByName).length) {
+    try {
+      var existingDark = targetColl.modes.filter(function (m) { return /dark|escuro/i.test(m.name); })[0];
+      darkModeId = existingDark ? existingDark.modeId : targetColl.addMode('Dark');
+      var defMode = targetColl.modes.filter(function (m) { return m.modeId === targetColl.defaultModeId; })[0];
+      if (defMode && /^mode 1$/i.test(defMode.name)) targetColl.renameMode(defMode.modeId, 'Light');
+      created.darkMode = true;
+    } catch (e) {
+      darkModeId = null; // e.g. plan limited to one mode per collection
+      created.darkModeError = String(e && e.message || e);
+    }
+    if (darkModeId) {
+      Object.keys(darkByName).forEach(function (nm) {
+        var dv = namedVars[nm];
+        if (!dv) return;
+        var dc = darkByName[nm];
+        try { dv.setValueForMode(darkModeId, { r: dc.r, g: dc.g, b: dc.b, a: 1 }); } catch (e) {}
+        darkVarByKey[colorKey(dc)] = darkVarByKey[colorKey(dc)] || dv;
+      });
+    }
+  }
+
+  function bindPaints(paints, dark) {
+    var changed = false;
+    var out = paints.map(function (p) {
+      if (p.type !== 'SOLID' || p.boundVariables && p.boundVariables.color) return p;
+      var k = colorKey(p.color);
+      var vv = dark ? (darkModeId ? darkVarByKey[k] : null) || (varByKey[k] && !darkByNameHasVar(varByKey[k]) ? varByKey[k] : null)
+                    : varByKey[k];
+      if (!vv) return p;
+      changed = true;
+      return figma.variables.setBoundVariableForPaint(p, 'color', vv);
+    });
+    return changed ? out : null;
+  }
+  // A themed variable must not bind a dark-frame color that merely equals
+  // its light value (it would flip to the dark value under the Dark mode).
+  function darkByNameHasVar(vr) {
+    return Object.keys(darkByName).some(function (nm) { return namedVars[nm] === vr; });
+  }
+
+  for (var bi = 0; bi < all.length; bi++) {
+    var bn = all[bi];
+    var dk = !!isDarkNode[bn.id] && hasLightRoots;
+    try {
+      if (bn.type === 'TEXT') {
+        var fsegs = bn.getStyledTextSegments(['fills']);
+        for (var fs = 0; fs < fsegs.length; fs++) {
+          var nf = bindPaints(fsegs[fs].fills, dk);
+          if (nf) bn.setRangeFills(fsegs[fs].start, fsegs[fs].end, nf);
+        }
+      } else {
+        if ('fills' in bn && bn.fills !== figma.mixed) { var f2 = bindPaints(bn.fills, dk); if (f2) bn.fills = f2; }
+        if ('strokes' in bn) { var s2 = bindPaints(bn.strokes, dk); if (s2) bn.strokes = s2; }
+      }
+    } catch (e) {}
+  }
+  if (darkModeId) {
+    for (var dr = 0; dr < roots.length; dr++) {
+      if (themeOf[roots[dr].id] !== 'dark') continue;
+      try { roots[dr].setExplicitVariableModeForCollection(targetColl, darkModeId); } catch (e) {}
+    }
+  }
+
+  // ── 1b. Color styles: reuse local ones, optionally create from variables ──
+  var styleByKey = {}, styleByVar = {};
+  var localPaint = await figma.getLocalPaintStylesAsync();
+  for (var ps = 0; ps < localPaint.length; ps++) {
+    var pst = localPaint[ps];
+    if (pst.paints.length !== 1 || pst.paints[0].type !== 'SOLID') continue;
+    var pp = pst.paints[0];
+    if (pp.boundVariables && pp.boundVariables.color) styleByVar[pp.boundVariables.color.id] = styleByVar[pp.boundVariables.color.id] || pst;
+    else if ((pp.opacity === undefined || pp.opacity > 0.99)) styleByKey[colorKey(pp.color)] = styleByKey[colorKey(pp.color)] || pst;
+  }
+  if (extra.colorStyles) {
+    Object.keys(varByKey).forEach(function (k) {
+      var vr = varByKey[k];
+      if (styleByVar[vr.id] || styleByKey[k]) return;
+      try {
+        var st = figma.createPaintStyle();
+        st.name = vr.name;
+        st.paints = [figma.variables.setBoundVariableForPaint({ type: 'SOLID', color: usage[k] ? usage[k].color : { r: 0, g: 0, b: 0 } }, 'color', vr)];
+        styleByVar[vr.id] = st;
+        created.colorStyles++;
+      } catch (e) {}
+    });
+  }
+  function styleFor(paints) {
+    if (!paints || paints === figma.mixed || paints.length !== 1 || paints[0].type !== 'SOLID') return null;
+    var p0 = paints[0];
+    if (p0.boundVariables && p0.boundVariables.color) return styleByVar[p0.boundVariables.color.id] || null;
+    if (p0.opacity !== undefined && p0.opacity < 0.99) return null;
+    return styleByKey[colorKey(p0.color)] || null;
+  }
+  if (Object.keys(styleByKey).length || Object.keys(styleByVar).length) {
+    for (var ci = 0; ci < all.length; ci++) {
+      var cn = all[ci];
+      try {
+        if (cn.type === 'TEXT') {
+          var csegs = cn.getStyledTextSegments(['fills']);
+          for (var cs2 = 0; cs2 < csegs.length; cs2++) {
+            var ts1 = styleFor(csegs[cs2].fills);
+            if (ts1) await cn.setRangeFillStyleIdAsync(csegs[cs2].start, csegs[cs2].end, ts1.id);
+          }
+        } else {
+          if ('fills' in cn) { var fs1 = styleFor(cn.fills); if (fs1) await cn.setFillStyleIdAsync(fs1.id); }
+          if ('strokes' in cn) { var ss1 = styleFor(cn.strokes); if (ss1) await cn.setStrokeStyleIdAsync(ss1.id); }
+        }
+      } catch (e) {}
+    }
+  }
+
+  // ── 2. Typography → Text Styles ─────────────────────────────────────────
+  var existingText = {};
+  var localTextStyles = await figma.getLocalTextStylesAsync();
+  for (var ts = 0; ts < localTextStyles.length; ts++) {
+    var lts = localTextStyles[ts];
+    existingText[textStyleKey({ fontName: lts.fontName, fontSize: lts.fontSize, lineHeight: lts.lineHeight, letterSpacing: lts.letterSpacing, textCase: lts.textCase })] = lts;
+  }
+  var styleNames = {};
+  for (var ti = 0; ti < all.length; ti++) {
+    var tn = all[ti];
+    if (tn.type !== 'TEXT') continue;
+    var tsegs;
+    try { tsegs = tn.getStyledTextSegments(['fontName', 'fontSize', 'lineHeight', 'letterSpacing', 'textCase']); } catch (e) { continue; }
+    for (var tj = 0; tj < tsegs.length; tj++) {
+      var sg = tsegs[tj];
+      var tkey = textStyleKey(sg);
+      var style = existingText[tkey];
+      if (!style) {
+        try {
+          style = figma.createTextStyle();
+          var sname = sizeBucket(sg.fontSize) + '/' + Math.round(sg.fontSize) + ' ' + sg.fontName.style;
+          var sn = sname, k2 = 2;
+          while (styleNames[sn]) sn = sname + ' ' + (k2++);
+          styleNames[sn] = true;
+          style.name = sn;
+          style.fontName = sg.fontName;
+          style.fontSize = sg.fontSize;
+          style.lineHeight = sg.lineHeight;
+          style.letterSpacing = sg.letterSpacing;
+          style.textCase = sg.textCase;
+          existingText[tkey] = style;
+          created.textStyles++;
+        } catch (e) { console.warn('[easyHTML] createTextStyle failed:', e); continue; }
+      } else {
+        styleNames[style.name] = true;
+      }
+      try { await tn.setRangeTextStyleIdAsync(sg.start, sg.end, style.id); } catch (e) {}
+    }
+  }
+
+  // ── 3. Shadows / blurs → Effect Styles ──────────────────────────────────
+  var existingFx = {};
+  var localFx = await figma.getLocalEffectStylesAsync();
+  for (var ei = 0; ei < localFx.length; ei++) existingFx[JSON.stringify(localFx[ei].effects)] = localFx[ei];
+  var fxCount = 0;
+  for (var xi = 0; xi < all.length; xi++) {
+    var xn = all[xi];
+    if (!('effects' in xn) || !xn.effects.length || xn.effectStyleId) continue;
+    var fkey = JSON.stringify(xn.effects);
+    var fx = existingFx[fkey];
+    if (!fx) {
+      try {
+        fx = figma.createEffectStyle();
+        var FX_NAMES = { DROP_SHADOW: 'Shadow', INNER_SHADOW: 'Inner shadow', LAYER_BLUR: 'Blur', BACKGROUND_BLUR: 'Background blur' };
+        fx.name = (FX_NAMES[xn.effects[0].type] || 'Effect') + '/' + (++fxCount);
+        fx.effects = xn.effects;
+        existingFx[fkey] = fx;
+        created.effectStyles++;
+      } catch (e) { continue; }
+    }
+    try { await xn.setEffectStyleIdAsync(fx.id); } catch (e) {}
+  }
+
+  return created;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 8b — IMAGE SOURCE METADATA & RELAUNCH HELPERS
+//
+// Every image node (and frame with background-image fills) keeps where its
+// pixels came from, so "Melhorar importação" can upgrade it later:
+//   pluginData 'easyhtml-img' = JSON { src, hiResSrc, baseUrl, scaleMode,
+//                                      layers?: [{src, hiResSrc}] }
+// `layers` (only when a frame has several image fills) lists one entry per
+// IMAGE paint in node.fills order; otherwise the top-level src/hiResSrc
+// describe the single IMAGE paint. data: URIs are not stored (size).
+// ═══════════════════════════════════════════════════════════════════════════
+
+var IMG_SOURCE_KEY = 'easyhtml-img';
+
+/**
+ * Merges one relaunch button into the node's relaunch data. setRelaunchData
+ * replaces the whole object, so callers adding other keys (e.g. 'reimport')
+ * should use this too to keep every button.
+ * @param {BaseNode} node
+ * @param {string} key  manifest relaunchButtons command
+ * @param {string} desc description shown under the button ('' for none)
+ */
+function addRelaunch(node, key, desc) {
+  if (!node || typeof node.setRelaunchData !== 'function') return;
+  try {
+    var data = {};
+    var prev = node.getRelaunchData ? node.getRelaunchData() : null;
+    if (prev) for (var k in prev) if (Object.prototype.hasOwnProperty.call(prev, k)) data[k] = prev[k];
+    data[key] = desc || '';
+    node.setRelaunchData(data);
+  } catch (e) {}
+}
+
+/** Base URL of the page being imported (link imports), or null. */
+function currentImportBaseUrl() {
+  var o = (_session && _session.options) || {};
+  if (o.baseUrl) return o.baseUrl;
+  return (o.meta && o.meta.url) || null;
+}
+
+function storableImageUrl(u) {
+  return (typeof u === 'string' && u && !/^data:/i.test(u) && u.length < 4096) ? u : null;
+}
+
+/**
+ * Stores IMG_SOURCE_KEY on a node and adds the "Importar imagens em alta
+ * resolução" relaunch button. Skipped when no entry has a usable URL.
+ * @param {SceneNode} node
+ * @param {{src:string|null, hiResSrc:string|null}[]} sources
+ * @param {string} scaleMode
+ */
+function tagImageSource(node, sources, scaleMode) {
+  var clean = [];
+  var useful = false;
+  for (var i = 0; i < sources.length; i++) {
+    var e = { src: storableImageUrl(sources[i].src), hiResSrc: storableImageUrl(sources[i].hiResSrc) };
+    if (e.src || e.hiResSrc) useful = true;
+    clean.push(e);
+  }
+  if (!useful) return;
+  var top = clean[clean.length - 1]; // topmost IMAGE paint
+  var meta = { src: top.src, hiResSrc: top.hiResSrc, baseUrl: currentImportBaseUrl(), scaleMode: scaleMode || 'FILL' };
+  if (clean.length > 1) meta.layers = clean;
+  try { node.setPluginData(IMG_SOURCE_KEY, JSON.stringify(meta)); } catch (e2) { return; }
+  addRelaunch(node, 'enhance', 'Importar imagens em alta resolução');
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 8b — PROTÓTIPO: OVERFLOW SCROLL & FIXED/STICKY
+//
+// Consome os campos de IR gerados pela SECTION 18b do ui.html:
+//   ir.scroll   { x, y }          → clipsContent + overflowDirection, e o frame
+//                                   mantém o tamanho da caixa visível (FIXED no
+//                                   eixo rolável) enquanto os filhos mantêm o
+//                                   tamanho real.
+//   ir.stickPos 'fixed'           → o nó vira filho direto do root (posição
+//                                   relativa ao viewport = topo do root), por
+//                                   cima, dentro da seção de "fixed children"
+//                                   (numberOfFixedChildren).
+//   ir.stickPos 'sticky'          → usa node.scrollBehavior = 'STICKY_SCROLLS'
+//                                   se o runtime expuser a propriedade (não está
+//                                   nas typings oficiais). Senão, quando
+//                                   ir.stickPin (sticky que fica grudado do
+//                                   início ao fim), vira fixed no scroller
+//                                   (com um espaçador no lugar, para não mexer
+//                                   no fluxo do auto layout). Os demais sticky
+//                                   rolam normalmente (limitação da API).
+//
+// No Figma, fixed children só têm efeito em frames de topo (soltos na página
+// ou dentro de uma Section) ou em frames com overflow scroll.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Fila de nós com ir.stickPos, preenchida pelos builders e consumida por root. */
+var _stickQueue = [];
+
+/** Gancho dos builders: registra um filho com ir.stickPos. @private */
+function registerStickNode(node, ir) {
+  if (node && ir && ir.stickPos) _stickQueue.push({ node: node, ir: ir });
+}
+
+/**
+ * Frame com overflow rolável: clip + overflowDirection + tamanho travado.
+ * Chamado no fim de buildFrame.
+ */
+function applyScrollFrame(f, ir) {
+  var sc = ir && ir.scroll;
+  if (!sc || !(sc.x || sc.y)) return;
+  try { f.clipsContent = true; } catch (e) {}
+  var dir = (sc.x && sc.y) ? 'BOTH' : (sc.x ? 'HORIZONTAL' : 'VERTICAL');
+  try { f.overflowDirection = dir; } catch (e) {}
+  lockScrollFrameSize(f, ir);
+}
+
+/**
+ * Garante que o frame rolável fique com o tamanho da caixa visível nos eixos
+ * roláveis: HUG cresceria até o conteúdo e acabaria com a rolagem. FILL é
+ * mantido (o tamanho vem do pai, não do conteúdo). Chamado de novo pelo pai
+ * auto layout depois de applyFlexChildSizing, que pode ter posto HUG.
+ */
+function lockScrollFrameSize(f, ir) {
+  var sc = ir && ir.scroll;
+  if (!sc || !f) return;
+  var w = f.width, h = f.height, changed = false;
+  if (sc.x) {
+    var sh = null;
+    try { sh = f.layoutSizingHorizontal; } catch (e) {}
+    if (sh !== 'FILL') {
+      if (sh === 'HUG') setSizingH(f, 'FIXED');
+      w = ir.width; changed = true;
+    }
+  }
+  if (sc.y) {
+    var sv = null;
+    try { sv = f.layoutSizingVertical; } catch (e) {}
+    if (sv !== 'FILL') {
+      if (sv === 'HUG') setSizingV(f, 'FIXED');
+      h = ir.height; changed = true;
+    }
+  }
+  if (changed) safeResize(f, w, h);
+}
+
+/** Tenta a propriedade (não documentada nas typings) scrollBehavior. @private */
+function trySetScrollBehavior(node, value) {
+  try {
+    if (!('scrollBehavior' in node)) return false;
+    node.scrollBehavior = value;
+    return node.scrollBehavior === value;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** True se `node` está dentro de `root` (ou é o próprio root). @private */
+function isInside(node, root) {
+  for (var p = node; p; p = p.parent) {
+    if (p === root) return true;
+    if (p.type === 'PAGE' || p.type === 'DOCUMENT') return false;
+  }
+  return false;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 12 — HOVER COMPONENTS (protótipo)
+//
+// O walker (ui.html) anexa `ir.hover = { ir, transition, key }` aos elementos
+// que têm regra CSS :hover que muda algo visível. Aqui, depois do build e
+// antes de componentizeRepeated:
+//   1. o nó Default vira componente (no lugar) e é trocado por uma instância,
+//      preservando posição/tamanho/props de auto layout;
+//   2. o estado Hover é construído do IR e também vira componente;
+//   3. os dois são combinados num component set com a propriedade
+//      "State" = Default / Hover;
+//   4. a variante Default ganha a reação ON_HOVER (While hovering) →
+//      CHANGE_TO Hover, com SMART_ANIMATE (duração/easing da transition CSS)
+//      ou instantânea quando não há transition.
+// Os component sets ficam numa Section "Hover components" ao lado do import,
+// fora dos frames da página. Alvos com o mesmo seletor :hover e a mesma
+// estrutura compartilham um único component set (várias instâncias).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Fila de { node, ir } preenchida em buildFigmaNode para IR com `hover`. */
+var _hoverQueue = [];
+
+/** Constrói o nó normalmente e o enfileira para o pass de hover. */
+async function buildAndQueueHover(ir) {
+  ir._hoverQueued = true;
+  var node = await buildFigmaNode(ir);
+  if (node && _session && _session.options && _session.options.hover !== false) {
+    _hoverQueue.push({ node: node, ir: ir });
+  }
+  return node;
+}
+
+/** Easing do IR ('EASE_OUT' ou {x1,y1,x2,y2}) → Easing do Figma. */
+function hoverEasing(e) {
+  if (e && typeof e === 'object') {
+    return {
+      type: 'CUSTOM_CUBIC_BEZIER',
+      easingFunctionCubicBezier: {
+        x1: safeNumber(e.x1, 0.25), y1: safeNumber(e.y1, 0.1),
+        x2: safeNumber(e.x2, 0.25), y2: safeNumber(e.y2, 1),
+      },
+    };
+  }
+  if (e === 'EASE_IN' || e === 'EASE_OUT' || e === 'EASE_IN_AND_OUT' || e === 'LINEAR') return { type: e };
+  return { type: 'EASE_IN_AND_OUT' };
+}
+
+/** transition do IR → Transition do Figma (null = mudança instantânea). */
+function hoverTransition(t) {
+  if (!t) return null;
+  var d = safeNumber(t.duration, 0);
+  if (!(d > 0)) return null;
+  return { type: 'SMART_ANIMATE', easing: hoverEasing(t.easing), duration: Math.min(10, d) };
+}
+
+/** Tira props de "filho de auto layout" que não fazem sentido dentro do set. */
+function resetVariantChildProps(comp) {
+  try { comp.layoutPositioning = 'AUTO'; } catch (e) {}
+  try { comp.layoutGrow = 0; } catch (e) {}
+  try { comp.layoutAlign = 'INHERIT'; } catch (e) {}
+}
+
+function isInsideComponentSet(node) {
+  var p = node.parent;
+  while (p && p.type !== 'PAGE') {
+    if (p.type === 'COMPONENT_SET') return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+/** Frame rolável mais próximo acima de `node` (até o root). @private */
+function nearestScrollFrame(node, root) {
+  for (var p = node.parent; p && p !== root; p = p.parent) {
+    var od = 'NONE';
+    try { od = p.overflowDirection || 'NONE'; } catch (e) {}
+    if (od !== 'NONE') return p;
+  }
+  return root;
+}
+
+/**
+ * Move `node` para o fim de `target` (seção de fixed children), mantendo a
+ * posição visual. Se o nó estava no fluxo de um auto layout, deixa um
+ * espaçador transparente do mesmo tamanho no lugar.
+ * @private
+ */
+function pinNodeToFrame(node, target) {
+  var parent = node.parent;
+  var nt = node.absoluteTransform;
+  var tt = target.absoluteTransform;
+  var relX = nt[0][2] - tt[0][2];
+  var relY = nt[1][2] - tt[1][2];
+  var w = node.width, h = node.height;
+
+  var inFlow = false;
+  try {
+    inFlow = parent && parent.layoutMode && parent.layoutMode !== 'NONE'
+      && node.layoutPositioning !== 'ABSOLUTE';
+  } catch (e) {}
+
+  if (inFlow) {
+    var sp = figma.createFrame();
+    sp.name  = (node.name || 'sticky') + ' (espaço)';
+    sp.fills = [];
+    try { sp.clipsContent = false; } catch (e) {}
+    safeResize(sp, w, h);
+    parent.insertChild(parent.children.indexOf(node), sp);
+    var sh = 'FIXED', sv = 'FIXED';
+    try { sh = node.layoutSizingHorizontal; } catch (e) {}
+    try { sv = node.layoutSizingVertical; } catch (e) {}
+    setSizingH(sp, sh === 'FILL' ? 'FILL' : 'FIXED');
+    setSizingV(sp, sv === 'FILL' ? 'FILL' : 'FIXED');
+    try { sp.layoutGrow  = node.layoutGrow;  } catch (e) {}
+    try { sp.layoutAlign = node.layoutAlign; } catch (e) {}
+  }
+
+  target.appendChild(node);
+  if (target.layoutMode && target.layoutMode !== 'NONE') {
+    try { node.layoutPositioning = 'ABSOLUTE'; } catch (e) {}
+  }
+  if (node.type !== 'TEXT' && (Math.abs(node.width - w) > 0.5 || Math.abs(node.height - h) > 0.5)) {
+    safeResize(node, w, h);
+  }
+  node.x = Math.round(safeNumber(relX, 0));
+  node.y = Math.round(safeNumber(relY, 0));
+}
+
+/**
+ * Pós-processamento de um root recém-construído: aplica fixed/sticky aos nós
+ * registrados durante o build. Chamado no import-end para cada root.
+ * @param {FrameNode|null} root
+ * @returns {{fixed:number, sticky:number, stickyAsFixed:number, stickyIgnored:number}}
+ */
+function applyScrollBehaviors(root) {
+  var queue = _stickQueue;
+  _stickQueue = [];
+  var stats = { fixed: 0, sticky: 0, stickyAsFixed: 0, stickyIgnored: 0 };
+  if (!root || !queue.length) return stats;
+
+  var pins = [];
+  for (var i = 0; i < queue.length; i++) {
+    var it = queue[i];
+    if (!it.node || it.node.removed || !isInside(it.node, root) || it.node === root) continue;
+    if (it.ir.stickPos === 'fixed') {
+      pins.push({ node: it.node, ir: it.ir, target: root });
+    } else if (it.ir.stickPos === 'sticky') {
+      if (trySetScrollBehavior(it.node, 'STICKY_SCROLLS')) { stats.sticky++; continue; }
+      if (it.ir.stickPin) {
+        pins.push({ node: it.node, ir: it.ir, target: nearestScrollFrame(it.node, root), sticky: true });
+      } else {
+        stats.stickyIgnored++;
+        try { it.node.setPluginData('easyhtml.stickPos', 'sticky'); } catch (e) {}
+      }
+    }
+  }
+
+  // Só o ancestral mais externo é movido (o descendente vai junto).
+  var pinnedIds = {};
+  for (var a = 0; a < pins.length; a++) pinnedIds[pins[a].node.id] = true;
+  pins = pins.filter(function (p) {
+    for (var q = p.node.parent; q && q !== root; q = q.parent) {
+      if (pinnedIds[q.id]) return false;
+    }
+    return true;
+  });
+
+  // Ordem estável por z-index: o maior fica por cima.
+  pins.forEach(function (p, idx) { p.order = idx; });
+  pins.sort(function (a, b) {
+    var za = (a.ir._flex && a.ir._flex.zIndex) || 0;
+    var zb = (b.ir._flex && b.ir._flex.zIndex) || 0;
+    return (za - zb) || (a.order - b.order);
+  });
+
+  var perTarget = [];
+  for (var k = 0; k < pins.length; k++) {
+    var p = pins[k];
+    try {
+      pinNodeToFrame(p.node, p.target);
+    } catch (e) {
+      console.warn('[easyHTML] Falha ao fixar "' + (p.node.name || '?') + '":', e);
+      continue;
+    }
+    var entry = null;
+    for (var t = 0; t < perTarget.length; t++) if (perTarget[t].frame === p.target) entry = perTarget[t];
+    if (!entry) {
+      var prev = 0;
+      try { prev = p.target.numberOfFixedChildren || 0; } catch (e) {}
+      entry = { frame: p.target, count: prev };
+      perTarget.push(entry);
+    }
+    entry.count++;
+    if (p.sticky) stats.stickyAsFixed++; else stats.fixed++;
+  }
+  for (var m = 0; m < perTarget.length; m++) {
+    try {
+      perTarget[m].frame.numberOfFixedChildren = Math.min(perTarget[m].count, perTarget[m].frame.children.length);
+    } catch (e) {
+      console.warn('[easyHTML] numberOfFixedChildren falhou:', e);
+    }
+  }
+
+  console.log('[easyHTML] scroll behaviors:', JSON.stringify(stats));
+  return stats;
+}
+
+
+/** Section ao lado do import que recebe os component sets de hover. */
+function createHoverSection(target) {
+  var sec = figma.createSection();
+  sec.name = 'Hover components';
+  figma.currentPage.appendChild(sec);
+  sec.x = Math.round(target.x + target.width + 200);
+  sec.y = Math.round(target.y);
+  // Remembered on the import so a re-import can drop the old section.
+  try { target.setPluginData('easyhtml-hover-section', sec.id); } catch (e) {}
+  return sec;
+}
+
+function layoutHoverSection(sec, sets) {
+  var PAD = 80, GAP = 64, y = PAD, maxW = 0;
+  for (var i = 0; i < sets.length; i++) {
+    sets[i].x = PAD;
+    sets[i].y = y;
+    y += sets[i].height + GAP;
+    maxW = Math.max(maxW, sets[i].width);
+  }
+  try { sec.resizeWithoutConstraints(Math.max(400, maxW + PAD * 2), Math.max(200, y - GAP + PAD)); } catch (e) {}
+}
+
+/** Visual padrão de component set do Figma (contorno roxo tracejado). */
+function styleComponentSet(set) {
+  try {
+    set.layoutMode = 'HORIZONTAL';
+    set.primaryAxisSizingMode = 'AUTO';
+    set.counterAxisSizingMode = 'AUTO';
+    set.counterAxisAlignItems = 'MIN';
+    set.itemSpacing = 40;
+    set.paddingTop = set.paddingRight = set.paddingBottom = set.paddingLeft = 20;
+  } catch (e) {}
+  try {
+    set.fills = [];
+    set.strokes = [{ type: 'SOLID', color: { r: 0x97 / 255, g: 0x47 / 255, b: 1 } }];
+    set.strokeWeight = 1;
+    set.dashPattern = [10, 5];
+    set.cornerRadius = 5;
+  } catch (e) {}
+}
+
+/**
+ * Transforma um nó com hover em: instância (no lugar) + component set
+ * Default/Hover (na section). Retorna { set, main } ou null.
+ */
+async function makeHoverComponentSet(node, ir, section) {
+  var parent = node.parent;
+  if (!parent) return null;
+
+  // Estado Hover: construído do IR capturado pelo walker. Os frames dele não
+  // entram no pass de componentes repetidos (filtro isInsideComponentSet).
+  var hoverNode = await buildFigmaNode(ir.hover.ir);
+  if (!hoverNode) return null;
+  section.appendChild(hoverNode);
+  // Mesmo nome de camada nos dois estados (Smart Animate casa por nome).
+  hoverNode.name = node.name;
+
+  var defComp;
+  try {
+    // Marcas de link de protótipo (pluginData) do subtree, para a instância.
+    var protoMarks = flattenTree(node).map(function (n) {
+      var m = {};
+      ['protoHref', 'protoAnchor', 'anchorId', IMG_SOURCE_KEY].forEach(function (k) {
+        try { var v = n.getPluginData(k); if (v) m[k] = v; } catch (e) {}
+      });
+      return m;
+    });
+    defComp = figma.createComponentFromNode(node);   // fica no lugar de `node`
+  } catch (e) { hoverNode.remove(); throw e; }
+  var inst = defComp.createInstance();
+  flattenTree(inst).forEach(function (n, i) {
+    var m = protoMarks[i] || {};
+    Object.keys(m).forEach(function (k) { try { n.setPluginData(k, m[k]); } catch (e) {} });
+  });
+  parent.insertChild(parent.children.indexOf(defComp), inst);
+  copyLayoutChildProps(defComp, inst);
+  inst.name = defComp.name;
+
+  var hovComp = figma.createComponentFromNode(hoverNode);
+  section.appendChild(defComp);
+  resetVariantChildProps(defComp);
+  resetVariantChildProps(hovComp);
+  defComp.name = 'State=Default';
+  hovComp.name = 'State=Hover';
+
+  var set = figma.combineAsVariants([defComp, hovComp], section);
+  var hrole = '';
+  try { hrole = defComp.getPluginData('easyhtml-role'); } catch (e) {}
+  set.name = hrole || inst.name;
+  styleComponentSet(set);
+
+  await defComp.setReactionsAsync([{
+    trigger: { type: 'ON_HOVER' },
+    actions: [{
+      type: 'NODE',
+      destinationId: hovComp.id,
+      navigation: 'CHANGE_TO',
+      transition: hoverTransition(ir.hover.transition),
+    }],
+  }]);
+  return { set: set, main: defComp };
+}
+
+/**
+ * Pass de hover. `target` é o nó colocado na página (usado para posicionar
+ * a section). Processa do mais profundo para o mais raso: um botão com hover
+ * dentro de um card com hover vira instância antes do card virar componente.
+ */
+async function buildHoverComponents(target) {
+  var queue = _hoverQueue.filter(function (q) { return q.node && !q.node.removed; });
+  _hoverQueue = [];
+  if (!queue.length) return { sets: 0, instances: 0 };
+  queue.sort(function (a, b) { return nodeDepth(b.node) - nodeDepth(a.node); });
+
+  var section = createHoverSection(target);
+  var byKey = {};
+  var sets = [];
+  var instances = 0;
+
+  for (var i = 0; i < queue.length; i++) {
+    var q = queue[i];
+    if (q.node.removed || !q.node.parent || isInsideComponentSet(q.node)) continue;
+    var h = q.ir.hover || {};
+    var key = (h.key || '') + '|' + irSignature(q.ir) + '|' + irSignature(h.ir) + '|' + JSON.stringify(h.transition || null);
+    try {
+      // Mesmo seletor + mesma estrutura → reaproveita o component set.
+      if (byKey[key] && await replaceWithInstance(q.node, byKey[key].main)) { instances++; continue; }
+      var res = await makeHoverComponentSet(q.node, q.ir, section);
+      if (!res) continue;
+      if (!byKey[key]) byKey[key] = res;
+      sets.push(res.set);
+      instances++;
+    } catch (e) {
+      console.warn('[easyHTML] hover component failed for "' + (q.ir.name || '?') + '":', e);
+    }
+  }
+
+  if (!sets.length) { section.remove(); return { sets: 0, instances: 0 }; }
+  layoutHoverSection(section, sets);
+  return { sets: sets.length, instances: instances };
 }
 
 
@@ -1614,19 +3005,511 @@ function createMasterContainer(frames) {
   return master;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 12 — PROTOTYPE LINKS (sections, anchors, links between pages)
+//
+// Multi-viewport imports are placed in a Section (frames side by side) so
+// every root stays a top-level prototype screen. After the build:
+//   1. Every root remembers where it came from (pluginData `sourceUrl` +
+//      `viewport`), so later imports can link to it.
+//   2. Same-page anchors (`<a href="#id">`) → ON_CLICK · Scroll to the target.
+//   3. Links whose URL matches a root on the current page with the SAME
+//      viewport → ON_CLICK · Navigate to that frame. Unresolved links keep
+//      their URL (pluginData `protoHref`) and are wired when the destination
+//      page is imported later.
+//   4. The first frame of each viewport becomes a flow starting point.
+// Link nodes are tagged at build time through a thin wrapper around
+// buildFigmaNode (see bottom of this section).
+// ═══════════════════════════════════════════════════════════════════════════
+
+var PROTO_SECTION_GAP = 100;
+var PROTO_SECTION_PAD = 80;
+
+/** Root node id → { sourceUrl, viewport } of the import in progress. */
+var _protoRootIRs = {};
+
+/**
+ * Places several root frames side by side inside a Section.
+ * @param {FrameNode[]} frames
+ * @returns {SectionNode|FrameNode}
+ */
+function protoCreateSection(frames) {
+  var section;
+  try { section = figma.createSection(); }
+  catch (e) { return createMasterContainer(frames); } // very old API: keep the legacy wrapper
+  var first = frames[0];
+  var nm = (first && first.name) || 'Página';
+  section.name = nm.split(' — ')[0] || nm;
+  var x = PROTO_SECTION_PAD, maxH = 0;
+  for (var i = 0; i < frames.length; i++) {
+    var f = frames[i];
+    section.appendChild(f);
+    f.x = x;
+    f.y = PROTO_SECTION_PAD;
+    x += f.width + PROTO_SECTION_GAP;
+    maxH = Math.max(maxH, f.height);
+  }
+  var w = x - PROTO_SECTION_GAP + PROTO_SECTION_PAD;
+  var h = maxH + PROTO_SECTION_PAD * 2;
+  try { section.resizeWithoutConstraints(Math.max(1, w), Math.max(1, h)); } catch (e) {}
+  return section;
+}
+
+/**
+ * Canonical form of a URL for page matching: no hash, no default port, no
+ * "www.", http ≡ https, no trailing slash, "/index.html" ≡ "/".
+ * @param {string} href
+ * @returns {string} '' when the value is not an http(s) URL
+ */
+function protoNormUrl(href) {
+  if (!href || typeof href !== 'string') return '';
+  var m = /^(https?):\/\/([^\/?#]+)([^?#]*)(\?[^#]*)?/i.exec(href.trim());
+  if (!m) return '';
+  var host = m[2].toLowerCase().replace(/^www\./, '').replace(/:(80|443)$/, '');
+  var path = m[3] || '';
+  try { path = decodeURI(path); } catch (e) {}
+  path = path.replace(/\/(index|default)\.(html?|php|aspx?)$/i, '/').replace(/\/+$/, '');
+  var query = m[4] && m[4] !== '?' ? m[4] : '';
+  return host + path + query;
+}
+
+function protoKey(url, viewport) {
+  var u = protoNormUrl(url);
+  return u ? u + '|' + (viewport || 'desktop') : '';
+}
+
+/** Tags a freshly built node with the link/anchor info its IR carries. */
+function protoTagNode(ir, node) {
+  if (!node || !ir || typeof node.setPluginData !== 'function') return;
+  try {
+    if (ir.anchorId) node.setPluginData('anchorId', String(ir.anchorId));
+    var pl = ir.protoLink;
+    if (!pl) return;
+    if (pl.anchor) node.setPluginData('protoAnchor', String(pl.anchor));
+    if (pl.href && protoNormUrl(pl.href)) node.setPluginData('protoHref', pl.href);
+  } catch (e) {}
+}
+
+/**
+ * Components hook (replaceWithInstance): copies the link tags of the
+ * original subtree onto the matching instance layers.
+ */
+function protoCarryOver(srcList, dstList) {
+  var keys = ['protoHref', 'protoAnchor', 'anchorId', IMG_SOURCE_KEY];
+  for (var i = 0; i < srcList.length && i < dstList.length; i++) {
+    for (var k = 0; k < keys.length; k++) {
+      try {
+        var v = srcList[i].getPluginData(keys[k]);
+        if (v) dstList[i].setPluginData(keys[k], v);
+      } catch (e) {}
+    }
+  }
+}
+
+function protoIsInInstance(node) {
+  var p = node.parent;
+  while (p && p.type !== 'PAGE' && p.type !== 'DOCUMENT') {
+    if (p.type === 'INSTANCE') return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+function protoNavigate(destId) {
+  return [{
+    trigger: { type: 'ON_CLICK' },
+    actions: [{ type: 'NODE', destinationId: destId, navigation: 'NAVIGATE', transition: null }],
+  }];
+}
+
+function protoScrollTo(destId) {
+  return [{
+    trigger: { type: 'ON_CLICK' },
+    actions: [{
+      type: 'NODE', destinationId: destId, navigation: 'SCROLL_TO',
+      transition: { type: 'SCROLL_ANIMATE', easing: { type: 'EASE_OUT' }, duration: 0.3 },
+    }],
+  }];
+}
+
+async function protoSetReactions(node, reactions) {
+  // Mantém as reações que não são de clique (ex.: ON_HOVER herdado de um
+  // componente de hover): trocar `reactions` numa instância substitui tudo.
+  try {
+    var keep = (node.reactions || []).filter(function (r) {
+      return !(r && r.trigger && r.trigger.type === 'ON_CLICK');
+    });
+    reactions = keep.concat(reactions);
+  } catch (e) {}
+  try { await node.setReactionsAsync(reactions); return true; }
+  catch (e) { console.warn('[easyHTML] setReactionsAsync failed:', e); return false; }
+}
+
+/** Nearest ancestor (or self) that is an imported root (has `viewport`). */
+function protoRootOf(node) {
+  var n = node;
+  while (n && n.type !== 'PAGE' && n.type !== 'DOCUMENT') {
+    try { if (n.getPluginData('viewport')) return n; } catch (e) {}
+    n = n.parent;
+  }
+  return null;
+}
+
+/** Nodes of `root` (root included) carrying any of the given pluginData keys. */
+function protoFindTagged(root, keys) {
+  var out = [];
+  try { if (keys.some(function (k) { return root.getPluginData(k); })) out.push(root); } catch (e) {}
+  try {
+    if ('findAllWithCriteria' in root) out = out.concat(root.findAllWithCriteria({ pluginData: { keys: keys } }));
+  } catch (e) {
+    try { out = out.concat(root.findAll(function (n) { return keys.some(function (k) { return n.getPluginData(k); }); })); } catch (e2) {}
+  }
+  return out;
+}
+
+/**
+ * Post-build pass over the new root frames (their IR comes from
+ * _protoRootIRs). Returns { anchors, links, pending, resolvedOld }.
+ */
+async function applyPrototypeLinks(created, opts) {
+  var res = { anchors: 0, links: 0, pending: 0, resolvedOld: 0 };
+  opts = opts || {};
+
+  // 1. Remember each root's page + viewport (always: future imports may link).
+  var newRoots = [];
+  for (var i = 0; i < created.length; i++) {
+    var root = created[i];
+    if (!root || root.removed) continue;
+    var rir = _protoRootIRs[root.id] || {};
+    try {
+      root.setPluginData('viewport', String(rir.viewport || 'desktop'));
+      if (rir.sourceUrl) root.setPluginData('sourceUrl', String(rir.sourceUrl));
+    } catch (e) {}
+    newRoots.push(root);
+  }
+  _protoRootIRs = {};
+  if (!opts.protoLinks) return res;
+
+  // Destination index: url|viewport → root frame. New roots take precedence
+  // over older imports of the same page.
+  var index = {};
+  var newIds = {};
+  newRoots.forEach(function (r) {
+    newIds[r.id] = true;
+    var k = protoKey(r.getPluginData('sourceUrl'), r.getPluginData('viewport'));
+    if (k && !index[k]) index[k] = r;
+  });
+  var oldRoots = [];
+  try {
+    oldRoots = figma.currentPage.findAllWithCriteria({ types: ['FRAME'], pluginData: { keys: ['sourceUrl'] } });
+  } catch (e) {}
+  oldRoots.forEach(function (r) {
+    if (newIds[r.id]) return;
+    var k = protoKey(r.getPluginData('sourceUrl'), r.getPluginData('viewport'));
+    if (k && !index[k]) index[k] = r;
+  });
+
+  // 2 + 3. Links inside the new roots.
+  var seen = {};
+  for (var ri = 0; ri < newRoots.length; ri++) {
+    var nr = newRoots[ri];
+    var vp = nr.getPluginData('viewport');
+    var tagged = protoFindTagged(nr, ['protoHref', 'protoAnchor', 'anchorId']);
+    var targets = {};
+    tagged.forEach(function (n) {
+      var a = n.getPluginData('anchorId');
+      if (a && !targets[a]) targets[a] = n;
+    });
+    for (var ti = 0; ti < tagged.length; ti++) {
+      var node = tagged[ti];
+      if (seen[node.id]) continue;
+      seen[node.id] = true;
+      var anchor = node.getPluginData('protoAnchor');
+      var href   = node.getPluginData('protoHref');
+      if (!anchor && !href) continue;
+      try { node.setPluginData('protoVp', vp); } catch (e) {}
+
+      if (anchor && targets[anchor] && targets[anchor] !== node) {
+        if (await protoSetReactions(node, protoScrollTo(targets[anchor].id))) res.anchors++;
+        continue;
+      }
+      var dest = href ? index[protoKey(href, vp)] : null;
+      if (dest && dest !== nr) {
+        if (await protoSetReactions(node, protoNavigate(dest.id))) {
+          try { node.setPluginData('protoDest', dest.id); } catch (e) {}
+          res.links++;
+        }
+        continue;
+      }
+      // Unresolved (or self-link): don't inherit a main component's link.
+      if (protoIsInInstance(node) && node.reactions && node.reactions.length) await protoSetReactions(node, []);
+      if (href && !dest) res.pending++;
+    }
+  }
+
+  // 3b. Older links waiting for one of the pages imported now.
+  var newKeys = {};
+  newRoots.forEach(function (r) {
+    var k = protoKey(r.getPluginData('sourceUrl'), r.getPluginData('viewport'));
+    if (k) newKeys[k] = r;
+  });
+  if (Object.keys(newKeys).length) {
+    var waiting = [];
+    try { waiting = figma.currentPage.findAllWithCriteria({ pluginData: { keys: ['protoHref'] } }); } catch (e) {}
+    for (var wi = 0; wi < waiting.length; wi++) {
+      var wn = waiting[wi];
+      if (seen[wn.id]) continue;
+      // Layers of hover main components (outside any imported page) would
+      // pass a wrong destination on to every instance: skip them.
+      var wr = protoRootOf(wn);
+      if (!wr) continue;
+      var wvp = wn.getPluginData('protoVp') || wr.getPluginData('viewport') || 'desktop';
+      var target = newKeys[protoKey(wn.getPluginData('protoHref'), wvp)];
+      if (!target || protoRootOf(wn) === target) continue;
+      // Only links still waiting: no reaction yet, or their old destination is gone.
+      var hasReactions = wn.reactions && wn.reactions.length > 0;
+      if (hasReactions) {
+        var prev = wn.getPluginData('protoDest');
+        if (!prev) continue;
+        var prevNode = null;
+        try { prevNode = await figma.getNodeByIdAsync(prev); } catch (e) {}
+        if (prevNode && !prevNode.removed) continue;
+      }
+      if (await protoSetReactions(wn, protoNavigate(target.id))) {
+        try { wn.setPluginData('protoDest', target.id); } catch (e) {}
+        res.resolvedOld++;
+      }
+    }
+  }
+
+  // 4. Flow starting point: first frame of each viewport of this import.
+  if (opts.protoFlowStart !== false) {
+    try {
+      var flows = (figma.currentPage.flowStartingPoints || []).slice();
+      var have = {};
+      flows.forEach(function (f) { have[f.nodeId] = true; });
+      var vpDone = {};
+      var changed = false;
+      newRoots.forEach(function (r) {
+        var v = r.getPluginData('viewport');
+        if (vpDone[v]) return;
+        vpDone[v] = true;
+        if (have[r.id]) return;
+        flows.push({ nodeId: r.id, name: r.name });
+        changed = true;
+      });
+      if (changed) figma.currentPage.flowStartingPoints = flows;
+    } catch (e) { console.warn('[easyHTML] flowStartingPoints failed:', e); }
+  }
+  return res;
+}
+
+// buildFigmaNode wrapper: tags link / anchor-target nodes as they are built.
+// Kept outside the dispatcher so the other passes stay untouched.
+var _protoBuildBase = buildFigmaNode;
+buildFigmaNode = async function (ir) {
+  var node = await _protoBuildBase(ir);
+  if (ir && ir.isRoot && node) _protoRootIRs[node.id] = {
+    sourceUrl: ir.sourceUrl,
+    // Tema entra na chave: a versão escura só liga com a versão escura.
+    viewport: (ir.viewport || 'desktop') + (ir.theme && ir.theme !== 'auto' ? '-' + ir.theme : ''),
+  };
+  if (ir && (ir.protoLink || ir.anchorId)) protoTagNode(ir, node);
+  return node;
+};
+
+
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SECTION 10 — PLUGIN HANDLER (MAIN ENTRY POINT)
 // ═══════════════════════════════════════════════════════════════════════════
 
 let _session = null;
+var SETTINGS_KEY = 'easyhtml-settings-v1';
+// pluginData key on the top imported node (frame/section): JSON describing
+// where the import came from ({ kind:'url'|'html', url, viewports, mode, ... }).
+var SOURCE_KEY = 'easyhtml-source';
+var SECTION_PADDING = 80;
 let _imageMapSession = {};
 
-figma.ui.onmessage = async function (msg) {
+// ── Re-import (relaunch button "Re-importar") ─────────────────────────────
+// manifest.json declares relaunchButtons [{ command:'reimport' }]. The top
+// imported node gets setRelaunchData({ reimport }) so Figma shows the button
+// in the properties panel; clicking it runs the plugin with
+// figma.command === 'reimport' (normal launches have figma.command === '').
+var _launchReimportSent = false;
+
+/** Stores the import source on the node + sets the relaunch button. */
+function storeSourceMeta(node, meta) {
+  var stored = meta;
+  try {
+    node.setPluginData(SOURCE_KEY, JSON.stringify(meta));
+  } catch (e) {
+    // Too big for pluginData (embedded HTML): keep the rest of the metadata.
+    stored = Object.assign({}, meta);
+    delete stored.html;
+    try { node.setPluginData(SOURCE_KEY, JSON.stringify(stored)); } catch (e2) { return; }
+  }
+  var desc;
+  if (stored.kind === 'url' && stored.url) {
+    desc = 'Importa de novo a partir de ' + stored.url;
+  } else if (stored.html) {
+    desc = 'Importa de novo a partir do HTML colado';
+  } else {
+    desc = 'HTML grande demais para guardar: re-importar pede o arquivo original';
+  }
+  if (desc.length > 120) desc = desc.slice(0, 119) + '…';
+  try { addRelaunch(node, 'reimport', desc); } catch (e) {}
+}
+
+/** Reads SOURCE_KEY on node; returns the parsed meta or null. */
+function readSourceMeta(node) {
+  try {
+    var raw = node.getPluginData(SOURCE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+/** node or its nearest ancestor carrying SOURCE_KEY → { node, meta } | null. */
+function findSourceNode(node) {
+  for (var n = node; n && n.type !== 'PAGE' && n.type !== 'DOCUMENT'; n = n.parent) {
+    var meta = readSourceMeta(n);
+    if (meta) return { node: n, meta: meta };
+  }
+  return null;
+}
+
+function postReimport(node, meta, auto) {
+  figma.ui.postMessage({
+    type: 'reimport', meta: meta, nodeId: node.id,
+    nodeType: node.type, name: node.name, auto: !!auto,
+  });
+}
+
+/** Tells the UI whether the selection belongs to an import (no HTML sent). */
+function postSelectionSource() {
+  var sel = figma.currentPage.selection;
+  var found = sel.length === 1 ? findSourceNode(sel[0]) : null;
+  var info = null;
+  if (found) {
+    info = {
+      nodeId: found.node.id, name: found.node.name, nodeType: found.node.type,
+      kind: found.meta.kind, url: found.meta.url || null, hasHtml: !!found.meta.html,
+    };
+  }
+  figma.ui.postMessage({ type: 'selection-source', info: info });
+}
+figma.on('selectionchange', postSelectionSource);
+
+/**
+ * Puts `target` where the node `oldId` was (same parent, same index, same
+ * x/y) and removes the old node. Returns true when it replaced something.
+ */
+async function replaceOldNode(target, oldId) {
+  var old = null;
+  try { old = await figma.getNodeByIdAsync(oldId); } catch (e) {}
+  if (!old || old.removed || old === target || !old.parent) return false;
+  var parent = old.parent;
+  var idx = parent.children.indexOf(old);
+  var x = old.x, y = old.y;
+  if (target.type !== 'SECTION' && old.type !== 'SECTION') target.name = old.name;
+  parent.insertChild(Math.max(0, idx), target);
+  target.x = x;
+  target.y = y;
+  var oldHover = '';
+  try { oldHover = old.getPluginData('easyhtml-hover-section'); } catch (e) {}
+  old.remove();
+  if (oldHover) {
+    try { var hs = await figma.getNodeByIdAsync(oldHover); if (hs && !hs.removed) hs.remove(); } catch (e) {}
+  }
+  return true;
+}
+
+// Import messages are handled strictly one after another: a second import
+// (re-import, bulk page, MCP job) must not replace _session while an earlier
+// import-end is still awaiting fonts or images.
+var _importQueue = Promise.resolve();
+figma.ui.onmessage = function (msg) {
+  if (msg && typeof msg.type === 'string' && /^import-/.test(msg.type)) {
+    _importQueue = _importQueue.then(function () { return handleUiMessage(msg); })
+      .catch(function (e) { console.error('[easyHTML] import message failed:', e); });
+    return _importQueue;
+  }
+  return handleUiMessage(msg);
+};
+
+async function handleUiMessage(msg) {
 
   if (msg.type === 'import-start') {
-    _session = { chunks: [], receivedImages: 0 };
+    _session = { chunks: [], receivedImages: 0, options: {} };
     _imageMapSession = {};
+    _sigNodes = {};
+    _hoverQueue = [];
+    _stickQueue = [];
+    return;
+  }
+
+  if (msg.type === 'import-options') {
+    if (_session) _session.options = msg.options || {};
+    return;
+  }
+
+  if (msg.type === 'check-fonts') {
+    await loadAvailableFonts();
+    var fams = msg.families || [];
+    var missing = [];
+    for (var cf = 0; cf < fams.length; cf++) {
+      var name = cleanFamily(fams[cf]);
+      if (!name || GENERIC_FAMILIES[name.toLowerCase()] || availableFamily(name)) continue;
+      var sug = resolveFontName(name, 400, 'normal', msg.stacks && msg.stacks[name] ? msg.stacks[name] : [name]);
+      missing.push({ family: name, suggestion: sug.family });
+    }
+    figma.ui.postMessage({
+      type: 'font-check',
+      missing: missing,
+      families: Object.keys(_availFonts || {}).map(function (k) { return _availFonts[k].family; }).sort(),
+    });
+    return;
+  }
+
+  if (msg.type === 'get-settings') {
+    _uiReady = true;
+    try {
+      var saved = await figma.clientStorage.getAsync(SETTINGS_KEY);
+      figma.ui.postMessage({ type: 'settings', settings: saved || null });
+      if (_pendingQuickUrl) {
+        figma.ui.postMessage({ type: 'quick-import-url', url: _pendingQuickUrl });
+        _pendingQuickUrl = null;
+      }
+    } catch (e) {}
+    // The UI asks for settings once, right after it loads: a safe moment to
+    // tell it about the selection and, when launched from the relaunch
+    // button, to start the re-import (settings arrive first, so the UI can
+    // restore them afterwards).
+    postSelectionSource();
+    if (figma.command === 'reimport' && !_launchReimportSent) {
+      _launchReimportSent = true;
+      var found = findSourceNode(figma.currentPage.selection[0]);
+      if (found) {
+        postReimport(found.node, found.meta, true);
+      } else {
+        figma.notify('Selecione um frame importado pelo easyHTML para re-importar.');
+      }
+    }
+    return;
+  }
+
+  if (msg.type === 'reimport-request') {
+    var reqNode = null;
+    try { reqNode = msg.nodeId ? await figma.getNodeByIdAsync(msg.nodeId) : null; } catch (e) {}
+    var reqFound = findSourceNode(reqNode || figma.currentPage.selection[0]);
+    if (reqFound) postReimport(reqFound.node, reqFound.meta, false);
+    else figma.ui.postMessage({ type: 'reimport-unavailable' });
+    return;
+  }
+
+  if (msg.type === 'save-settings') {
+    try { await figma.clientStorage.setAsync(SETTINGS_KEY, msg.settings || {}); } catch (e) {}
     return;
   }
 
@@ -1656,14 +3539,17 @@ figma.ui.onmessage = async function (msg) {
     let roots;
     try {
       roots = JSON.parse(_session.chunks.join(''));
+      _session.chunks = null; // the IR can be tens of MB: free it now
     } catch(e) {
       figma.notify('Failed to parse JSON chunks');
+      figma.ui.postMessage({ type: 'error', text: 'Falha ao ler os dados da importação.' });
       return;
     }
     
     try {
       var total   = roots.length;
       var created = [];
+      var createdThemes = {};
 
       // ── Progress: font loading ────────────────────────────────────────────
       figma.ui.postMessage({ type: 'status', text: 'Carregando fontes\u2026', i: 0, total: 1 });
@@ -1676,6 +3562,15 @@ figma.ui.onmessage = async function (msg) {
       try { await figma.loadFontAsync({ family: 'DM Serif Display', style: 'Regular' }); _fontCache['DM Serif Display\x00Regular'] = true; } catch (e) {}
       try { await figma.loadFontAsync({ family: 'DM Serif Display', style: 'Italic'  }); _fontCache['DM Serif Display\x00Italic']  = true; } catch (e) {}
 
+      // Font resolution: what Figma has installed + the user's mapping.
+      await loadAvailableFonts();
+      _fontSubstitutions = {};
+      _ensureMemo = {};
+      _fontFailed = {};
+      _fontMap = {};
+      var fm = (_session.options && _session.options.fontMap) || {};
+      Object.keys(fm).forEach(function (k) { if (fm[k]) _fontMap[k.toLowerCase()] = fm[k]; });
+
       // Pre-scan: collect every (family, weight, fontStyle) triple.
       var seenFonts = {};
       for (var r = 0; r < roots.length; r++) collectFontsFromIR(roots[r], seenFonts);
@@ -1683,7 +3578,7 @@ figma.ui.onmessage = async function (msg) {
       var fontKeys = Object.keys(seenFonts);
       for (var fi = 0; fi < fontKeys.length; fi++) {
         var fd = seenFonts[fontKeys[fi]];
-        await ensureFont(fd.family, fd.weight, fd.fontStyle);
+        await ensureFont(fd.family, fd.weight, fd.fontStyle, fd.stack);
       }
 
       // ── Build each root frame with per-root error boundary ────────────────
@@ -1697,8 +3592,10 @@ figma.ui.onmessage = async function (msg) {
 
         try {
           var n = await buildFigmaNode(roots[i]);
+          applyScrollBehaviors(n);
           if (!n) continue;
-          n.name = (roots[i].name || 'Frame') + ' ' + (i + 1);
+          n.name = roots[i].name || ('Frame ' + (i + 1));
+          createdThemes[n.id] = roots[i].theme || 'auto';
           created.push(n);
         } catch (rootErr) {
           console.error('[easyHTML] Failed to build root ' + (i + 1) + ':', rootErr);
@@ -1706,7 +3603,7 @@ figma.ui.onmessage = async function (msg) {
       }
 
       if (!created.length) {
-        figma.ui.postMessage({ type: 'done', count: 0 });
+        figma.ui.postMessage({ type: 'done', count: 0, nodeId: null });
         return;
       }
 
@@ -1716,15 +3613,101 @@ figma.ui.onmessage = async function (msg) {
         target = created[0];
         figma.currentPage.appendChild(target);
       } else {
-        target = createMasterContainer(created);
+        target = protoCreateSection(created); // SECTION 12: Section instead of the 'Slides' wrapper
         figma.currentPage.appendChild(target);
       }
-      target.x = 0;
+      // Place next to existing content instead of on top of it.
+      var maxX = 0;
+      var others = figma.currentPage.children;
+      for (var oi = 0; oi < others.length; oi++) {
+        if (others[oi] === target) continue;
+        maxX = Math.max(maxX, others[oi].x + others[oi].width + 100);
+      }
+      target.x = Math.round(maxX);
       target.y = 0;
+
+      // ── Section wrapper + source metadata (bulk import, re-import) ─────
+      var opts0 = _session.options || {};
+      if (opts0.section && target.type === 'SECTION') {
+        // Already a Section (several viewports/themes): just name it.
+        target.name = opts0.sectionName || target.name;
+      } else if (opts0.section) {
+        try {
+          var section = figma.createSection();
+          section.name = opts0.sectionName || target.name;
+          figma.currentPage.appendChild(section);
+          section.x = target.x;
+          section.y = target.y;
+          section.appendChild(target);
+          target.x = SECTION_PADDING;
+          target.y = SECTION_PADDING;
+          section.resizeWithoutConstraints(target.width + SECTION_PADDING * 2, target.height + SECTION_PADDING * 2);
+          target = section;
+        } catch (e) { console.warn('[easyHTML] section wrap failed:', e); }
+      }
+      if (opts0.meta) storeSourceMeta(target, opts0.meta);
+
+      // ── Re-import: take the old node's place, then drop it ────────────
+      // Only reached once the new node was built, so a failed re-import
+      // never destroys the previous version.
+      var replaced = false;
+      if (opts0.replaceNodeId) {
+        try { replaced = await replaceOldNode(target, opts0.replaceNodeId); }
+        catch (e) { console.warn('[easyHTML] replace failed:', e); }
+      }
+      addRelaunch(target, 'enhance', 'Baixar as imagens desta importação em alta resolução');
+
+      // ── Design-system pass ────────────────────────────────────────────
+      var opts = _session.options || {};
+      var summary = { components: 0, instances: 0, variables: 0, textStyles: 0, effectStyles: 0, reused: 0 };
+      if (opts.hover !== false && _hoverQueue.length) {
+        figma.ui.postMessage({ type: 'status', text: 'Criando componentes de hover\u2026', i: total, total: total });
+        try { var hres = await buildHoverComponents(target); summary.hoverSets = hres.sets; } catch (e) { console.warn('[easyHTML] hover pass failed:', e); }
+      }
+      if (opts.components) {
+        figma.ui.postMessage({ type: 'status', text: 'Criando componentes\u2026', i: total, total: total });
+        try {
+          var cres = await componentizeRepeated();
+          summary.components = cres.components;
+          summary.instances  = cres.instances;
+        } catch (e) { console.warn('[easyHTML] components pass failed:', e); }
+      }
+      if (opts.tokens) {
+        figma.ui.postMessage({ type: 'status', text: 'Criando vari\u00e1veis e estilos\u2026', i: total, total: total });
+        try {
+          var tokRoots = created.map(function (c) { return c.removed ? null : c; }).filter(Boolean);
+          // Hover main components live in their own Section, outside the roots.
+          try {
+            var hsId = target.getPluginData('easyhtml-hover-section');
+            var hsNode = hsId ? await figma.getNodeByIdAsync(hsId) : null;
+            if (hsNode && !hsNode.removed) tokRoots.push(hsNode);
+          } catch (e) {}
+          var tres = await applyTokens(tokRoots, opts.cssTokens,
+            { themes: createdThemes, colorStyles: !!opts.colorStyles, libraryVars: opts.libraryVars !== false, reimport: !!opts.replaceNodeId });
+          summary.colorStyles  = tres.colorStyles;
+          summary.darkMode     = tres.darkMode;
+          summary.darkModeError = tres.darkModeError;
+          summary.variables    = tres.variables;
+          summary.textStyles   = tres.textStyles;
+          summary.effectStyles = tres.effectStyles;
+          summary.reused       = tres.reused;
+          summary.libraryVars  = tres.libraryVars;
+        } catch (e) { console.warn('[easyHTML] tokens pass failed:', e); }
+      }
+
+      // ── Prototype links (SECTION 12) ───────────────────────────────────
+      try {
+        var pres = await applyPrototypeLinks(created, opts);
+        summary.protoLinks = pres.anchors + pres.links + pres.resolvedOld;
+      } catch (e) { console.warn('[easyHTML] prototype links pass failed:', e); }
 
       figma.currentPage.selection = [target];
       figma.viewport.scrollAndZoomIntoView([target]);
-      figma.ui.postMessage({ type: 'done', count: created.length });
+      if (replaced) figma.notify('Re-importado');
+      summary.fontSubstitutions = _fontSubstitutions;
+      figma.ui.postMessage({ type: 'done', count: created.length, summary: summary, nodeId: target.id, replaced: replaced });
+      // Free per-import state (IR references can be large).
+      _sigNodes = {}; _hoverQueue = []; _stickQueue = [];
 
     } catch (err) {
       figma.ui.postMessage({
@@ -1736,4 +3719,200 @@ figma.ui.onmessage = async function (msg) {
   }
 
   if (msg.type === 'close') figma.closePlugin();
-};
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 11 — ENHANCE IMPORT (relaunch command 'enhance')
+//
+// "Melhorar importação" on an imported frame/section, or "Importar imagens em
+// alta resolução" on an image layer (same command, different description).
+// Flow:
+//   1. startEnhance collects nodes under the selection carrying
+//      IMG_SOURCE_KEY and waits for the UI handshake ('enhance-ready').
+//   2. The UI fetches hiResSrc (else src again, via fetchImageBytes and the
+//      CORS proxy) and posts 'enhance-image' per item, then 'enhance-done'.
+//   3. applyEnhancedImage swaps only the IMAGE paint's imageHash (scaleMode,
+//      imageTransform, filters kept) when the new image is larger.
+// Self-contained: uses its own figma.ui.on('message') listener so it never
+// interleaves with the import handler above.
+// ═══════════════════════════════════════════════════════════════════════════
+
+var _enhance = null;        // { items, byKey, closeWhenDone, sent, chain, counts }
+var _enhanceUiReady = false;
+
+/** Nodes under (and including) `roots` that carry IMG_SOURCE_KEY. */
+function findImageSourceNodes(roots) {
+  var out = [];
+  var seen = {};
+  function add(n) {
+    if (!n || seen[n.id]) return;
+    seen[n.id] = true;
+    var raw = '';
+    try { raw = n.getPluginData(IMG_SOURCE_KEY); } catch (e) {}
+    if (raw) out.push(n);
+  }
+  for (var i = 0; i < roots.length; i++) {
+    var r = roots[i];
+    add(r);
+    if (!('findAll' in r)) continue;
+    var found = null;
+    try { found = r.findAllWithCriteria({ pluginData: { keys: [IMG_SOURCE_KEY] } }); } catch (e) { found = null; }
+    if (!found) {
+      try { found = r.findAll(function (n) { return !!n.getPluginData(IMG_SOURCE_KEY); }); } catch (e2) { found = []; }
+    }
+    for (var j = 0; j < found.length; j++) add(found[j]);
+  }
+  return out;
+}
+
+/** Flattens the stored metadata into one request per IMAGE paint. */
+function enhanceItemsFor(nodes) {
+  var items = [];
+  for (var i = 0; i < nodes.length; i++) {
+    var meta;
+    try { meta = JSON.parse(nodes[i].getPluginData(IMG_SOURCE_KEY)); } catch (e) { continue; }
+    if (!meta) continue;
+    var layers = (meta.layers && meta.layers.length) ? meta.layers : [{ src: meta.src, hiResSrc: meta.hiResSrc }];
+    for (var k = 0; k < layers.length; k++) {
+      if (!layers[k].src && !layers[k].hiResSrc) continue;
+      items.push({
+        nodeId: nodes[i].id, layer: k,
+        src: layers[k].src || null, hiResSrc: layers[k].hiResSrc || null,
+        baseUrl: meta.baseUrl || null, scaleMode: meta.scaleMode || 'FILL',
+        layerCount: layers.length,
+      });
+    }
+  }
+  return items;
+}
+
+function finishEnhance(text) {
+  var st = _enhance;
+  _enhance = null;
+  figma.ui.postMessage({ type: 'enhance-finished' });
+  if (st && st.closeWhenDone) {
+    figma.closePlugin(text);
+  } else {
+    figma.notify(text);
+    try { figma.ui.resize(520, 640); } catch (e) {}
+  }
+}
+
+function sendEnhanceRequest() {
+  if (!_enhance || _enhance.sent || !_enhanceUiReady) return;
+  _enhance.sent = true;
+  figma.ui.postMessage({ type: 'enhance-start', items: _enhance.items, settings: _enhance.settings });
+}
+
+/**
+ * Starts "Melhorar importação" on the current selection.
+ * @param {boolean} closeWhenDone  true when the plugin was launched only for this
+ */
+async function startEnhance(closeWhenDone) {
+  var sel = figma.currentPage.selection;
+  if (!sel.length) {
+    var t0 = 'Selecione uma importação ou uma imagem para melhorar.';
+    if (closeWhenDone) figma.closePlugin(t0); else figma.notify(t0);
+    return;
+  }
+  var items = enhanceItemsFor(findImageSourceNodes(sel));
+  if (!items.length) {
+    var t1 = 'Nenhuma imagem importada pelo plugin na seleção.';
+    if (closeWhenDone) figma.closePlugin(t1); else figma.notify(t1);
+    return;
+  }
+  var settings = null;
+  try { settings = await figma.clientStorage.getAsync(SETTINGS_KEY); } catch (e) {}
+  var byKey = {};
+  for (var i = 0; i < items.length; i++) byKey[items[i].nodeId + ':' + items[i].layer] = items[i];
+  _enhance = {
+    items: items, byKey: byKey, settings: settings || null,
+    closeWhenDone: !!closeWhenDone, sent: false,
+    chain: Promise.resolve(),
+    counts: { upgraded: 0, unchanged: 0, failed: 0 },
+  };
+  try { figma.ui.resize(300, 140); } catch (e) {}
+  sendEnhanceRequest();
+}
+
+/** Applies one fetched image to its node. Returns 'upgraded'|'unchanged'|'failed'. */
+async function applyEnhancedImage(msg) {
+  var item = _enhance && _enhance.byKey[msg.nodeId + ':' + (msg.layer || 0)];
+  if (!item || !msg.bytes || !msg.bytes.length) return 'failed';
+  var node = null;
+  try { node = await figma.getNodeByIdAsync(msg.nodeId); } catch (e) {}
+  if (!node || !('fills' in node) || node.fills === figma.mixed) return 'failed';
+
+  var image;
+  try { image = figma.createImage(msg.bytes); } catch (e) { return 'failed'; }
+
+  var fills = node.fills.slice();
+  var imageIdx = [];
+  for (var i = 0; i < fills.length; i++) if (fills[i].type === 'IMAGE') imageIdx.push(i);
+  // Map by position only while the node still has the recorded number of
+  // image paints (the user may have edited fills since the import).
+  var idx = imageIdx.length === item.layerCount ? imageIdx[item.layer] : undefined;
+
+  if (idx === undefined) {
+    // <img> whose bytes failed at import: replace the grey placeholder.
+    var isPlaceholder = item.layerCount === 1 && imageIdx.length === 0
+      && (fills.length === 0 || (fills.length === 1 && fills[0].type === 'SOLID'));
+    if (!isPlaceholder) return 'unchanged';
+    try {
+      node.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: item.scaleMode || 'FILL' }];
+      return 'upgraded';
+    } catch (e) { return 'failed'; }
+  }
+
+  var oldHash = fills[idx].imageHash;
+  if (oldHash === image.hash) return 'unchanged';
+  // Only swap when the new image has more pixels than the current one.
+  try {
+    var old = oldHash ? figma.getImageByHash(oldHash) : null;
+    if (old) {
+      var os = await old.getSizeAsync();
+      var ns = await image.getSizeAsync();
+      if (ns.width * ns.height <= os.width * os.height) return 'unchanged';
+    }
+  } catch (e) { /* size unknown: replace anyway */ }
+
+  var paint = JSON.parse(JSON.stringify(fills[idx]));
+  paint.imageHash = image.hash;
+  fills[idx] = paint;
+  try { node.fills = fills; } catch (e) { return 'failed'; }
+  return 'upgraded';
+}
+
+figma.ui.on('message', function (msg) {
+  if (!msg || typeof msg.type !== 'string' || msg.type.indexOf('enhance-') !== 0) return;
+
+  if (msg.type === 'enhance-ready') {
+    _enhanceUiReady = true;
+    sendEnhanceRequest();
+    return;
+  }
+
+  if (msg.type === 'enhance-image') {
+    var st = _enhance;
+    if (!st) return;
+    st.chain = st.chain.then(function () {
+      return applyEnhancedImage(msg).then(function (res) {
+        st.counts[res] = (st.counts[res] || 0) + 1;
+      }, function () { st.counts.failed++; });
+    });
+    return;
+  }
+
+  if (msg.type === 'enhance-done') {
+    var st2 = _enhance;
+    if (!st2) return;
+    st2.chain.then(function () {
+      var c = st2.counts;
+      finishEnhance('Imagens: ' + c.upgraded + ' melhorada(s), ' + c.unchanged + ' sem mudança, ' + c.failed + ' com falha.');
+    });
+  }
+});
+
+if (figma.command === 'enhance') startEnhance(true);
+// ═══════════════════════ END SECTION 11 — ENHANCE IMPORT ═══════════════════
