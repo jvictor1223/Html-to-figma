@@ -16,7 +16,10 @@
     "allowedDomains": [
       "*"
     ],
-    "reasoning": "O plugin importa páginas e imagens de qualquer link informado pelo usuário, e as folhas de estilo e fontes que essas páginas referenciam."
+    "devAllowedDomains": [
+      "http://localhost:3845"
+    ],
+    "reasoning": "O plugin importa páginas e imagens de qualquer link informado pelo usuário, e as folhas de estilo e fontes que essas páginas referenciam. Com \"Conectar agentes (MCP)\" ligado, conversa com o servidor MCP local (localhost:3845)."
   },
   "parameters": [
     {

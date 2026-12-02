@@ -32,6 +32,7 @@ Plugin do Figma para importar HTML gerado pelo sistema figma-html diretamente co
 | **Hover como componente** | Opções → "Hover effects as components" (ligado). Cada efeito `:hover` vira um component set com variantes `State=Default` e `State=Hover` (While hovering → Change to), numa Section "Hover components". Se a página tem `transition` nas propriedades que mudam, a troca usa Smart Animate com a duração e o easing da página; sem transition, é instantânea. |
 | **Overflow com scroll** | Containers com `overflow: auto/scroll` e conteúdo maior que a caixa viram frames com clip e *Overflow scrolling* (vertical, horizontal ou ambos), com o conteúdo inteiro dentro. |
 | **Fixed e sticky** | `position: fixed` vira *Fix position when scrolling* no frame da página. `position: sticky` usa sticky do Figma quando a API permite; sticky que fica grudado desde o topo vira fixed; os demais rolam normalmente (limitação da API de plugins). |
+| **MCP para agentes de código** | Claude Code, Claude Desktop, Cursor, Codex e VS Code mandam HTML, um arquivo `.html` ou um link direto para o Figma. Rode o servidor `mcp/server.js` (Node 18+, sem dependências; instruções em [`mcp/README.md`](../mcp/README.md)) e, no plugin, ligue Opções → "Conectar agentes (MCP)". O agente recebe de volta quantos frames foram criados e os nomes. |
 
 ### Recursos do plano PRO do html.to.design
 

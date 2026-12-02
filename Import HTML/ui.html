@@ -796,6 +796,14 @@ textarea::placeholder { color: var(--text-tertiary); }
     <div class="modal-section-title">Proxy para importar por link</div>
     <input class="modal-text-input" id="proxy-input" placeholder="https://seu-proxy.workers.dev/?url=" spellcheck="false" style="margin-bottom: 6px;">
     <div class="modal-hint" style="margin-top: 0;">Usado só quando o site bloqueia CORS. A URL importada é adicionada ao final (encodeURIComponent). Veja proxy/cloudflare-worker.js no repositório.</div>
+
+    <!-- SECTION 24 (MCP): agentes de código -->
+    <div class="modal-section-title">Agentes de código</div>
+    <div class="modal-option-row">
+      <div class="toggle-switch" id="tog-mcp"></div>
+      Conectar agentes (MCP)
+    </div>
+    <div class="modal-hint">Claude Code, Cursor, Codex e VS Code enviam HTML ou links direto para o Figma pelo servidor MCP do easyHTML (pasta mcp/ do repositório). Deixe o plugin aberto. <span id="mcp-status-hint"></span></div>
     
     <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
       <button class="btn-tertiary" id="opt-cancel">Cancel</button>
@@ -964,6 +972,8 @@ textarea::placeholder { color: var(--text-tertiary); }
 
 <!-- Fixed Bottom Glass Bar -->
 <div class="glass-bottombar">
+  <!-- SECTION 24 (MCP): status do servidor de agentes -->
+  <div id="mcp-status" style="display:none;align-items:center;gap:6px;font-size:10px;color:var(--text-secondary);width:100%;"><span id="mcp-dot" style="width:6px;height:6px;border-radius:50%;background:#aaa;flex:none;"></span><span id="mcp-status-text"></span></div>
   <!-- Progress -->
   <div class="progress-wrap" id="progress-wrap">
     <div class="progress-track">
@@ -5879,7 +5889,7 @@ function saveSettings() {
   const sites = Object.assign({}, _allSettings.sites || {});
   const key = siteKey();
   if (key) sites[key] = snap;
-  _allSettings = Object.assign({}, snap, { proxy: CORS_PROXY, sites });
+  _allSettings = Object.assign({}, snap, { proxy: CORS_PROXY, mcpAgents: MCP_ENABLED, sites });
   parent.postMessage({ pluginMessage: { type: 'save-settings', settings: _allSettings } }, '*');
 }
 
@@ -5971,6 +5981,7 @@ function applySettings(st) {
   togComponents.classList.toggle('on', OPT_COMPONENTS);
   togHover.classList.toggle('on', OPT_HOVER);
   protoApplySettings(st);
+  mcpApplySettings(st); // SECTION 24
   togNames.classList.toggle('on', OPT_NAMES);
   togHires.classList.toggle('on', OPT_HIRES);
   proxyInput.value = CORS_PROXY;
@@ -6681,6 +6692,201 @@ parent.postMessage({ pluginMessage: { type: 'get-settings' } }, '*');
   // Handshake: code.js only sends 'enhance-start' once this listener exists.
   parent.postMessage({ pluginMessage: { type: 'enhance-ready' } }, '*');
 })();
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 24 — AGENTES DE CÓDIGO (MCP)
+//
+// With "Conectar agentes (MCP)" on, the UI polls the easyHTML MCP server
+// (mcp/server.js, http://localhost:3845) for jobs sent by Claude Code, Cursor,
+// Codex, VS Code… Each job is { id, kind: 'html'|'url', html?, css?, url?,
+// baseUrl?, name?, viewports?, theme? }. It is parsed and imported like a
+// regular import (runParse → runImportJob) with its viewports/theme applied
+// for that job only, and the `done` summary from code.js is POSTed back.
+// While the plugin is busy, polls carry ?busy=1 (heartbeat, no new job).
+// ═══════════════════════════════════════════════════════════════════════════
+
+const MCP_POLL_MS     = 1500;
+const MCP_MAX_BACKOFF = 15000;
+const MCP_IMPORT_TIMEOUT_MS = 10 * 60 * 1000;
+const togMcp       = document.getElementById('tog-mcp');
+const mcpStatusEl  = document.getElementById('mcp-status');
+const mcpStatusTxt = document.getElementById('mcp-status-text');
+const mcpDot       = document.getElementById('mcp-dot');
+const mcpHint      = document.getElementById('mcp-status-hint');
+const MCP_CLIENT_ID = Math.random().toString(36).slice(2, 10);
+
+let MCP_ENABLED = false;
+let _mcpTimer   = null;
+let _mcpFails   = 0;
+let _mcpJob     = null;     // job being imported
+let _mcpGen     = 0;        // bumps on every enable/disable: stale loops stop
+
+/** Server base URL; tests may override it with window.__EASYHTML_MCP_URL__. */
+function mcpBaseUrl() {
+  return (typeof window !== 'undefined' && window.__EASYHTML_MCP_URL__) || 'http://localhost:3845';
+}
+
+function mcpSetStatus(state, text) {
+  mcpStatusEl.style.display = MCP_ENABLED ? 'flex' : 'none';
+  mcpDot.style.background = state === 'ok' ? '#14ae5c' : state === 'busy' ? '#0d99ff' : '#aaa';
+  mcpStatusTxt.textContent = text || '';
+  mcpHint.textContent = MCP_ENABLED && text ? 'Status: ' + text + '.' : '';
+}
+
+function mcpApplySettings(st) {
+  if (st && typeof st.mcpAgents === 'boolean' && st.mcpAgents !== MCP_ENABLED) mcpSetEnabled(st.mcpAgents);
+  togMcp.classList.toggle('on', MCP_ENABLED);
+}
+
+function mcpSetEnabled(on) {
+  MCP_ENABLED = !!on;
+  togMcp.classList.toggle('on', MCP_ENABLED);
+  _mcpGen++;
+  clearTimeout(_mcpTimer);
+  _mcpFails = 0;
+  if (MCP_ENABLED) {
+    mcpSetStatus('wait', 'Aguardando servidor MCP');
+    mcpPoll(_mcpGen);
+  } else {
+    mcpSetStatus('off', '');
+  }
+}
+
+setupToggle(togMcp, (isOn) => { mcpSetEnabled(isOn); saveSettings(); });
+
+/** True while another flow owns the import pipeline. */
+function mcpUiBusy() {
+  return !!(_mcpJob || parsing || _pendingImport || _bulkRunning || _protoBatch);
+}
+
+async function mcpFetch(path, init) {
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const t = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+  try {
+    const headers = Object.assign({ 'X-EasyHTML-Client': 'figma-plugin' }, (init && init.headers) || {});
+    return await fetch(mcpBaseUrl() + path, Object.assign({}, init, { headers, signal: ctrl ? ctrl.signal : undefined }));
+  } finally { if (t) clearTimeout(t); }
+}
+
+async function mcpPoll(gen) {
+  if (gen !== _mcpGen || !MCP_ENABLED) return;
+  let delay = MCP_POLL_MS;
+  try {
+    const busy = mcpUiBusy();
+    const res = await mcpFetch(`/jobs/next?client=${MCP_CLIENT_ID}${busy ? '&busy=1' : ''}`);
+    if (gen !== _mcpGen) return;
+    _mcpFails = 0;
+    if (!_mcpJob) mcpSetStatus('ok', 'Agente conectado');
+    if (res.status === 200) {
+      const job = await res.json();
+      if (job && job.id) mcpRunJob(job);   // not awaited: the loop keeps heart-beating
+      delay = 200;
+    }
+  } catch (e) {
+    if (gen !== _mcpGen) return;
+    _mcpFails++;
+    if (!_mcpJob) mcpSetStatus('wait', 'Aguardando servidor MCP');
+    delay = Math.min(MCP_MAX_BACKOFF, MCP_POLL_MS * Math.pow(2, Math.min(_mcpFails, 4)));
+  }
+  _mcpTimer = setTimeout(() => mcpPoll(gen), delay);
+}
+
+async function mcpPostResult(id, result) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await mcpFetch(`/jobs/${encodeURIComponent(id)}/result`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result),
+      });
+      if (res.ok || res.status === 404) return;
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+  }
+}
+
+/** Waits until no parse/import is running (runParse ignores calls while parsing). */
+async function mcpWaitIdle() {
+  for (let i = 0; i < 600 && (parsing || _pendingImport); i++) await new Promise(r => setTimeout(r, 100));
+}
+
+/** Job-only viewports/theme (never saved). Returns a restore function. */
+function mcpApplyJobOptions(job) {
+  const prev = { vps: new Set(SELECTED_VPS), theme: OPT_THEME };
+  const vps = Array.isArray(job.viewports) ? job.viewports.filter(v => VIEWPORTS[v]) : [];
+  if (vps.length) SELECTED_VPS = new Set(vps);
+  if (['auto', 'light', 'dark', 'both'].includes(job.theme)) OPT_THEME = job.theme;
+  return () => { SELECTED_VPS = prev.vps; OPT_THEME = prev.theme; };
+}
+
+/** "Page — Desktop 1440" → "<job name> — Desktop 1440". */
+function mcpRename(nodes, name) {
+  if (!name) return;
+  nodes.forEach((n, i) => {
+    const s = String(n.name || '');
+    const k = s.indexOf(' — ');
+    n.name = k >= 0 ? name + s.slice(k) : (nodes.length > 1 ? `${name} ${i + 1}` : name);
+  });
+}
+
+async function mcpRunJob(job) {
+  _mcpJob = job;
+  const what = job.kind === 'url' ? (job.url || 'link') : (job.name || 'HTML');
+  mcpSetStatus('busy', `Agente: importando ${what}`);
+  let restore = null;
+  let result;
+  try {
+    await mcpWaitIdle();
+    clearTimeout(debTimer);
+    AUTO_IMPORT_AFTER_PARSE = false;
+    if (job.kind === 'url') {
+      // Same steps as importFromUrl(), with the job's viewports/theme applied
+      // after the site's saved settings.
+      const url = normalizeUrl(job.url);
+      if (!url) throw new Error('Link inválido.');
+      urlInput.value = url;
+      setProgress('indeterminate', 'Agente: baixando página…');
+      const { html, finalUrl } = await fetchPageHtml(url);
+      CURRENT_BASE_URL = finalUrl;
+      const saved = _allSettings.sites && _allSettings.sites[siteKey()];
+      if (saved) applySettings(saved);
+      restore = mcpApplyJobOptions(job);
+      textarea.value = html;
+      await runParse(html);
+      try { protoShowLinkedPages(finalUrl); } catch (e) {}
+    } else {
+      if (typeof job.html !== 'string' || !job.html.trim()) throw new Error('HTML vazio.');
+      CURRENT_BASE_URL = /^https?:/i.test(job.baseUrl || '') ? job.baseUrl : null;
+      if (cssInput) cssInput.value = typeof job.css === 'string' ? job.css : '';
+      restore = mcpApplyJobOptions(job);
+      textarea.value = job.html;
+      await runParse(job.html);
+    }
+    if (!parsedNodes.length) throw new Error(progressLabel.textContent || 'Nenhum frame encontrado.');
+    mcpRename(parsedNodes, job.name);
+    const frames = parsedNodes.map(n => n.name);
+    importBtn.disabled = true;
+    setProgress('progress', `Agente: enviando ${parsedNodes.length} frame(s)…`, 5);
+    let timer = null;
+    const done = await Promise.race([
+      runImportJob(parsedNodes),
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('O Figma não respondeu a tempo.')), MCP_IMPORT_TIMEOUT_MS); }),
+    ]).finally(() => clearTimeout(timer));
+    setProgress('done', `Agente: ${done.count} frame(s) importado(s).`);
+    result = {
+      ok: true, count: done.count, frames, summary: done.summary || {}, nodeId: done.nodeId || null,
+      viewports: Array.from(SELECTED_VPS), theme: OPT_THEME,
+    };
+  } catch (e) {
+    const msg = (e && e.message) || String(e);
+    setProgress('error', 'Agente: ' + msg);
+    result = { ok: false, error: msg };
+  } finally {
+    if (restore) restore();
+    importBtn.disabled = !parsedNodes.length;
+    _mcpJob = null;
+    if (MCP_ENABLED) mcpSetStatus('ok', 'Agente conectado');
+  }
+  await mcpPostResult(job.id, result);
+}
 
 </script>
 </body>
