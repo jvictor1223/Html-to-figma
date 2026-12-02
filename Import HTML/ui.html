@@ -525,6 +525,19 @@ textarea::placeholder { color: var(--text-tertiary); }
 }
 .preview-empty { color: var(--text-tertiary); }
 
+/* ── Linked pages ── */
+.linked-section[hidden] { display: none; }
+.linked-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.linked-head .preview-label { margin-bottom: 0; }
+.linked-all { font-size: 11px; padding: 2px 6px; }
+.linked-list { max-height: 140px; }
+.linked-item { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-primary); cursor: pointer; }
+.linked-item input { margin: 0; flex-shrink: 0; accent-color: #0d99ff; }
+.linked-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.linked-path { margin-left: auto; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: monospace; font-size: 11px; color: var(--text-tertiary); }
+.linked-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.linked-foot .modal-hint { margin: 0; }
+
 /* ── Progress ── */
 .progress-wrap {
   flex-shrink: 0;
@@ -703,6 +716,11 @@ textarea::placeholder { color: var(--text-tertiary); }
       Hover effects as components
     </div>
     <div class="modal-hint">Cada efeito :hover vira um componente com variantes Default e Hover (While hovering). Com CSS transition, a troca usa Smart Animate com a duração e o easing da página.</div>
+    <div class="modal-option-row">
+      <div class="toggle-switch on" id="tog-proto"></div>
+      Prototype links
+    </div>
+    <div class="modal-hint">Âncoras viram “Scroll to” e links entre páginas importadas (mesmo viewport) viram “Navigate to”, inclusive para páginas importadas depois.</div>
 
     <div class="modal-section-title">Proxy para importar por link</div>
     <input class="modal-text-input" id="proxy-input" placeholder="https://seu-proxy.workers.dev/?url=" spellcheck="false" style="margin-bottom: 6px;">
@@ -826,6 +844,19 @@ textarea::placeholder { color: var(--text-tertiary); }
     <div class="preview-label">Frames detectados</div>
     <div class="preview-box" id="preview">
       <span class="preview-empty">Aguardando HTML…</span>
+    </div>
+  </div>
+
+  <!-- Linked pages (filled after "Importar por link") -->
+  <div class="preview-section linked-section" id="linked-section" hidden>
+    <div class="linked-head">
+      <div class="preview-label">Páginas linkadas</div>
+      <button type="button" class="btn-tertiary linked-all" id="linked-all">Selecionar todas</button>
+    </div>
+    <div class="preview-box linked-list" id="linked-list"></div>
+    <div class="linked-foot">
+      <span class="modal-hint" id="linked-count"></span>
+      <button type="button" class="url-go" id="linked-go" disabled>Importar páginas selecionadas</button>
     </div>
   </div>
 </div>
@@ -953,6 +984,7 @@ let OPT_LINKS      = false;
 let OPT_TOKENS     = true;
 let OPT_COMPONENTS = true;
 let OPT_HOVER      = true;
+let OPT_PROTO      = true;  // "Prototype links" (SECTION 18b / 23)
 let CORS_PROXY     = '';
 let OPT_COLOR_STYLES = false;
 /** 'auto' (as the browser renders) | 'light' | 'dark' | 'both' */
@@ -2775,6 +2807,7 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
           if (ir.type === 'contents') {
             for (const c of ir.children) contentChildren.push(c);
           } else {
+            protoTagIR(ir, child, el);
             contentChildren.push(ir);
           }
         }
@@ -3157,6 +3190,7 @@ async function collectChildren(el, rootRect, depth, parentCs, parentOpacity, par
             ir._marginBottom = Math.round(parsePx(nodeCs.marginBottom));
             if (OPT_NAMES && (!ir.name || ir.name === 'Frame')) ir.name = inferContextualName(node, nodeCs);
             if (_HOVER_TARGETS && _HOVER_TARGETS.has(node)) await captureHoverState(node, ir, rootRect, depth + 1, parentRect, parentCs);
+            protoTagIR(ir, node, el);
             out.push(ir);
           }
         } else if (TABLE_TAGS.has(node.tagName) || (node.querySelector && node.querySelector('table'))) {
@@ -3504,6 +3538,91 @@ function _annotateScrollStick(ir, el, cs) {
   } catch (e) {
     console.warn('[easyHTML] _annotateScrollStick falhou:', e);
   }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 18b — PROTOTYPE LINK TAGGING
+//
+// Marks the IR of every <a href> with its resolved destination so code.js can
+// build prototype interactions:
+//   ir.protoLink = { href, anchor }  — href: absolute URL (no scheme other
+//                                      than http/https); anchor: target id
+//                                      when the link points into this page.
+//   ir.anchorId  = element id        — only ids some same-page anchor targets.
+// Only the OUTERMOST walked node inside an <a> is tagged (a card link gets
+// one reaction, not one per child). A text block whose whole content is a
+// single link (e.g. <li><a>Sobre</a></li> → one rich_text) is tagged too.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Ids targeted by same-page anchors of the page being parsed. */
+let _protoAnchorTargets = new Set();
+
+/** URL of the page being parsed, without hash ('' for pasted HTML). */
+function protoSourceUrl() {
+  if (!CURRENT_BASE_URL) return '';
+  try { const u = new URL(CURRENT_BASE_URL); u.hash = ''; return u.href; } catch (e) { return ''; }
+}
+
+/** Resolves an <a> into { href, anchor } (or null when it is not navigable). */
+function protoLinkFor(a) {
+  if (!a || !a.getAttribute) return null;
+  const raw = (a.getAttribute('href') || '').trim();
+  if (!raw || /^(javascript:|mailto:|tel:|data:)/i.test(raw)) return null;
+  const page = protoSourceUrl();
+  // In-page anchor written as "#id" (works for pasted HTML too).
+  if (raw.charAt(0) === '#') {
+    const id = raw.length > 1 ? safeDecode(raw.slice(1)) : '';
+    if (!id) return null; // "#" alone: usually a JS-handled link
+    return page ? { href: page, anchor: id } : { href: null, anchor: id };
+  }
+  let abs;
+  try { abs = new URL(raw, CURRENT_BASE_URL || a.baseURI || undefined); } catch (e) { return null; }
+  if (!/^https?:$/i.test(abs.protocol)) return null;
+  const hash = abs.hash ? safeDecode(abs.hash.slice(1)) : '';
+  abs.hash = '';
+  // Same page with a hash → in-page anchor.
+  if (hash && page && abs.href === page) return { href: page, anchor: hash };
+  return { href: abs.href, anchor: null };
+}
+
+function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
+
+/** Collects the ids referenced by same-page anchors (called once per parse). */
+function protoScanAnchors(doc) {
+  _protoAnchorTargets = new Set();
+  if (!doc) return;
+  doc.querySelectorAll('a[href]').forEach(a => {
+    const l = protoLinkFor(a);
+    if (l && l.anchor && doc.getElementById(l.anchor)) _protoAnchorTargets.add(l.anchor);
+  });
+}
+
+/**
+ * Hook from the walker: tags `ir` (built from element `node`, child of the
+ * walked element `parentEl`).
+ */
+function protoTagIR(ir, node, parentEl) {
+  if (!ir || !node || node.nodeType !== 1 || ir.type === 'contents') return;
+  try {
+    if (node.id && _protoAnchorTargets.has(node.id)) ir.anchorId = node.id;
+    let a = node.closest('a[href]');
+    if (a) {
+      // Already tagged on an outer node (the <a> or an ancestor inside it).
+      if (parentEl && parentEl.closest && parentEl.closest('a[href]') === a) return;
+    } else if (ir.type === 'rich_text' || ir.type === 'text') {
+      // Text block made only of one link: <p><a href="/x">Texto</a></p>.
+      const links = node.querySelectorAll('a[href]');
+      if (links.length !== 1) return;
+      const own = (node.textContent || '').replace(/\s+/g, ' ').trim();
+      const lt  = (links[0].textContent || '').replace(/\s+/g, ' ').trim();
+      if (!own || own !== lt) return;
+      a = links[0];
+    }
+    if (!a) return;
+    const l = protoLinkFor(a);
+    if (l) ir.protoLink = l;
+  } catch (e) {}
 }
 
 
@@ -4424,6 +4543,7 @@ async function parseHTML(htmlStr, viewport, theme) {
   try { collectCssColorTokens(host.contentDocument, host.contentWindow); } catch (e) {
     console.warn('[easyHTML] token extraction failed:', e);
   }
+  try { protoScanAnchors(host.contentDocument); } catch (e) {}
 
   try {
     const roots    = findRoots(shadow);
@@ -4510,6 +4630,8 @@ function sendChunkedImport(nodes) {
     tokens:     OPT_TOKENS,
     components: OPT_COMPONENTS,
     hover:      OPT_HOVER,
+    protoLinks: OPT_PROTO,
+    protoFlowStart: !_protoBatch,
     cssTokens:  _cssTokens,
     fontMap:    FONT_MAP,
     colorStyles: OPT_COLOR_STYLES,
@@ -4646,6 +4768,7 @@ async function runParse(html) {
           if (label) r.name = `${r.name || 'Frame'} — ${label}`;
           r.viewport = vp.id;
           r.theme = theme;
+          r.sourceUrl = protoSourceUrl();
           parsedNodes.push(r);
         }
       }
@@ -4962,6 +5085,7 @@ modalOk.addEventListener('click', () => {
 window.onmessage = (event) => {
   const msg = event.data?.pluginMessage;
   if (!msg) return;
+  if (protoOnPluginMessage(msg)) return; // linked-pages batch (SECTION 23)
 
   if (msg.type === 'quick-import-url') {
     // Started from Figma quick actions with a URL parameter.
@@ -4998,6 +5122,7 @@ window.onmessage = (event) => {
     if (sm.colorStyles)  extras.push(`${sm.colorStyles} estilo(s) de cor`);
     const subs = Object.keys(sm.fontSubstitutions || {});
     if (subs.length)     extras.push('fontes trocadas: ' + subs.map(k => `${k} → ${sm.fontSubstitutions[k]}`).join(', '));
+    if (sm.protoLinks)   extras.push(`${sm.protoLinks} link(s) de protótipo`);
     modalSub.textContent = `${msg.count} frame${msg.count === 1 ? '' : 's'} importado${msg.count === 1 ? '' : 's'} com sucesso.`
       + (extras.length ? ' ' + extras.join(' · ') + '.' : '');
     successModal.hidden = false;
@@ -5117,7 +5242,7 @@ const proxyInput    = document.getElementById('proxy-input');
 
 function currentSnapshot() {
   return {
-    hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS, hover: OPT_HOVER,
+    hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS, hover: OPT_HOVER, protoLinks: OPT_PROTO,
     names: OPT_NAMES, viewports: Array.from(SELECTED_VPS), pixelPerfect: PIXEL_PERFECT,
     colorStyles: OPT_COLOR_STYLES, theme: OPT_THEME, fontMap: FONT_MAP,
   };
@@ -5217,6 +5342,7 @@ function applySettings(st) {
   togTokens.classList.toggle('on', OPT_TOKENS);
   togComponents.classList.toggle('on', OPT_COMPONENTS);
   togHover.classList.toggle('on', OPT_HOVER);
+  protoApplySettings(st);
   togNames.classList.toggle('on', OPT_NAMES);
   proxyInput.value = CORS_PROXY;
   document.querySelectorAll('.vp-chip').forEach(c => c.classList.toggle('on', SELECTED_VPS.has(c.dataset.vp)));
@@ -5285,6 +5411,7 @@ async function importFromUrl() {
     textarea.value = html;
     clearTimeout(debTimer);
     await runParse(html);
+    protoShowLinkedPages(finalUrl);
   } catch (e) {
     setProgress('error', e.message);
     previewEl.innerHTML = `<span class="preview-empty" style="color:var(--re)">${e.message.replace(/</g, '&lt;')}</span>`;
@@ -5337,6 +5464,185 @@ function renderMissingFonts(missing, families) {
     fontsBox.appendChild(row);
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 23 — PROTOTYPE LINKS: OPTION + "IMPORTAR PÁGINAS LINKADAS"
+//
+// After "Importar por link", the internal links of the page (same host) are
+// listed with checkboxes. "Importar páginas selecionadas" fetches, parses and
+// imports each page in turn — one import-start/import-end session at a time,
+// waiting for code.js's `done` before the next. code.js then wires the links
+// between the imported frames (SECTION 12 of code.js).
+// ═══════════════════════════════════════════════════════════════════════════
+
+const PROTO_MAX_PAGES = 20;
+const togProto      = document.getElementById('tog-proto');
+const linkedSection = document.getElementById('linked-section');
+const linkedList    = document.getElementById('linked-list');
+const linkedAll     = document.getElementById('linked-all');
+const linkedGo      = document.getElementById('linked-go');
+const linkedCount   = document.getElementById('linked-count');
+
+/** Pending `done` waiter while a linked-pages batch runs. */
+let _protoBatch = null;
+
+setupToggle(togProto, (isOn) => { OPT_PROTO = isOn; saveSettings(); });
+
+function protoApplySettings(st) {
+  if (st && typeof st.protoLinks === 'boolean') OPT_PROTO = st.protoLinks;
+  togProto.classList.toggle('on', OPT_PROTO);
+}
+
+/** Same-site key: host without "www.", path without trailing slash. */
+function protoPageKey(href) {
+  try {
+    const u = new URL(href);
+    return u.host.replace(/^www\./i, '').toLowerCase() + u.pathname.replace(/\/(index|default)\.(html?|php|aspx?)$/i, '/').replace(/\/+$/, '') + u.search;
+  } catch (e) { return ''; }
+}
+
+/** Internal links (same host, other pages) of the rendered page. */
+function protoCollectInternalLinks(doc, pageUrl) {
+  const out = [];
+  if (!doc || !pageUrl) return out;
+  let host;
+  try { host = new URL(pageUrl).host.replace(/^www\./i, '').toLowerCase(); } catch (e) { return out; }
+  const selfKey = protoPageKey(pageUrl);
+  const seen = new Set([selfKey]);
+  const FILE_EXT = /\.(pdf|zip|rar|7z|gz|png|jpe?g|gif|webp|svg|ico|mp4|mp3|webm|docx?|xlsx?|pptx?|csv|json|xml|txt)$/i;
+  doc.querySelectorAll('a[href]').forEach(a => {
+    if (out.length >= 100) return;
+    const l = protoLinkFor(a);
+    if (!l || !l.href || l.anchor) return;
+    let u;
+    try { u = new URL(l.href); } catch (e) { return; }
+    if (u.host.replace(/^www\./i, '').toLowerCase() !== host) return;
+    if (FILE_EXT.test(u.pathname)) return;
+    const key = protoPageKey(u.href);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    const text = (a.innerText || a.textContent || a.getAttribute('aria-label') || a.title || '').replace(/\s+/g, ' ').trim();
+    out.push({ href: u.href, label: text.slice(0, 60) || (u.pathname || '/') });
+  });
+  return out;
+}
+
+function protoCheckedBoxes() {
+  return Array.from(linkedList.querySelectorAll('input[type=checkbox]:checked'));
+}
+
+function protoUpdateLinkedCount() {
+  const n = protoCheckedBoxes().length;
+  linkedCount.textContent = n ? `${n} selecionada(s)` : '';
+  linkedGo.disabled = !n || !!_protoBatch;
+  // Cap: once the limit is reached, the remaining boxes are disabled.
+  linkedList.querySelectorAll('input[type=checkbox]').forEach(cb => {
+    cb.disabled = !!_protoBatch || (!cb.checked && n >= PROTO_MAX_PAGES);
+  });
+}
+
+/** Called after a link import parses: lists the page's internal links. */
+function protoShowLinkedPages(pageUrl) {
+  if (!linkedSection) return;
+  const host = document.getElementById('sandbox');
+  let links = [];
+  try { links = protoCollectInternalLinks(host && host.contentDocument, pageUrl); } catch (e) {}
+  linkedList.innerHTML = '';
+  if (!links.length) { linkedSection.hidden = true; return; }
+  links.forEach(l => {
+    const row = document.createElement('label');
+    row.className = 'linked-item';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = l.href;
+    cb.addEventListener('change', protoUpdateLinkedCount);
+    const name = document.createElement('span');
+    name.className = 'linked-name';
+    name.textContent = l.label;
+    const path = document.createElement('span');
+    path.className = 'linked-path';
+    try { const u = new URL(l.href); path.textContent = u.pathname + u.search; } catch (e) { path.textContent = l.href; }
+    row.title = l.href;
+    row.append(cb, name, path);
+    linkedList.appendChild(row);
+  });
+  linkedSection.hidden = false;
+  protoUpdateLinkedCount();
+}
+
+linkedAll.addEventListener('click', () => {
+  const boxes = Array.from(linkedList.querySelectorAll('input[type=checkbox]'));
+  const allOn = boxes.length && boxes.slice(0, PROTO_MAX_PAGES).every(cb => cb.checked);
+  boxes.forEach((cb, i) => { cb.checked = !allOn && i < PROTO_MAX_PAGES; });
+  protoUpdateLinkedCount();
+});
+
+/**
+ * Hook from window.onmessage: while a batch runs, `done`/`error` resolve the
+ * current page's waiter instead of opening the success modal.
+ * @returns {boolean} true when the message was consumed.
+ */
+function protoOnPluginMessage(msg) {
+  if (!_protoBatch || !_protoBatch.waiter) return false;
+  if (msg.type !== 'done' && msg.type !== 'error') return false;
+  const w = _protoBatch.waiter;
+  _protoBatch.waiter = null;
+  w(msg);
+  return true;
+}
+
+function protoSendAndWait(nodes) {
+  return new Promise(resolve => {
+    _protoBatch.waiter = resolve;
+    sendChunkedImport(nodes);
+  });
+}
+
+async function protoImportLinkedPages() {
+  const urls = protoCheckedBoxes().map(cb => cb.value).slice(0, PROTO_MAX_PAGES);
+  if (!urls.length || _protoBatch || parsing) return;
+  _protoBatch = { waiter: null };
+  let ok = 0, frames = 0, links = 0;
+  const failed = [];
+  protoUpdateLinkedCount();
+  importBtn.disabled = true;
+  urlGo.disabled = true;
+  try {
+    for (let i = 0; i < urls.length; i++) {
+      const tag = `(${i + 1}/${urls.length})`;
+      try {
+        setProgress('indeterminate', `Baixando página ${tag}…`);
+        const { html, finalUrl } = await fetchPageHtml(urls[i]);
+        CURRENT_BASE_URL = finalUrl;
+        textarea.value = html;
+        clearTimeout(debTimer);
+        await runParse(html);
+        if (!parsedNodes.length) throw new Error('nenhum frame');
+        setProgress('progress', `Importando página ${tag}…`, 5);
+        const msg = await protoSendAndWait(parsedNodes);
+        if (msg.type === 'error') throw new Error(msg.text || 'erro');
+        ok++;
+        frames += msg.count || 0;
+        links += (msg.summary && msg.summary.protoLinks) || 0;
+      } catch (e) {
+        console.warn('[easyHTML] linked page failed:', urls[i], e);
+        failed.push(urls[i]);
+      }
+    }
+  } finally {
+    _protoBatch = null;
+    urlGo.disabled = false;
+    importBtn.disabled = !parsedNodes.length;
+    protoUpdateLinkedCount();
+  }
+  setProgress('idle');
+  modalSub.textContent = `${ok} página${ok === 1 ? '' : 's'} importada${ok === 1 ? '' : 's'} (${frames} frame${frames === 1 ? '' : 's'}).`
+    + (links ? ` ${links} link(s) de protótipo.` : '')
+    + (failed.length ? ` Falharam: ${failed.length}.` : '');
+  successModal.hidden = false;
+}
+
+linkedGo.addEventListener('click', protoImportLinkedPages);
 
 // Load persisted settings from code.js (figma.clientStorage).
 parent.postMessage({ pluginMessage: { type: 'get-settings' } }, '*');

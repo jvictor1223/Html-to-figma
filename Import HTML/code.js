@@ -1950,6 +1950,7 @@ async function replaceWithInstance(node, main) {
       if (s.visible !== d.visible) d.visible = s.visible;
     } catch (e) {}
   }
+  protoCarryOver(srcList, dstList); // SECTION 12: keep prototype link tags
   node.remove();
   return true;
 }
@@ -2667,9 +2668,21 @@ async function makeHoverComponentSet(node, ir, section) {
 
   var defComp;
   try {
+    // Marcas de link de protótipo (pluginData) do subtree, para a instância.
+    var protoMarks = flattenTree(node).map(function (n) {
+      var m = {};
+      ['protoHref', 'protoAnchor', 'anchorId'].forEach(function (k) {
+        try { var v = n.getPluginData(k); if (v) m[k] = v; } catch (e) {}
+      });
+      return m;
+    });
     defComp = figma.createComponentFromNode(node);   // fica no lugar de `node`
   } catch (e) { hoverNode.remove(); throw e; }
   var inst = defComp.createInstance();
+  flattenTree(inst).forEach(function (n, i) {
+    var m = protoMarks[i] || {};
+    Object.keys(m).forEach(function (k) { try { n.setPluginData(k, m[k]); } catch (e) {} });
+  });
   parent.insertChild(parent.children.indexOf(defComp), inst);
   copyLayoutChildProps(defComp, inst);
   inst.name = defComp.name;
@@ -2771,6 +2784,317 @@ function createMasterContainer(frames) {
 
   return master;
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 12 — PROTOTYPE LINKS (sections, anchors, links between pages)
+//
+// Multi-viewport imports are placed in a Section (frames side by side) so
+// every root stays a top-level prototype screen. After the build:
+//   1. Every root remembers where it came from (pluginData `sourceUrl` +
+//      `viewport`), so later imports can link to it.
+//   2. Same-page anchors (`<a href="#id">`) → ON_CLICK · Scroll to the target.
+//   3. Links whose URL matches a root on the current page with the SAME
+//      viewport → ON_CLICK · Navigate to that frame. Unresolved links keep
+//      their URL (pluginData `protoHref`) and are wired when the destination
+//      page is imported later.
+//   4. The first frame of each viewport becomes a flow starting point.
+// Link nodes are tagged at build time through a thin wrapper around
+// buildFigmaNode (see bottom of this section).
+// ═══════════════════════════════════════════════════════════════════════════
+
+var PROTO_SECTION_GAP = 100;
+var PROTO_SECTION_PAD = 80;
+
+/** Root node id → { sourceUrl, viewport } of the import in progress. */
+var _protoRootIRs = {};
+
+/**
+ * Places several root frames side by side inside a Section.
+ * @param {FrameNode[]} frames
+ * @returns {SectionNode|FrameNode}
+ */
+function protoCreateSection(frames) {
+  var section;
+  try { section = figma.createSection(); }
+  catch (e) { return createMasterContainer(frames); } // very old API: keep the legacy wrapper
+  var first = frames[0];
+  var nm = (first && first.name) || 'Página';
+  section.name = nm.split(' — ')[0] || nm;
+  var x = PROTO_SECTION_PAD, maxH = 0;
+  for (var i = 0; i < frames.length; i++) {
+    var f = frames[i];
+    section.appendChild(f);
+    f.x = x;
+    f.y = PROTO_SECTION_PAD;
+    x += f.width + PROTO_SECTION_GAP;
+    maxH = Math.max(maxH, f.height);
+  }
+  var w = x - PROTO_SECTION_GAP + PROTO_SECTION_PAD;
+  var h = maxH + PROTO_SECTION_PAD * 2;
+  try { section.resizeWithoutConstraints(Math.max(1, w), Math.max(1, h)); } catch (e) {}
+  return section;
+}
+
+/**
+ * Canonical form of a URL for page matching: no hash, no default port, no
+ * "www.", http ≡ https, no trailing slash, "/index.html" ≡ "/".
+ * @param {string} href
+ * @returns {string} '' when the value is not an http(s) URL
+ */
+function protoNormUrl(href) {
+  if (!href || typeof href !== 'string') return '';
+  var m = /^(https?):\/\/([^\/?#]+)([^?#]*)(\?[^#]*)?/i.exec(href.trim());
+  if (!m) return '';
+  var host = m[2].toLowerCase().replace(/^www\./, '').replace(/:(80|443)$/, '');
+  var path = m[3] || '';
+  try { path = decodeURI(path); } catch (e) {}
+  path = path.replace(/\/(index|default)\.(html?|php|aspx?)$/i, '/').replace(/\/+$/, '');
+  var query = m[4] && m[4] !== '?' ? m[4] : '';
+  return host + path + query;
+}
+
+function protoKey(url, viewport) {
+  var u = protoNormUrl(url);
+  return u ? u + '|' + (viewport || 'desktop') : '';
+}
+
+/** Tags a freshly built node with the link/anchor info its IR carries. */
+function protoTagNode(ir, node) {
+  if (!node || !ir || typeof node.setPluginData !== 'function') return;
+  try {
+    if (ir.anchorId) node.setPluginData('anchorId', String(ir.anchorId));
+    var pl = ir.protoLink;
+    if (!pl) return;
+    if (pl.anchor) node.setPluginData('protoAnchor', String(pl.anchor));
+    if (pl.href && protoNormUrl(pl.href)) node.setPluginData('protoHref', pl.href);
+  } catch (e) {}
+}
+
+/**
+ * Components hook (replaceWithInstance): copies the link tags of the
+ * original subtree onto the matching instance layers.
+ */
+function protoCarryOver(srcList, dstList) {
+  var keys = ['protoHref', 'protoAnchor', 'anchorId'];
+  for (var i = 0; i < srcList.length && i < dstList.length; i++) {
+    for (var k = 0; k < keys.length; k++) {
+      try {
+        var v = srcList[i].getPluginData(keys[k]);
+        if (v) dstList[i].setPluginData(keys[k], v);
+      } catch (e) {}
+    }
+  }
+}
+
+function protoIsInInstance(node) {
+  var p = node.parent;
+  while (p && p.type !== 'PAGE' && p.type !== 'DOCUMENT') {
+    if (p.type === 'INSTANCE') return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+function protoNavigate(destId) {
+  return [{
+    trigger: { type: 'ON_CLICK' },
+    actions: [{ type: 'NODE', destinationId: destId, navigation: 'NAVIGATE', transition: null }],
+  }];
+}
+
+function protoScrollTo(destId) {
+  return [{
+    trigger: { type: 'ON_CLICK' },
+    actions: [{
+      type: 'NODE', destinationId: destId, navigation: 'SCROLL_TO',
+      transition: { type: 'SCROLL_ANIMATE', easing: { type: 'EASE_OUT' }, duration: 0.3 },
+    }],
+  }];
+}
+
+async function protoSetReactions(node, reactions) {
+  // Mantém as reações que não são de clique (ex.: ON_HOVER herdado de um
+  // componente de hover): trocar `reactions` numa instância substitui tudo.
+  try {
+    var keep = (node.reactions || []).filter(function (r) {
+      return !(r && r.trigger && r.trigger.type === 'ON_CLICK');
+    });
+    reactions = keep.concat(reactions);
+  } catch (e) {}
+  try { await node.setReactionsAsync(reactions); return true; }
+  catch (e) { console.warn('[easyHTML] setReactionsAsync failed:', e); return false; }
+}
+
+/** Nearest ancestor (or self) that is an imported root (has `viewport`). */
+function protoRootOf(node) {
+  var n = node;
+  while (n && n.type !== 'PAGE' && n.type !== 'DOCUMENT') {
+    try { if (n.getPluginData('viewport')) return n; } catch (e) {}
+    n = n.parent;
+  }
+  return null;
+}
+
+/** Nodes of `root` (root included) carrying any of the given pluginData keys. */
+function protoFindTagged(root, keys) {
+  var out = [];
+  try { if (keys.some(function (k) { return root.getPluginData(k); })) out.push(root); } catch (e) {}
+  try {
+    if ('findAllWithCriteria' in root) out = out.concat(root.findAllWithCriteria({ pluginData: { keys: keys } }));
+  } catch (e) {
+    try { out = out.concat(root.findAll(function (n) { return keys.some(function (k) { return n.getPluginData(k); }); })); } catch (e2) {}
+  }
+  return out;
+}
+
+/**
+ * Post-build pass over the new root frames (their IR comes from
+ * _protoRootIRs). Returns { anchors, links, pending, resolvedOld }.
+ */
+async function applyPrototypeLinks(created, opts) {
+  var res = { anchors: 0, links: 0, pending: 0, resolvedOld: 0 };
+  opts = opts || {};
+
+  // 1. Remember each root's page + viewport (always: future imports may link).
+  var newRoots = [];
+  for (var i = 0; i < created.length; i++) {
+    var root = created[i];
+    if (!root || root.removed) continue;
+    var rir = _protoRootIRs[root.id] || {};
+    try {
+      root.setPluginData('viewport', String(rir.viewport || 'desktop'));
+      if (rir.sourceUrl) root.setPluginData('sourceUrl', String(rir.sourceUrl));
+    } catch (e) {}
+    newRoots.push(root);
+  }
+  _protoRootIRs = {};
+  if (!opts.protoLinks) return res;
+
+  // Destination index: url|viewport → root frame. New roots take precedence
+  // over older imports of the same page.
+  var index = {};
+  var newIds = {};
+  newRoots.forEach(function (r) {
+    newIds[r.id] = true;
+    var k = protoKey(r.getPluginData('sourceUrl'), r.getPluginData('viewport'));
+    if (k && !index[k]) index[k] = r;
+  });
+  var oldRoots = [];
+  try {
+    oldRoots = figma.currentPage.findAllWithCriteria({ types: ['FRAME'], pluginData: { keys: ['sourceUrl'] } });
+  } catch (e) {}
+  oldRoots.forEach(function (r) {
+    if (newIds[r.id]) return;
+    var k = protoKey(r.getPluginData('sourceUrl'), r.getPluginData('viewport'));
+    if (k && !index[k]) index[k] = r;
+  });
+
+  // 2 + 3. Links inside the new roots.
+  var seen = {};
+  for (var ri = 0; ri < newRoots.length; ri++) {
+    var nr = newRoots[ri];
+    var vp = nr.getPluginData('viewport');
+    var tagged = protoFindTagged(nr, ['protoHref', 'protoAnchor', 'anchorId']);
+    var targets = {};
+    tagged.forEach(function (n) {
+      var a = n.getPluginData('anchorId');
+      if (a && !targets[a]) targets[a] = n;
+    });
+    for (var ti = 0; ti < tagged.length; ti++) {
+      var node = tagged[ti];
+      if (seen[node.id]) continue;
+      seen[node.id] = true;
+      var anchor = node.getPluginData('protoAnchor');
+      var href   = node.getPluginData('protoHref');
+      if (!anchor && !href) continue;
+      try { node.setPluginData('protoVp', vp); } catch (e) {}
+
+      if (anchor && targets[anchor] && targets[anchor] !== node) {
+        if (await protoSetReactions(node, protoScrollTo(targets[anchor].id))) res.anchors++;
+        continue;
+      }
+      var dest = href ? index[protoKey(href, vp)] : null;
+      if (dest && dest !== nr) {
+        if (await protoSetReactions(node, protoNavigate(dest.id))) {
+          try { node.setPluginData('protoDest', dest.id); } catch (e) {}
+          res.links++;
+        }
+        continue;
+      }
+      // Unresolved (or self-link): don't inherit a main component's link.
+      if (protoIsInInstance(node) && node.reactions && node.reactions.length) await protoSetReactions(node, []);
+      if (href && !dest) res.pending++;
+    }
+  }
+
+  // 3b. Older links waiting for one of the pages imported now.
+  var newKeys = {};
+  newRoots.forEach(function (r) {
+    var k = protoKey(r.getPluginData('sourceUrl'), r.getPluginData('viewport'));
+    if (k) newKeys[k] = r;
+  });
+  if (Object.keys(newKeys).length) {
+    var waiting = [];
+    try { waiting = figma.currentPage.findAllWithCriteria({ pluginData: { keys: ['protoHref'] } }); } catch (e) {}
+    for (var wi = 0; wi < waiting.length; wi++) {
+      var wn = waiting[wi];
+      if (seen[wn.id]) continue;
+      var wvp = wn.getPluginData('protoVp');
+      if (!wvp) { var wr = protoRootOf(wn); wvp = wr ? wr.getPluginData('viewport') : 'desktop'; }
+      var target = newKeys[protoKey(wn.getPluginData('protoHref'), wvp)];
+      if (!target || protoRootOf(wn) === target) continue;
+      // Only links still waiting: no reaction yet, or their old destination is gone.
+      var hasReactions = wn.reactions && wn.reactions.length > 0;
+      if (hasReactions) {
+        var prev = wn.getPluginData('protoDest');
+        if (!prev) continue;
+        var prevNode = null;
+        try { prevNode = await figma.getNodeByIdAsync(prev); } catch (e) {}
+        if (prevNode && !prevNode.removed) continue;
+      }
+      if (await protoSetReactions(wn, protoNavigate(target.id))) {
+        try { wn.setPluginData('protoDest', target.id); } catch (e) {}
+        res.resolvedOld++;
+      }
+    }
+  }
+
+  // 4. Flow starting point: first frame of each viewport of this import.
+  if (opts.protoFlowStart !== false) {
+    try {
+      var flows = (figma.currentPage.flowStartingPoints || []).slice();
+      var have = {};
+      flows.forEach(function (f) { have[f.nodeId] = true; });
+      var vpDone = {};
+      var changed = false;
+      newRoots.forEach(function (r) {
+        var v = r.getPluginData('viewport');
+        if (vpDone[v]) return;
+        vpDone[v] = true;
+        if (have[r.id]) return;
+        flows.push({ nodeId: r.id, name: r.name });
+        changed = true;
+      });
+      if (changed) figma.currentPage.flowStartingPoints = flows;
+    } catch (e) { console.warn('[easyHTML] flowStartingPoints failed:', e); }
+  }
+  return res;
+}
+
+// buildFigmaNode wrapper: tags link / anchor-target nodes as they are built.
+// Kept outside the dispatcher so the other passes stay untouched.
+var _protoBuildBase = buildFigmaNode;
+buildFigmaNode = async function (ir) {
+  var node = await _protoBuildBase(ir);
+  if (ir && ir.isRoot && node) _protoRootIRs[node.id] = {
+    sourceUrl: ir.sourceUrl,
+    // Tema entra na chave: a versão escura só liga com a versão escura.
+    viewport: (ir.viewport || 'desktop') + (ir.theme && ir.theme !== 'auto' ? '-' + ir.theme : ''),
+  };
+  if (ir && (ir.protoLink || ir.anchorId)) protoTagNode(ir, node);
+  return node;
+};
+
 
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2928,7 +3252,7 @@ figma.ui.onmessage = async function (msg) {
         target = created[0];
         figma.currentPage.appendChild(target);
       } else {
-        target = createMasterContainer(created);
+        target = protoCreateSection(created); // SECTION 12: Section instead of the 'Slides' wrapper
         figma.currentPage.appendChild(target);
       }
       // Place next to existing content instead of on top of it.
@@ -2970,6 +3294,12 @@ figma.ui.onmessage = async function (msg) {
           summary.reused       = tres.reused;
         } catch (e) { console.warn('[easyHTML] tokens pass failed:', e); }
       }
+
+      // ── Prototype links (SECTION 12) ───────────────────────────────────
+      try {
+        var pres = await applyPrototypeLinks(created, opts);
+        summary.protoLinks = pres.anchors + pres.links + pres.resolvedOld;
+      } catch (e) { console.warn('[easyHTML] prototype links pass failed:', e); }
 
       figma.currentPage.selection = [target];
       figma.viewport.scrollAndZoomIntoView([target]);

@@ -27,6 +27,11 @@ Plugin do Figma para importar HTML gerado pelo sistema figma-html diretamente co
 | **Campo de CSS** | No painel "Colar código", o campo "CSS (opcional)" é aplicado junto com o HTML. |
 | **.zip, .mhtml, .eml** | "Carregar arquivo" aceita `.html`, `.zip` (com o `index.html` e os assets), `.mhtml/.mht` (página salva pelo navegador) e e-mails `.eml/.emlx`. |
 | **Quick actions** | No Figma, `Ctrl/Cmd + /` → easyHTML → digite a URL: importa direto. |
+| **Links de protótipo** | Opções → "Prototype links" (ligado). Âncoras `#id` viram *Scroll to* até a seção; links entre páginas importadas (mesmo viewport e tema) viram *Navigate to*, inclusive quando a página de destino é importada depois. O primeiro frame vira ponto de partida do fluxo. Com vários frames, eles ficam numa Section (telas de protótipo de verdade). |
+| **Importar páginas linkadas** | Depois de "Importar por link", aparece "Páginas linkadas" com os links do mesmo site: marque e clique em "Importar páginas selecionadas" (até 20). Os links entre elas já saem ligados. |
+| **Hover como componente** | Opções → "Hover effects as components" (ligado). Cada efeito `:hover` vira um component set com variantes `State=Default` e `State=Hover` (While hovering → Change to), numa Section "Hover components". Se a página tem `transition` nas propriedades que mudam, a troca usa Smart Animate com a duração e o easing da página; sem transition, é instantânea. |
+| **Overflow com scroll** | Containers com `overflow: auto/scroll` e conteúdo maior que a caixa viram frames com clip e *Overflow scrolling* (vertical, horizontal ou ambos), com o conteúdo inteiro dentro. |
+| **Fixed e sticky** | `position: fixed` vira *Fix position when scrolling* no frame da página. `position: sticky` usa sticky do Figma quando a API permite; sticky que fica grudado desde o topo vira fixed; os demais rolam normalmente (limitação da API de plugins). |
 
 As opções ficam salvas entre sessões (`figma.clientStorage`).
 
