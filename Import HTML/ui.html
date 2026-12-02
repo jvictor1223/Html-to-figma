@@ -309,7 +309,7 @@ body.drop-active .scroll-content { outline: 2px dashed var(--text-secondary); ou
   cursor: pointer;
 }
 .url-go:disabled { opacity: .5; cursor: default; }
-/* ── Bulk import (several links / files) ── */
+/* ── Bulk import: several links / files ── */
 .bulk-panel { display: none; flex-direction: column; gap: 6px; }
 .bulk-panel.open { display: flex; }
 .bulk-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 500; color: var(--text-secondary); }
@@ -4453,7 +4453,7 @@ function stripUnneededResources(doc) {
 
   // External stylesheets are kept whenever they can actually resolve:
   // absolute URLs (http/https/protocol-relative) always, relative URLs only
-  // when the page came from a link import (a <base href> is injected).
+  // when the page came from a link import, with a <base href> injected.
   // Dropping them was the biggest fidelity loss on real websites.
   doc.querySelectorAll('link[rel="stylesheet"]').forEach(el => {
     const raw = el.getAttribute('href') || '';
@@ -5455,7 +5455,7 @@ const MAX_STORED_HTML = 500 * 1024;
  * Sends one import to code.js.
  * extra: { section: bool, sectionName: string, meta: object } — optional.
  */
-function sendChunkedImport(nodes, extra) {
+function sendImportChunks(nodes, extra) {
   extra = extra || {};
   _fontSeen.clear();
   parent.postMessage({ pluginMessage: { type: 'import-start' } }, '*');
@@ -5510,7 +5510,7 @@ let _pendingImport = null;
 function runImportJob(nodes, extra) {
   return new Promise((resolve, reject) => {
     _pendingImport = { resolve, reject };
-    sendChunkedImport(nodes, extra);
+    sendImportChunks(nodes, extra);
   });
 }
 let _pasteOpen  = false;
@@ -6317,7 +6317,7 @@ importBtn.addEventListener('click', () => {
   if (!parsedNodes.length) return;
   importBtn.disabled = true;
   setProgress('progress', `Enviando ${parsedNodes.length} frame(s)…`, 5);
-  sendChunkedImport(parsedNodes);
+  sendImportChunks(parsedNodes);
 });
 
 // Header removed (close handled by Figma UI)
@@ -6705,7 +6705,7 @@ async function importFromUrl() {
     urlGo.disabled = false;
   }
 }
-// ── Bulk import (several links or several files) ──────────────────────
+// ── Bulk import: several links or several files ──────────────────────
 // Each page is fetched/read, parsed in every selected viewport and imported
 // into its own Figma Section, one after another (runImportJob waits for
 // code.js to finish before the next page starts).
@@ -6947,8 +6947,8 @@ urlInput.addEventListener('paste', (e) => {
   }
 });
 
-// ── Re-import ("Re-importar" relaunch button / "Re-importar seleção") ──
-// code.js stores the import source (meta) on the imported node. Re-import
+// ── Re-import: "Re-importar" relaunch button / "Re-importar seleção" ──
+// code.js stores the import source (meta) on the imported node. Re-importing
 // renders that source again with the viewports/mode it was imported with,
 // then code.js swaps the old node for the new one in place.
 const reimportBar  = document.getElementById('reimport-bar');
@@ -7106,7 +7106,7 @@ function renderMissingFonts(missing, families) {
     const sel = document.createElement('select');
     sel.innerHTML = optionsHtml;
     // Only a choice the user makes is saved; the automatic suggestion is
-    // recomputed on each import (so installing the font later just works).
+    // recomputed on each import, so installing the font later just works.
     sel.value = FONT_MAP[m.family] || m.suggestion;
     sel.addEventListener('change', () => { FONT_MAP[m.family] = sel.value; saveSettings(); });
     row.append(name, document.createTextNode('→'), sel);
@@ -7243,7 +7243,7 @@ function protoOnPluginMessage(msg) {
 function protoSendAndWait(nodes) {
   return new Promise(resolve => {
     _protoBatch.waiter = resolve;
-    sendChunkedImport(nodes);
+    sendImportChunks(nodes);
   });
 }
 
@@ -7297,7 +7297,7 @@ linkedGo.addEventListener('click', protoImportLinkedPages);
 parent.postMessage({ pluginMessage: { type: 'get-settings' } }, '*');
 
 // ═══════════════════════════════════════════════════════════════════════════
-// SECTION 24 — PDF IMPORT ("Converter PDF em frames")
+// SECTION 24 — PDF IMPORT: "Converter PDF em frames"
 //
 // A .pdf (by extension, MIME or the %PDF magic bytes) becomes one frame per
 // page, named "Página N". pdf.js (pinned 3.11.174, loaded from cdnjs only
@@ -7785,7 +7785,7 @@ function pdfBundleSummary(bundle, pageCount) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// ENHANCE IMPORT ("Melhorar importação" relaunch button) — UI side
+// ENHANCE IMPORT: "Melhorar importação" relaunch button, — UI side
 //
 // code.js (startEnhance) sends 'enhance-start' with the image nodes found
 // under the selection: [{nodeId, layer, src, hiResSrc, baseUrl}]. For each
@@ -7867,7 +7867,7 @@ function pdfBundleSummary(bundle, pageCount) {
 // (mcp/server.js, http://localhost:3845) for jobs sent by Claude Code, Cursor,
 // Codex, VS Code… Each job is { id, kind: 'html'|'url', html?, css?, url?,
 // baseUrl?, name?, viewports?, theme? }. It is parsed and imported like a
-// regular import (runParse → runImportJob) with its viewports/theme applied
+// regular import via runParse → runImportJob with its viewports/theme applied
 // for that job only, and the `done` summary from code.js is POSTed back.
 // While the plugin is busy, polls carry ?busy=1 (heartbeat, no new job).
 // ═══════════════════════════════════════════════════════════════════════════

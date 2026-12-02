@@ -3379,7 +3379,7 @@ function findSourceNode(node) {
   return null;
 }
 
-function postReimport(node, meta, auto) {
+function postReimportRequest(node, meta, auto) {
   figma.ui.postMessage({
     type: 'reimport', meta: meta, nodeId: node.id,
     nodeType: node.type, name: node.name, auto: !!auto,
@@ -3491,7 +3491,7 @@ async function handleUiMessage(msg) {
       _launchReimportSent = true;
       var found = findSourceNode(figma.currentPage.selection[0]);
       if (found) {
-        postReimport(found.node, found.meta, true);
+        postReimportRequest(found.node, found.meta, true);
       } else {
         figma.notify('Selecione um frame importado pelo easyHTML para re-importar.');
       }
@@ -3503,7 +3503,7 @@ async function handleUiMessage(msg) {
     var reqNode = null;
     try { reqNode = msg.nodeId ? await figma.getNodeByIdAsync(msg.nodeId) : null; } catch (e) {}
     var reqFound = findSourceNode(reqNode || figma.currentPage.selection[0]);
-    if (reqFound) postReimport(reqFound.node, reqFound.meta, false);
+    if (reqFound) postReimportRequest(reqFound.node, reqFound.meta, false);
     else figma.ui.postMessage({ type: 'reimport-unavailable' });
     return;
   }
@@ -3723,7 +3723,7 @@ async function handleUiMessage(msg) {
 
 
 // ═══════════════════════════════════════════════════════════════════════════
-// SECTION 11 — ENHANCE IMPORT (relaunch command 'enhance')
+// SECTION 11 — ENHANCE IMPORT: relaunch command 'enhance'
 //
 // "Melhorar importação" on an imported frame/section, or "Importar imagens em
 // alta resolução" on an image layer (same command, different description).
