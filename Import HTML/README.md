@@ -28,6 +28,15 @@ Plugin do Figma para importar HTML gerado pelo sistema figma-html diretamente co
 | **.zip, .mhtml, .eml** | "Carregar arquivo" aceita `.html`, `.zip` (com o `index.html` e os assets), `.mhtml/.mht` (página salva pelo navegador) e e-mails `.eml/.emlx`. |
 | **Quick actions** | No Figma, `Ctrl/Cmd + /` → easyHTML → digite a URL: importa direto. |
 
+### Recursos do plano PRO do html.to.design
+
+| Recurso | Como usar |
+|---|---|
+| **Importação em lote** | Cole uma lista de links no campo "Importar por link" (um por linha, ou separados por espaço/vírgula; até 10.000). A lista aparece abaixo, dá para remover itens ou adicionar mais com Enter. "Importar N páginas" importa uma por vez, cada página na sua própria **seção**, em todos os viewports e temas marcados. Também funciona escolhendo vários arquivos em "Carregar arquivo". Páginas que falham ficam na lista com o motivo; "Cancelar" para depois da página atual. |
+| **Re-importar** | Todo frame/seção importado guarda de onde veio. Selecione-o e clique **Re-importar** no painel direito do Figma (seção Plugins): o plugin baixa a página de novo (ou usa o HTML guardado) com os mesmos viewports, modo e tema, e troca o frame antigo pelo novo no mesmo lugar. Com o plugin aberto, a barra "Re-importar seleção" faz o mesmo. HTML colado acima de ~500 KB não é guardado; nesse caso é preciso carregar o arquivo de novo. |
+| **Imagens em alta resolução** | Opções → "Imagens em alta resolução (mais lento)": usa a maior versão que a página declara (`srcset`, `<picture>`, `data-src`/lazy-load, `image-set()`), até o limite de 4096 px do Figma. |
+| **Melhorar importação** | Selecione um import (ou uma imagem) e clique **Melhorar importação** no painel direito: baixa as versões em alta resolução das imagens e só troca quando a nova é maior, mantendo recorte e escala. |
+
 As opções ficam salvas entre sessões (`figma.clientStorage`).
 
 ### Proxy para importar por link

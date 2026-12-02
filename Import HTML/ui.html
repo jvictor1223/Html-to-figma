@@ -4289,6 +4289,7 @@ function currentSourceMeta(html) {
     url: CURRENT_BASE_URL || null,
     viewports: Array.from(SELECTED_VPS),
     pixelPerfect: PIXEL_PERFECT,
+    theme: OPT_THEME,
     importedAt: new Date().toISOString(),
   };
   // Pasted/uploaded HTML has no URL to fetch again: keep the source itself so
@@ -5434,12 +5435,13 @@ async function reimportFromSource(msg) {
   importBtn.disabled = true;
   // Temporarily use the settings of the original import; the user's own
   // settings (and the main panel) are restored in `finally`.
-  const saved = { vps: SELECTED_VPS, pp: PIXEL_PERFECT, base: CURRENT_BASE_URL };
+  const saved = { vps: SELECTED_VPS, pp: PIXEL_PERFECT, base: CURRENT_BASE_URL, theme: OPT_THEME };
   let ok = false;
   try {
     const vps = (Array.isArray(meta.viewports) ? meta.viewports : []).filter(v => VIEWPORTS[v]);
     SELECTED_VPS = new Set(vps.length ? vps : ['desktop']);
     if (typeof meta.pixelPerfect === 'boolean') PIXEL_PERFECT = meta.pixelPerfect;
+    if (typeof meta.theme === 'string') OPT_THEME = meta.theme;
 
     let html;
     if (isUrl) {
@@ -5471,6 +5473,7 @@ async function reimportFromSource(msg) {
     SELECTED_VPS     = saved.vps;
     PIXEL_PERFECT    = saved.pp;
     CURRENT_BASE_URL = saved.base;
+    OPT_THEME        = saved.theme;
     _reimporting = false;
     reimportBtn.disabled = false;
     importBtn.disabled = !parsedNodes.length;
