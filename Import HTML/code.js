@@ -1366,9 +1366,17 @@ async function buildRichText(ir) {
                     : baseFontSize <= 24 ? 0.07
                     : baseFontSize <= 48 ? 0.10
                     :                     0.14;
-    var metricBuffer = Math.max(2, Math.round(ir.width * bufferRatio));
-    safeResize(t, ir.width + metricBuffer, ir.height);
+    // Start near the browser width so line breaks match the page; widen in steps
+    // (up to the calibrated buffer) only while Figma wraps into more lines than
+    // the browser did — a fixed big buffer moved words between lines.
+    var maxBuffer = Math.max(2, Math.round(ir.width * bufferRatio));
+    var tries = [Math.max(2, Math.round(ir.width * 0.01)), Math.round(maxBuffer / 3), Math.round(maxBuffer * 2 / 3), maxBuffer];
     t.textAutoResize = 'HEIGHT';
+    for (var bi = 0; bi < tries.length; bi++) {
+      safeResize(t, ir.width + tries[bi], t.height);
+      t.textAutoResize = 'HEIGHT';
+      if (!(ir.height > 0) || t.height <= ir.height + lineHeightPx * 0.5) break;
+    }
   }
 
   applyOpacity(t, ir.opacity);
@@ -2690,6 +2698,9 @@ async function applyTokens(roots, cssTokens, extra) {
     var changed = false;
     var out = paints.map(function (p) {
       if (p.type !== 'SOLID' || p.boundVariables && p.boundVariables.color) return p;
+      // Translucent paints stay raw: in Figma binding them (and the matching
+      // style pass) ended up opaque (white 12% cards turned solid white).
+      if (p.opacity !== undefined && p.opacity < 0.99) return p;
       var k = colorKey(p.color);
       var vv = dark ? (darkModeId ? darkVarByKey[k] : null) || (varByKey[k] && !darkByNameHasVar(varByKey[k]) ? varByKey[k] : null)
                     : varByKey[k];
@@ -2807,8 +2818,10 @@ async function applyTokens(roots, cssTokens, extra) {
   function styleFor(paints) {
     if (!paints || paints === figma.mixed || paints.length !== 1 || paints[0].type !== 'SOLID') return null;
     var p0 = paints[0];
-    if (p0.boundVariables && p0.boundVariables.color) return styleByVar[p0.boundVariables.color.id] || null;
+    // A style carries its own opacity (1): applying it to a translucent paint
+    // (e.g. white at 12%) would make the layer opaque.
     if (p0.opacity !== undefined && p0.opacity < 0.99) return null;
+    if (p0.boundVariables && p0.boundVariables.color) return styleByVar[p0.boundVariables.color.id] || null;
     return styleByKey[colorKey(p0.color)] || null;
   }
   if (Object.keys(styleByKey).length || Object.keys(styleByVar).length) {

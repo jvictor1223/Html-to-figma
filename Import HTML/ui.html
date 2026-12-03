@@ -1980,6 +1980,11 @@ function parseRadialGradient(inner) {
  */
 function extractGradientFromLayer(layer) {
   if (!layer) return null;
+  // Drop CSS Color 4 interpolation ("to right in oklch", "in hsl longer hue"):
+  // Figma interpolates in sRGB anyway, and the parsers below don't expect it.
+  layer = layer
+    .replace(/(gradient\(\s*)in\s+[a-z-]+(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?\s*,\s*/gi, '$1')
+    .replace(/\s+in\s+[a-z-]+(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?(?=\s*,)/gi, '');
 
   const lg = layer.match(/linear-gradient\((.+)\)/);
   if (lg)   return parseLinearGradient(lg[1]);
@@ -2155,7 +2160,10 @@ function extractFrameStyles(cs) {
   // CSS: first layer = topmost. Each entry is { type:'gradient'|'image', data|url }.
   // applyFills in code.js iterates this in reverse (bottom→top) to match Figma's
   // fills array semantics (index 0 = bottom, last index = top).
-  const bgLayers = splitBackgroundLayers(cs.backgroundImage);
+  // background-clip:text paints the background inside the glyphs (the text
+  // gets it as gradientFill), so the box itself has no background image.
+  const clipText = (cs.webkitBackgroundClip || cs.backgroundClip || '') === 'text';
+  const bgLayers = clipText ? [] : splitBackgroundLayers(cs.backgroundImage);
   const backgroundLayers = bgLayers.map(layer => {
     const gradient = extractGradientFromLayer(layer);
     if (gradient) return { type: 'gradient', data: gradient };
@@ -2181,10 +2189,10 @@ function extractFrameStyles(cs) {
 
   return {
     background:         parseColor(cs.backgroundColor),
-    gradient:           extractGradient(cs.backgroundImage),
-    gradients:          extractGradients(cs.backgroundImage),
-    backgroundImageUrl: extractBgImageUrl(cs.backgroundImage),
-    backgroundImageUrls: extractBgImageUrls(cs.backgroundImage),
+    gradient:           extractGradient(clipText ? "none" : cs.backgroundImage),
+    gradients:          extractGradients(clipText ? "none" : cs.backgroundImage),
+    backgroundImageUrl: extractBgImageUrl(clipText ? "none" : cs.backgroundImage),
+    backgroundImageUrls: extractBgImageUrls(clipText ? "none" : cs.backgroundImage),
     backgroundLayers,
     bgScaleMode:        mapBackgroundSizeToScaleMode(cs.backgroundSize, cs.backgroundRepeat),
     bgPosition:         cs.backgroundSize === 'cover' ? parseImagePosition(cs.backgroundPosition) : null,
@@ -2695,7 +2703,7 @@ const BLOCK_DISPLAYS = new Set([
  */
 function hasContainerStyling(el, cs) {
   if (parseColor(cs.backgroundColor)) return true;
-  if (cs.backgroundImage && cs.backgroundImage !== 'none') return true;
+  if (cs.backgroundImage && cs.backgroundImage !== 'none' && (cs.webkitBackgroundClip || cs.backgroundClip) !== 'text') return true;
   if (cs.boxShadow && cs.boxShadow !== 'none') return true;
   // Any non-zero border on any side counts.
   const sides = ['Top', 'Right', 'Bottom', 'Left'];
@@ -3665,6 +3673,33 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     // may not. Inject if missing (regex matches xmlns on the opening <svg>
     // allowing whitespace, attributes before it, and any case).
     try { await inlineExternalSvgUses(el); } catch (e) {}
+    // Paint set by CSS classes/stylesheets is invisible to Figma's SVG parser
+    // (shapes turn black): bake the computed values in as attributes. Values are
+    // the ones already rendered, so the page itself does not change.
+    try {
+      const PAINT = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray',
+                     'stroke-linecap', 'stroke-linejoin', 'opacity', 'stop-color', 'stop-opacity',
+                     'font-family', 'font-size', 'font-weight', 'text-anchor', 'letter-spacing'];
+      [el, ...el.querySelectorAll('*')].forEach(n => {
+        if (/^(defs|style|script|title|desc|mask|clipPath)$/i.test(n.localName) || n.closest('mask,clipPath')) return;
+        const c = _GCS(n), alphaSet = new Set();
+        PAINT.forEach(pr => {
+          let v = (c.getPropertyValue(pr) || '').trim();
+          if (!v || alphaSet.has(pr) || /url\(|var\(/.test(v) || (pr === 'text-anchor' && v === 'start')) return;
+          // Figma's SVG parser only knows rgb/hex: convert oklch()/lab()/color().
+          if (/^(oklch|oklab|lch|lab|color)\(/i.test(v)) {
+            const pc = parseColor(v, true);
+            if (!pc) return;
+            v = `rgb(${Math.round(pc.r * 255)},${Math.round(pc.g * 255)},${Math.round(pc.b * 255)})`;
+            if (pc.a < 1 && /^(fill|stroke|stop-color)$/.test(pr)) {
+              const ap = pr === 'stop-color' ? 'stop-opacity' : pr + '-opacity';
+              n.setAttribute(ap, String(pc.a * (parseFloat(c.getPropertyValue(ap)) || 1))); alphaSet.add(ap);
+            }
+          }
+          n.setAttribute(pr, v);
+        });
+      });
+    } catch (e) {}
     let svgMarkup = svgSelfContainedMarkup(el);
 
     // Resolve `currentColor` before extracting outerHTML.
@@ -3685,6 +3720,12 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
       svgMarkup = svgMarkup.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/g, (m, prop, fb) =>
         (svgCs.getPropertyValue(prop) || '').trim() || (fb || '').trim() || 'none');
     }
+
+    // Any modern color left (from currentColor/var() above) → rgb for Figma's parser.
+    svgMarkup = svgMarkup.replace(/\b(oklch|oklab|lch|lab|color)\([^()]*\)/gi, m => {
+      const pc = parseColor(m, true);
+      return pc ? `rgb(${Math.round(pc.r * 255)},${Math.round(pc.g * 255)},${Math.round(pc.b * 255)})` : m;
+    });
 
     if (!/<svg\b[^>]*\sxmlns\s*=/i.test(svgMarkup)) {
       svgMarkup = svgMarkup.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
@@ -3756,7 +3797,8 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
         const txt = src.startsWith('data:') ? await (await fetch(src)).text() : await fetchText(src);
         const at = txt ? txt.search(/<svg\b/i) : -1;
         if (at >= 0 && txt.length < 2 * 1024 * 1024) {
-          let svg = txt.slice(at).replace(/^<svg\b([^>]*)>/i, (m, a) => '<svg' + a.replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*')/gi, '') + ' width="' + w + '" height="' + h + '">');
+          // <metadata> (e.g. huge C2PA manifests in custom namespaces) is never drawn and can break Figma's parser.
+          let svg = txt.slice(at).replace(/<metadata\b[\s\S]*?<\/metadata>/gi, '').replace(/^<svg\b([^>]*)>/i, (m, a) => '<svg' + a.replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*')/gi, '') + ' width="' + w + '" height="' + h + '">');
           if (!/^<svg\b[^>]*\sxmlns\s*=/i.test(svg)) svg = svg.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
           return { type: 'svg', name, x, y, width: w, height: h, outerHTML: svg, opacity: op, src, _flex: { ...fc, zIndex } };
         }
