@@ -20,7 +20,13 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright');
+const { chromium: pwChromium } = require('playwright');
+// The bundled headless Chromium crashes on deep DOMs (200 nested divs) on
+// Windows; the installed Chrome does not, and is what users have. Fall back
+// to the bundled one when Chrome is not installed.
+const chromium = {
+  launch: (opts = {}) => pwChromium.launch({ ...opts, channel: 'chrome' }).catch(() => pwChromium.launch(opts)),
+};
 const { loadPlugin, ROOT } = require('./sandbox');
 
 const FIX = path.join(__dirname, 'fixtures');
