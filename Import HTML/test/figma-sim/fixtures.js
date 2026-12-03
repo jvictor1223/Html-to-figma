@@ -220,6 +220,7 @@ fetch('${A('data.json')}').then(r=>r.json()).then(d=>{const p=document.createEle
 @media (prefers-color-scheme: dark){:root{--bg:#121212;--fg:#eeeeee}}body{background:var(--bg);color:var(--fg)}div{background:var(--fg);width:50px;height:20px}</style></head><body><p>Texto</p><div></div><div></div></body></html>`;
   pages.anchors = `<!DOCTYPE html><html><head><title>Âncoras</title></head><body><a href="#fim">Ir ao fim</a><a href="${base}/cors/basic.html">Outra página</a><div style="height:1500px"></div><h2 id="fim">Fim</h2></body></html>`;
 
+  pages.grid = `<!DOCTYPE html><html><head><title>Grid</title><style>.g{display:grid;grid-template-columns:repeat(3,1fr);gap:16px 24px;width:600px;padding:10px}.g>div{background:#cde;height:60px}.wide{grid-column:span 2}</style></head><body><div class="g" id="grade"><div>A</div><div class="wide">B largo</div><div>C</div><div>D</div><div>E</div></div></body></html>`;
   for (const [k, v] of Object.entries(pages)) w(k + '.html', v);
 
   // zip: index.html + relative css + image

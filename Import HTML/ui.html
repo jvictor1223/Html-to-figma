@@ -2287,10 +2287,60 @@ function extractLayout(cs, el) {
   // overflow children into new auto-rows, and Figma layoutWrap reproduces that.
   if (d === 'grid' || d === 'inline-grid') {
     const flexGrid = extractSimpleGrid(cs, pad, minW, maxW, minH, maxH, el);
+    // Resolved px tracks let code.js build a native Figma grid; the flex
+    // fields stay as the fallback when the grid API is missing.
+    const tracks = parseGridTracks(cs);
+    if (flexGrid && tracks) flexGrid.grid = tracks;
     if (flexGrid) return flexGrid;
   }
 
   return { layout: 'block', padding: pad, minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH };
+}
+
+/**
+ * Resolved grid tracks in px ({cols, rows, colGap, rowGap}) or null when the
+ * computed template is not a plain px list (e.g. subgrid, named lines).
+ * @private
+ */
+function parseGridTracks(cs) {
+  const list = v => {
+    if (!v || v === 'none') return null;
+    const parts = v.trim().split(/\s+/);
+    if (!parts.every(t => /^-?[\d.]+px$/.test(t))) return null;
+    return parts.map(t => parseFloat(t));
+  };
+  const cols = list(cs.gridTemplateColumns);
+  const rows = list(cs.gridTemplateRows);
+  if (!cols || !rows) return null;
+  const gap = parseGap(cs);
+  return { cols, rows, colGap: gap.col, rowGap: gap.row };
+}
+
+/**
+ * Grid item placement (0-based start + span) from its rect against the
+ * parent's resolved tracks. Explicit "span N" / numeric lines win for span.
+ * @private
+ */
+function gridItemPosition(cs, rect, parentCs, parentRect) {
+  const t = parseGridTracks(parentCs);
+  if (!t || !parentRect) return null;
+  const axis = (tracks, gap, start, end, cssStart, cssEnd) => {
+    let pos = start, idx = 0, acc = 0;
+    const starts = tracks.map(sz => { const s0 = acc; acc += sz + gap; return s0; });
+    for (let i = 0; i < starts.length; i++) if (starts[i] <= pos + 0.5) idx = i;
+    let span = 0;
+    const m = /span\s+(\d+)/.exec(cssEnd) || /span\s+(\d+)/.exec(cssStart);
+    const a = parseInt(cssStart, 10), b = parseInt(cssEnd, 10);
+    if (m) span = parseInt(m[1], 10);
+    else if (!isNaN(a) && !isNaN(b) && b > a) span = b - a;
+    else for (let i = idx; i < starts.length; i++) if (starts[i] < end - 0.5) span++;
+    return [idx, Math.max(1, Math.min(span, tracks.length - idx))];
+  };
+  const ox = parentRect.left + parsePx(parentCs.borderLeftWidth) + parsePx(parentCs.paddingLeft);
+  const oy = parentRect.top  + parsePx(parentCs.borderTopWidth)  + parsePx(parentCs.paddingTop);
+  const c = axis(t.cols, t.colGap, rect.left - ox, rect.right - ox, cs.gridColumnStart, cs.gridColumnEnd);
+  const r = axis(t.rows, t.rowGap, rect.top - oy, rect.bottom - oy, cs.gridRowStart, cs.gridRowEnd);
+  return { col: c[0], colSpan: c[1], row: r[0], rowSpan: r[1] };
 }
 
 /**
@@ -2577,6 +2627,7 @@ function extractFlexChild(cs, el, rect, parentCs, parentRect) {
     position:   cs.position,
     _gridItem:  isGridItem,
     _gridRowSpan: gridRowSpan,
+    _gridPos:   isGridItem ? gridItemPosition(cs, rect, parentCs, parentRect) : null,
     wSemantic,
     hSemantic,
   };

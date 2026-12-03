@@ -1435,7 +1435,9 @@ async function buildFrame(ir) {
   // Geometry — BEFORE children so Figma knows the container bounds.
   safeResize(f, ir.width, ir.height);
 
-  if (layout.layout === 'flex') {
+  if (layout.layout === 'flex' && layout.grid && setupGridFrame(f, ir, layout, pad)) {
+    await buildGridChildren(f, ir, layout);
+  } else if (layout.layout === 'flex') {
     await buildFlexFrame(f, ir, layout, pad);
   } else {
     await buildBlockFrame(f, ir);
@@ -1518,6 +1520,109 @@ async function buildFlexFrame(f, ir, layout, pad) {
       console.warn('[easyHTML] Failed to apply sizing/position for flex child ' + i + ' in "' + (ir.name || '?') + '":', e);
     }
   }
+}
+
+/**
+ * CSS grid → native Figma grid auto layout. Returns false (frame reset to
+ * NONE) when the API is missing or any write fails, so the caller falls back
+ * to the flex+wrap approximation.
+ * @private
+ */
+function setupGridFrame(f, ir, layout, pad) {
+  var g = layout.grid;
+  if (!('gridRowCount' in f) || !('gridColumnSizes' in f)) return false;
+  if (!g.cols.length || !g.rows.length) return false;
+  try {
+    f.layoutMode = 'GRID';
+    setSizingH(f, 'FIXED');
+    setSizingV(f, 'FIXED');
+    f.paddingTop    = Math.max(0, Math.round(safeNumber(pad[0], 0)));
+    f.paddingRight  = Math.max(0, Math.round(safeNumber(pad[1], 0)));
+    f.paddingBottom = Math.max(0, Math.round(safeNumber(pad[2], 0)));
+    f.paddingLeft   = Math.max(0, Math.round(safeNumber(pad[3], 0)));
+    f.gridRowCount    = g.rows.length;
+    f.gridColumnCount = g.cols.length;
+    f.gridRowGap    = Math.max(0, safeNumber(g.rowGap, 0));
+    f.gridColumnGap = Math.max(0, safeNumber(g.colGap, 0));
+    // Equal columns that fill the content width are 1fr each; anything else
+    // keeps its resolved px. Rows stay FIXED (exact browser geometry).
+    var contentW = safeNumber(ir.width, 0) - safeNumber(pad[1], 0) - safeNumber(pad[3], 0);
+    var used = g.cols.reduce(function (a, c) { return a + c; }, 0) + g.colGap * (g.cols.length - 1);
+    var equal = g.cols.every(function (c) { return Math.abs(c - g.cols[0]) < 0.5; });
+    var flex = equal && Math.abs(used - contentW) < 1.5;
+    f.gridColumnSizes = g.cols.map(function (c) {
+      return flex ? { type: 'FLEX', value: 1 } : { type: 'FIXED', value: Math.max(0, c) };
+    });
+    f.gridRowSizes = g.rows.map(function (r) { return { type: 'FIXED', value: Math.max(0, r) }; });
+    return true;
+  } catch (e) {
+    console.warn('[easyHTML] Native grid failed for "' + (ir.name || '?') + '", using flex fallback:', e);
+    try { f.layoutMode = 'NONE'; } catch (e2) {}
+    return false;
+  }
+}
+
+/**
+ * Places grid children at their CSS cell with spans. Children without a
+ * usable position (or whose placement throws) are appended and auto-placed.
+ * @private
+ */
+async function buildGridChildren(f, ir, layout) {
+  var g = layout.grid;
+  var children = ir.children || [];
+  for (var i = 0; i < children.length; i++) {
+    var childIR = children[i];
+    var childNode = null;
+    try { childNode = await buildFigmaNode(childIR); } catch (e) {
+      console.warn('[easyHTML] Failed to buildFigmaNode for grid child ' + i + ' in "' + (ir.name || '?') + '":', e);
+      continue;
+    }
+    if (!childNode) continue;
+    var fl = childIR._flex || {};
+    var gp = fl._gridPos;
+    var isAbsolute = fl.position === 'absolute' || fl.position === 'fixed';
+    var placed = false;
+    if (gp && !isAbsolute) {
+      try {
+        f.appendChildAt(childNode, gp.row, gp.col);
+        if (gp.rowSpan > 1) childNode.gridRowSpan = gp.rowSpan;
+        if (gp.colSpan > 1) childNode.gridColumnSpan = gp.colSpan;
+        placed = true;
+      } catch (e) {
+        console.warn('[easyHTML] Grid placement failed for child ' + i + ' in "' + (ir.name || '?') + '":', e);
+      }
+    }
+    try {
+      if (!childNode.parent || childNode.parent.id !== f.id) f.appendChild(childNode);
+    } catch (e) {
+      console.warn('[easyHTML] Failed to appendChild for grid child ' + i + ' in "' + (ir.name || '?') + '":', e);
+      continue;
+    }
+    try {
+      if (isAbsolute || !placed) {
+        try { childNode.layoutPositioning = 'ABSOLUTE'; } catch (e) {}
+        childNode.x = Math.round(safeNumber(childIR.x - ir.x, 0));
+        childNode.y = Math.round(safeNumber(childIR.y - ir.y, 0));
+      } else {
+        // Stretched items (rect ≈ cell area) FILL the cell so they follow
+        // the tracks; others keep their measured size.
+        var cellW = sumSpan(g.cols, g.colGap, gp.col, gp.colSpan);
+        var cellH = sumSpan(g.rows, g.rowGap, gp.row, gp.rowSpan);
+        var textual = childIR.type === 'text' || childIR.type === 'rich_text';
+        setSizingH(childNode, !textual && Math.abs(safeNumber(childIR.width, 0) - cellW) < 1.5 ? 'FILL' : 'FIXED');
+        setSizingV(childNode, !textual && Math.abs(safeNumber(childIR.height, 0) - cellH) < 1.5 ? 'FILL' : 'FIXED');
+      }
+      registerStickNode(childNode, childIR);
+    } catch (e) {
+      console.warn('[easyHTML] Failed to size grid child ' + i + ' in "' + (ir.name || '?') + '":', e);
+    }
+  }
+}
+
+function sumSpan(tracks, gap, start, span) {
+  var s = 0;
+  for (var k = start; k < start + span && k < tracks.length; k++) s += tracks[k];
+  return s + gap * Math.max(0, span - 1);
 }
 
 /**
