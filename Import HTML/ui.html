@@ -3741,6 +3741,23 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     if (!/<svg\b[^>]*\sxmlns\s*=/i.test(svgMarkup)) {
       svgMarkup = svgMarkup.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
     }
+    // QR-like paths (hundreds of touching subpaths) become one solid square in
+    // Figma's vector network: send them as a 2x PNG instead.
+    // shortcut: bitmap, not vector; only for small SVGs with a >100-subpath path.
+    if (w > 0 && h > 0 && w <= 512 && h <= 512 &&
+        Array.from(el.querySelectorAll('path')).some(p => ((p.getAttribute('d') || '').match(/[Mm]/g) || []).length > 100)) {
+      try {
+        const S = 2, img = new Image();
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgMarkup.replace(/^<svg\b[^>]*>/i, t =>
+          t.replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*')/gi, '').replace(/^<svg\b/i, `<svg width="${w}" height="${h}"`)));
+        await img.decode();
+        const c = _CDOC.createElement('canvas');
+        c.width = Math.round(w * S); c.height = Math.round(h * S);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        return { type: 'img', name, x, y, width: w, height: h, src: c.toDataURL('image/png'), opacity: op,
+                 scaleMode: 'FILL', borderRadius: parseBorderRadius(cs), _flex: { ...fc, zIndex } };
+      } catch (e) { /* fall back to vector */ }
+    }
     return {
       type: 'svg', name, x, y, width: w, height: h,
       outerHTML: svgMarkup, opacity: op,
