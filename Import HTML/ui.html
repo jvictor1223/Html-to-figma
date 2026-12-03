@@ -5,109 +5,85 @@
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* Figma UI3 tokens. Use Figma's theme variables when present (themeColors),
+   otherwise Figma's own light/dark values. Names kept: rules below rely on them. */
 :root {
-  /* AppKit Light Mode Palette (Default) */
-  --window-bg: #ececec;
-  --control-bg: linear-gradient(180deg, #ffffff 0%, #f0f0f0 100%);
-  --control-bg-hover: linear-gradient(180deg, #ffffff 0%, #e8e8e8 100%);
-  --control-bg-active: #e8e8e8;
-  --control-border: 0.5px solid rgba(0, 0, 0, 0.1);
-  --control-border-bottom: 0.5px solid rgba(0, 0, 0, 0.2);
-  --control-shadow: 0 1px 1px rgba(0, 0, 0, 0.05), 0 0 0 0.5px rgba(0,0,0,0.1);
-  
-  --primary-bg: linear-gradient(180deg, #4da4ff 0%, #007aff 100%);
-  --primary-bg-active: #0058b3;
-  --primary-border: 0.5px solid rgba(0, 0, 0, 0.1);
-  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 1px 1px rgba(0, 0, 0, 0.1), 0 0 0 0.5px rgba(0,0,0,0.15);
-  
-  --text-primary: #000000;
-  --text-secondary: rgba(0, 0, 0, 0.55);
-  --text-tertiary: rgba(0, 0, 0, 0.3);
-  
-  --focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.3);
-  
-  --track-bg: rgba(0, 0, 0, 0.08);
-  --track-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 0 rgba(255, 255, 255, 0.5);
-  --thumb-bg: #ffffff;
-  --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
-  
-  --input-bg: #ffffff;
-  --input-border: 0.5px solid rgba(0, 0, 0, 0.15);
-  --input-border-top: 0.5px solid rgba(0, 0, 0, 0.3);
-  --input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 0 rgba(255, 255, 255, 0.5);
-  
-  --glass-bg: rgba(236, 236, 236, 0.98);
-  --glass-border: 0.5px solid rgba(0, 0, 0, 0.1);
+  --window-bg: var(--figma-color-bg, #ffffff);
+  --control-bg: var(--figma-color-bg, #ffffff);
+  --control-bg-hover: var(--figma-color-bg-hover, #f5f5f5);
+  --control-bg-active: var(--figma-color-bg-pressed, #e6e6e6);
+  --control-border: 1px solid var(--figma-color-border, #e6e6e6);
+  --control-border-bottom: 1px solid var(--figma-color-border, #e6e6e6);
+  --control-shadow: none;
+
+  --brand: var(--figma-color-bg-brand, #0d99ff);
+  --brand-hover: var(--figma-color-bg-brand-hover, #007be5);
+  --primary-bg: var(--brand);
+  --primary-bg-active: var(--figma-color-bg-brand-pressed, #0768cf);
+  --primary-border: 1px solid transparent;
+  --primary-shadow: none;
+
+  --text-primary: var(--figma-color-text, rgba(0, 0, 0, 0.9));
+  --text-secondary: var(--figma-color-text-secondary, rgba(0, 0, 0, 0.55));
+  --text-tertiary: var(--figma-color-text-tertiary, rgba(0, 0, 0, 0.4));
+
+  --focus-ring: 0 0 0 2px var(--figma-color-border-selected, #0d99ff);
+
+  --track-bg: var(--figma-color-bg-secondary, #f5f5f5);
+  --track-shadow: none;
+  --thumb-bg: var(--figma-color-bg, #ffffff);
+  --thumb-shadow: 0 0 0 1px var(--figma-color-border, #e6e6e6);
+
+  --input-bg: var(--figma-color-bg-secondary, #f5f5f5);
+  --input-border: 1px solid transparent;
+  --input-border-top: 1px solid transparent;
+  --input-shadow: none;
+
+  --glass-bg: var(--figma-color-bg, #ffffff);
+  --glass-border: 1px solid var(--figma-color-border, #e6e6e6);
+
+  /* progress bar tokens (were undefined) */
+  --s2: var(--track-bg);
+  --ac: var(--brand);
+  --gn: var(--figma-color-bg-success, #14ae5c);
+  --re: var(--figma-color-bg-danger, #f24822);
+  --t3: var(--text-secondary);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --window-bg: #1e1e1e;
-    --control-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 100%);
-    --control-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.08) 100%);
-    --control-bg-active: rgba(255, 255, 255, 0.1);
-    --control-border: 0.5px solid rgba(255, 255, 255, 0.15);
-    --control-border-bottom: 0.5px solid rgba(255, 255, 255, 0.05);
-    --control-shadow: 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.3);
-    
-    --primary-bg: linear-gradient(180deg, #409cff 0%, #0066cc 100%);
-    --primary-bg-active: #0058b3;
-    --primary-border: 0.5px solid rgba(0, 0, 0, 0.2);
-    --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.4);
-    
-    --text-primary: #ffffff;
-    --text-secondary: rgba(255, 255, 255, 0.55);
-    --text-tertiary: rgba(255, 255, 255, 0.3);
-    
-    --focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.5);
-    
-    --track-bg: rgba(0, 0, 0, 0.25);
-    --track-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.05);
-    --thumb-bg: #4a4a4b;
-    --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(255, 255, 255, 0.15);
-    
-    --input-bg: rgba(0, 0, 0, 0.2);
-    --input-border: 0.5px solid rgba(255, 255, 255, 0.1);
-    --input-border-top: 0.5px solid rgba(0, 0, 0, 0.4);
-    --input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2), 0 1px 0 rgba(255, 255, 255, 0.05);
-    
-    --glass-bg: rgba(40, 40, 40, 0.98);
-    --glass-border: 0.5px solid rgba(255, 255, 255, 0.15);
+    --window-bg: var(--figma-color-bg, #2c2c2c);
+    --control-bg: var(--figma-color-bg, #2c2c2c);
+    --control-bg-hover: var(--figma-color-bg-hover, #383838);
+    --control-bg-active: var(--figma-color-bg-pressed, #444444);
+    --control-border: 1px solid var(--figma-color-border, #444444);
+    --control-border-bottom: 1px solid var(--figma-color-border, #444444);
+    --text-primary: var(--figma-color-text, #ffffff);
+    --text-secondary: var(--figma-color-text-secondary, rgba(255, 255, 255, 0.7));
+    --text-tertiary: var(--figma-color-text-tertiary, rgba(255, 255, 255, 0.45));
+    --track-bg: var(--figma-color-bg-secondary, #383838);
+    --thumb-bg: var(--figma-color-bg-hover, #4a4a4a);
+    --thumb-shadow: none;
+    --input-bg: var(--figma-color-bg-secondary, #383838);
+    --glass-bg: var(--figma-color-bg, #2c2c2c);
+    --glass-border: 1px solid var(--figma-color-border, #444444);
   }
 }
 
+/* Manual theme choice wins over Figma's theme, so use literal values. */
+:root[data-theme="light"] {
+  --window-bg: #ffffff; --control-bg: #ffffff; --control-bg-hover: #f5f5f5; --control-bg-active: #e6e6e6;
+  --control-border: 1px solid #e6e6e6; --control-border-bottom: 1px solid #e6e6e6;
+  --text-primary: rgba(0, 0, 0, 0.9); --text-secondary: rgba(0, 0, 0, 0.55); --text-tertiary: rgba(0, 0, 0, 0.4);
+  --track-bg: #f5f5f5; --thumb-bg: #ffffff; --thumb-shadow: 0 0 0 1px #e6e6e6;
+  --input-bg: #f5f5f5; --glass-bg: #ffffff; --glass-border: 1px solid #e6e6e6;
+}
 :root[data-theme="dark"] {
-  --window-bg: #1e1e1e;
-  --control-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 100%);
-  --control-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.08) 100%);
-  --control-bg-active: rgba(255, 255, 255, 0.1);
-  --control-border: 0.5px solid rgba(255, 255, 255, 0.15);
-  --control-border-bottom: 0.5px solid rgba(255, 255, 255, 0.05);
-  --control-shadow: 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.3);
-  
-  --primary-bg: linear-gradient(180deg, #409cff 0%, #0066cc 100%);
-  --primary-bg-active: #0058b3;
-  --primary-border: 0.5px solid rgba(0, 0, 0, 0.2);
-  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.4);
-  
-  --text-primary: #ffffff;
-  --text-secondary: rgba(255, 255, 255, 0.55);
-  --text-tertiary: rgba(255, 255, 255, 0.3);
-  
-  --focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.5);
-  
-  --track-bg: rgba(0, 0, 0, 0.25);
-  --track-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.05);
-  --thumb-bg: #4a4a4b;
-  --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(255, 255, 255, 0.15);
-  
-  --input-bg: rgba(0, 0, 0, 0.2);
-  --input-border: 0.5px solid rgba(255, 255, 255, 0.1);
-  --input-border-top: 0.5px solid rgba(0, 0, 0, 0.4);
-  --input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2), 0 1px 0 rgba(255, 255, 255, 0.05);
-  
-  --glass-bg: rgba(40, 40, 40, 0.98);
-  --glass-border: 0.5px solid rgba(255, 255, 255, 0.15);
+  --window-bg: #2c2c2c; --control-bg: #2c2c2c; --control-bg-hover: #383838; --control-bg-active: #444444;
+  --control-border: 1px solid #444444; --control-border-bottom: 1px solid #444444;
+  --text-primary: #ffffff; --text-secondary: rgba(255, 255, 255, 0.7); --text-tertiary: rgba(255, 255, 255, 0.45);
+  --track-bg: #383838; --thumb-bg: #4a4a4a; --thumb-shadow: none;
+  --input-bg: #383838; --glass-bg: #2c2c2c; --glass-border: 1px solid #444444;
 }
 
 html, body {
@@ -117,8 +93,9 @@ html, body {
 body {
   background: var(--window-bg);
   color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
-  font-size: 13px;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 11px;
+  line-height: 16px;
   font-weight: 400;
   -webkit-font-smoothing: antialiased;
   position: relative;
@@ -133,23 +110,20 @@ body {
   position: absolute;
   inset: 0;
   overflow-y: auto;
-  padding: 64px 16px 80px 16px;
+  padding: 56px 16px 72px 16px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 .scroll-content::-webkit-scrollbar { width: 4px; }
-.scroll-content::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 4px; }
+.scroll-content::-webkit-scrollbar-thumb { background: var(--control-bg-active); border-radius: 4px; }
 
 .glass-topbar {
   position: absolute;
   top: 0; left: 0; right: 0;
-  height: 48px;
+  height: 44px;
   background: var(--glass-bg);
-  backdrop-filter: blur(30px) saturate(200%);
-  -webkit-backdrop-filter: blur(30px) saturate(200%);
   border-bottom: var(--glass-border);
-  box-shadow: 0 1px 4px rgba(0,0,0,0.1);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -162,13 +136,10 @@ body {
   bottom: 0; left: 0; right: 0;
   padding: 12px 16px;
   background: var(--glass-bg);
-  backdrop-filter: blur(30px) saturate(200%);
-  -webkit-backdrop-filter: blur(30px) saturate(200%);
   border-top: var(--glass-border);
-  box-shadow: 0 -1px 4px rgba(0,0,0,0.1);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   z-index: 10;
 }
 
@@ -176,22 +147,25 @@ body {
 .action-cards {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
-  gap: 12px;
+  gap: 8px;
   flex-shrink: 0;
 }
 .action-card {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 12px 12px;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 10px 6px 8px;
+  font-family: inherit;
+  text-align: left;
   background: var(--control-bg);
   border: var(--control-border);
   border-bottom: var(--control-border-bottom);
-  border-radius: 6px;
+  border-radius: 5px;
   cursor: pointer;
-  transition: all 0.1s ease-out;
+  transition: background-color .1s ease-out;
   box-shadow: var(--control-shadow);
   user-select: none;
   text-decoration: none;
@@ -200,17 +174,17 @@ body {
 .action-card:hover {
   background: var(--control-bg-hover);
 }
-.action-card:active { 
-  background: var(--control-bg-active);
-  box-shadow: inset 0 1px 2px rgba(0,0,0,0.2);
-  border-top-color: rgba(0,0,0,0.4);
-}
+.action-card:active { background: var(--control-bg-active); }
+.action-card:focus-visible, .action-card:focus-within { outline: none; box-shadow: var(--focus-ring); }
 .action-card.active {
-  background: var(--control-bg-active);
-  box-shadow: var(--focus-ring);
+  background: var(--control-bg-hover);
+  border-color: var(--brand);
+  box-shadow: inset 0 0 0 1px var(--brand);
 }
+.action-card.active .ac-icon { color: var(--brand); }
 .ac-icon {
-  width: 28px; height: 28px;
+  width: 24px; height: 24px;
+  flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
   color: var(--text-secondary);
 }
@@ -218,11 +192,12 @@ body {
 .ac-label {
   font-size: 11px;
   font-weight: 500;
+  line-height: 14px;
   color: var(--text-primary);
-  text-align: center;
-  letter-spacing: .01em;
+  text-align: left;
 }
 
+.ac-sub { font-weight: 400; color: var(--text-secondary); }
 #file-input { display: none; }
 
 /* ── Re-import bar (shown when the selection came from an import) ── */
@@ -251,7 +226,6 @@ body {
 .capture-hint {
   font-size: 11px;
   color: var(--text-secondary);
-  text-align: center;
   margin-top: -4px;
 }
 .capture-info {
@@ -259,7 +233,7 @@ body {
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: 5px;
   font-size: 11px;
   color: var(--text-primary);
   background: var(--control-bg);
@@ -271,7 +245,7 @@ body {
   font: inherit; font-size: 11px; cursor: pointer; background: none; border: none;
   color: var(--text-secondary); text-decoration: underline; padding: 0;
 }
-body.drop-active .scroll-content { outline: 2px dashed var(--text-secondary); outline-offset: -6px; }
+body.drop-active .scroll-content { outline: 2px dashed var(--brand); outline-offset: -6px; }
 
 /* ── URL panel ── */
 .url-panel {
@@ -283,55 +257,59 @@ body.drop-active .scroll-content { outline: 2px dashed var(--text-secondary); ou
 .url-panel input, .modal-text-input {
   flex: 1;
   min-width: 0;
-  height: 28px;
+  height: 32px;
   padding: 0 8px;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-primary);
   background: var(--input-bg);
   border: var(--input-border);
   border-top: var(--input-border-top);
-  border-radius: 6px;
-  box-shadow: var(--input-shadow);
+  border-radius: 5px;
   outline: none;
 }
-.url-panel input:focus, .modal-text-input:focus { box-shadow: var(--focus-ring), var(--input-shadow); }
+.url-panel input:hover, .modal-text-input:hover { border-color: var(--figma-color-border, rgba(128,128,128,.35)); }
+.url-panel input:focus, .modal-text-input:focus { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); background: var(--window-bg); }
+.url-panel input::placeholder, .modal-text-input::placeholder { color: var(--text-tertiary); }
 .url-go {
-  height: 28px;
+  height: 32px;
   padding: 0 12px;
-  border-radius: 6px;
-  border: none;
-  background: #0d99ff;
-  color: #fff;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: var(--brand);
+  color: var(--figma-color-text-onbrand, #fff);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
 }
-.url-go:disabled { opacity: .5; cursor: default; }
+.url-go:hover:not(:disabled) { background: var(--brand-hover); }
+.url-go:disabled { opacity: .4; cursor: default; }
 /* ── Bulk import: several links / files ── */
 .bulk-panel { display: none; flex-direction: column; gap: 6px; }
 .bulk-panel.open { display: flex; }
 .bulk-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 500; color: var(--text-secondary); }
-.bulk-link { background: none; border: none; padding: 0; font-family: inherit; font-size: 11px; color: #0d99ff; cursor: pointer; }
+.bulk-link { background: none; border: none; padding: 0; font-family: inherit; font-size: 11px; color: var(--figma-color-text-brand, #007be5); cursor: pointer; }
 .bulk-link:disabled { opacity: .5; cursor: default; }
 .bulk-list { max-height: 132px; }
 .bulk-list .preview-item { min-width: 0; }
 .bulk-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; font-size: 11px; }
 .bulk-x { flex-shrink: 0; width: 18px; height: 18px; border: none; border-radius: 4px; background: none; color: var(--text-tertiary); font-size: 14px; line-height: 18px; cursor: pointer; padding: 0; }
 .bulk-x:hover { color: var(--text-primary); background: var(--control-bg-active); }
-.bulk-item.running .preview-dot { background: #0d99ff; }
-.bulk-item.failed .preview-dot { background: #ff3b30; }
+.bulk-item.running .preview-dot { background: var(--brand); }
+.bulk-item.failed .preview-dot { background: var(--re); }
 .bulk-item.pending .preview-dot { background: var(--text-tertiary); }
 .bulk-actions { display: flex; gap: 8px; }
 .bulk-actions .url-go { flex: 1; }
 .bulk-cancel { background: var(--control-bg); color: var(--text-primary); border: var(--control-border); }
+.bulk-cancel:hover:not(:disabled) { background: var(--control-bg-hover); }
 .modal-sub { white-space: pre-line; max-width: 280px; max-height: 160px; overflow-y: auto; }
 .vp-chips { display: flex; gap: 6px; margin-bottom: 12px; }
 .vp-chip {
   flex: 1;
-  height: 26px;
-  border-radius: 6px;
+  height: 24px;
+  border-radius: 5px;
   font-family: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -339,8 +317,9 @@ body.drop-active .scroll-content { outline: 2px dashed var(--text-secondary); ou
   background: var(--control-bg);
   border: var(--control-border);
 }
-.vp-chip.on { background: #0d99ff; color: #fff; border-color: #0d99ff; }
-.modal-hint { font-size: 10px; color: var(--text-secondary); margin: -6px 0 12px; line-height: 1.35; }
+.vp-chip:hover { background: var(--control-bg-hover); }
+.vp-chip.on { background: var(--figma-color-bg-selected, #e5f4ff); color: var(--figma-color-text-brand, #007be5); border-color: var(--brand); }
+.modal-hint { font-size: 11px; color: var(--text-secondary); margin: -6px 0 12px; line-height: 16px; }
 
 /* ── Textarea panel (AppKit Text Field) ── */
 .textarea-panel {
@@ -366,18 +345,16 @@ textarea {
   border-top: var(--input-border-top);
   border-radius: 5px;
   color: var(--text-primary);
-  font-family: 'SF Mono', 'Menlo', monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  padding: 10px 12px;
+  font-family: 'Roboto Mono', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 8px;
   resize: none;
   outline: none;
   transition: box-shadow .1s;
   box-shadow: var(--input-shadow);
 }
-textarea:focus {
-  box-shadow: var(--focus-ring), var(--input-shadow);
-}
+textarea:focus { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); background: var(--window-bg); }
 textarea::placeholder { color: var(--text-tertiary); }
 
 /* ── Layout mode toggle (AppKit Segmented Control) ── */
@@ -394,9 +371,9 @@ textarea::placeholder { color: var(--text-tertiary); }
 .mode-seg {
   display: flex;
   background: var(--track-bg);
-  border-radius: 6px;
+  border-radius: 5px;
   padding: 2px;
-  box-shadow: var(--track-shadow);
+  height: 32px;
 }
 .mode-pill {
   flex: 1;
@@ -404,15 +381,16 @@ textarea::placeholder { color: var(--text-tertiary); }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 4px 8px;
-  border-radius: 5px;
+  padding: 0 8px;
+  border-radius: 4px;
   background: transparent;
   border: none;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-family: inherit;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  transition: all .1s;
+  transition: background-color .1s, color .1s;
 }
 .mode-pill:hover { color: var(--text-primary); }
 .mode-pill.active {
@@ -421,6 +399,7 @@ textarea::placeholder { color: var(--text-tertiary); }
   box-shadow: var(--thumb-shadow);
 }
 .mode-pill svg { flex-shrink: 0; }
+.mode-pill:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* ── Theme Menu ── */
 .theme-menu-btn {
@@ -431,16 +410,17 @@ textarea::placeholder { color: var(--text-tertiary); }
   background: transparent;
   border: none;
   color: var(--text-secondary);
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition: all .1s;
 }
-.theme-menu-btn:hover { background: var(--control-bg-active); color: var(--text-primary); }
+.theme-menu-btn:hover { background: var(--control-bg-hover); color: var(--text-primary); }
+.theme-menu-btn:focus-visible, .settings-btn:focus-visible, .btn-tertiary:focus-visible, .url-go:focus-visible, .vp-chip:focus-visible, .theme-option:focus-visible, .bulk-link:focus-visible, .bulk-x:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 .settings-btn {
   position: absolute;
@@ -452,75 +432,78 @@ textarea::placeholder { color: var(--text-tertiary); }
   color: var(--text-primary);
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: 5px;
   display: flex; align-items: center; justify-content: center;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color .1s;
 }
-.settings-btn:hover { background: var(--control-bg-active); }
+.settings-btn:hover { background: var(--control-bg-hover); }
 
 /* Toggle */
 .toggle-switch {
   position: relative;
-  width: 32px;
-  height: 18px;
-  background: var(--control-bg);
-  border-radius: 10px;
-  border: 1px solid rgba(128,128,128,0.3);
+  width: 28px;
+  height: 16px;
+  background: var(--control-bg-active);
+  border-radius: 8px;
+  border: 1px solid transparent;
   cursor: pointer;
   transition: background 0.2s;
   flex-shrink: 0;
 }
-.toggle-switch.on { background: #0d99ff; border-color: transparent; }
+.toggle-switch.on { background: var(--brand); }
 .toggle-switch::after {
   content: '';
   position: absolute;
   top: 1px; left: 1px;
-  width: 14px; height: 14px;
-  background: white;
+  width: 12px; height: 12px;
+  background: #fff;
   border-radius: 50%;
-  transition: transform 0.2s;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+  transition: transform .15s;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.25);
 }
-.toggle-switch.on::after { transform: translateX(14px); }
+.toggle-switch.on::after { transform: translateX(12px); }
 
 .modal-option-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
-  font-size: 13px;
+  gap: 8px;
+  min-height: 24px;
+  margin-bottom: 8px;
+  font-size: 11px;
   color: var(--text-primary);
 }
 .modal-section-title {
   font-size: 11px;
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   margin-bottom: 8px;
   margin-top: 16px;
 }
 .btn-tertiary {
   background: transparent;
   border: none;
-  color: var(--text-secondary);
-  font-size: 13px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
-  padding: 6px 12px;
-  border-radius: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 5px;
 }
-.btn-tertiary:hover { color: var(--text-primary); background: var(--control-bg-active); }
+.btn-tertiary:hover { background: var(--control-bg-hover); }
 
 .theme-dropdown {
   position: absolute;
-  top: 42px;
+  top: 40px;
   right: 12px;
-  background: var(--window-bg);
-  border: var(--control-border);
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  background: #1e1e1e;
+  border-radius: 13px;
+  box-shadow: 0 5px 17px rgba(0,0,0,0.2), 0 2px 7px rgba(0,0,0,0.15);
+  padding: 8px;
   display: flex;
   flex-direction: column;
-  padding: 4px;
   z-index: 100;
   opacity: 0;
   pointer-events: none;
@@ -535,10 +518,12 @@ textarea::placeholder { color: var(--text-tertiary); }
 .theme-option {
   background: transparent;
   border: none;
-  color: var(--text-primary);
+  color: #fff;
   font-family: inherit;
-  font-size: 12px;
-  padding: 6px 24px 6px 12px;
+  font-size: 11px;
+  height: 24px;
+  padding: 0 16px 0 8px;
+  white-space: nowrap;
   text-align: left;
   border-radius: 4px;
   cursor: pointer;
@@ -546,7 +531,7 @@ textarea::placeholder { color: var(--text-tertiary); }
   align-items: center;
   gap: 6px;
 }
-.theme-option:hover { background: var(--primary-bg); color: #fff; }
+.theme-option:hover { background: #0d99ff; color: #fff; }
 .theme-option svg { width: 12px; height: 12px; opacity: 0; }
 .theme-option.selected svg { opacity: 1; }
 
@@ -559,8 +544,8 @@ textarea::placeholder { color: var(--text-tertiary); }
 .font-row select { flex: 1; min-width: 0; height: 24px; font-family: inherit; font-size: 11px; color: var(--text-primary); background: var(--input-bg); border: var(--input-border); border-radius: 6px; }
 .preview-label {
   font-size: 11px;
-  font-weight: 500;
-  color: var(--text-secondary);
+  font-weight: 600;
+  color: var(--text-primary);
   margin-bottom: 6px;
 }
 .preview-box {
@@ -568,10 +553,10 @@ textarea::placeholder { color: var(--text-tertiary); }
   border: var(--input-border);
   border-top: var(--input-border-top);
   border-radius: 5px;
-  padding: 8px 12px;
-  font-size: 12px;
+  padding: 8px;
+  font-size: 11px;
   color: var(--text-secondary);
-  min-height: 34px;
+  min-height: 32px;
   max-height: 84px;
   overflow-y: auto;
   display: flex;
@@ -581,12 +566,12 @@ textarea::placeholder { color: var(--text-tertiary); }
 }
 .preview-box::-webkit-scrollbar { width: 4px; }
 .preview-box::-webkit-scrollbar-track { background: transparent; }
-.preview-box::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 4px; }
+.preview-box::-webkit-scrollbar-thumb { background: var(--control-bg-active); border-radius: 4px; }
 .preview-item { display: flex; align-items: center; gap: 8px; color: var(--text-primary); }
 .preview-dot {
   width: 6px; height: 6px;
   border-radius: 50%;
-  background: #34c759;
+  background: var(--gn);
   flex-shrink: 0;
 }
 .preview-empty { color: var(--text-tertiary); }
@@ -598,7 +583,7 @@ textarea::placeholder { color: var(--text-tertiary); }
 .linked-all { font-size: 11px; padding: 2px 6px; }
 .linked-list { max-height: 140px; }
 .linked-item { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-primary); cursor: pointer; }
-.linked-item input { margin: 0; flex-shrink: 0; accent-color: #0d99ff; }
+.linked-item input { margin: 0; flex-shrink: 0; accent-color: var(--brand); }
 .linked-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .linked-path { margin-left: auto; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: monospace; font-size: 11px; color: var(--text-tertiary); }
 .linked-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
@@ -638,7 +623,7 @@ textarea::placeholder { color: var(--text-tertiary); }
   100% { transform: translateX(330%);  }
 }
 .progress-label {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--t3);
   text-align: center;
   white-space: nowrap;
@@ -651,28 +636,29 @@ textarea::placeholder { color: var(--text-tertiary); }
   width: 100%;
   background: var(--primary-bg);
   border: var(--primary-border);
-  border-radius: 6px;
-  color: white;
+  border-radius: 5px;
+  color: var(--figma-color-text-onbrand, #fff);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
-  box-shadow: var(--primary-shadow);
-  height: 28px; /* AppKit standard button height */
+  height: 32px; /* Figma UI3 control height */
   outline: none;
 }
+.import-btn:hover:not(:disabled) { background: var(--brand-hover); }
+#preview-btn:hover:not(:disabled) { background: var(--control-bg-hover) !important; }
 .import-btn:active { background: var(--primary-bg-active); }
 .import-btn:focus-visible {
   box-shadow: var(--focus-ring), var(--primary-shadow);
 }
 .import-btn:disabled {
-  opacity: 0.5;
-  background: var(--control-bg);
-  border: var(--control-border);
+  opacity: 1;
+  background: var(--control-bg-active);
+  border: 1px solid transparent;
   color: var(--text-tertiary);
   cursor: not-allowed;
-  box-shadow: var(--control-shadow);
+  box-shadow: none;
 }
 
 /* ── Success modal (AppKit Alert style) ── */
@@ -689,24 +675,22 @@ textarea::placeholder { color: var(--text-tertiary); }
 .modal-overlay[hidden] { display: none; }
 
 .modal-card {
-  background: rgba(30, 30, 30, 0.95);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255,255,255,0.15);
-  border-radius: 10px;
+  background: var(--window-bg);
+  border: var(--control-border);
+  border-radius: 13px;
   padding: 16px 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.1) inset;
+  box-shadow: 0 5px 17px rgba(0,0,0,0.2), 0 2px 7px rgba(0,0,0,0.15);
   min-width: 220px;
 }
 .modal-check {
   width: 40px; height: 40px;
   border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  color: #34c759;
+  color: var(--gn);
 }
 .modal-check svg { width: 24px; height: 24px; }
 .modal-title { font-size: 13px; font-weight: 600; color: var(--text-primary); margin-top: -4px; }
@@ -715,15 +699,16 @@ textarea::placeholder { color: var(--text-tertiary); }
   width: 100%;
   background: var(--primary-bg);
   border: var(--primary-border);
-  border-radius: 6px;
-  color: white;
+  border-radius: 5px;
+  color: var(--figma-color-text-onbrand, #fff);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  box-shadow: var(--primary-shadow);
-  height: 28px;
+  height: 32px;
 }
+.modal-ok:hover { background: var(--brand-hover) !important; }
+.modal-ok:focus-visible, .import-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .modal-ok:active { background: var(--primary-bg-active); }
 </style>
 </head>
@@ -732,7 +717,7 @@ textarea::placeholder { color: var(--text-tertiary); }
 <!-- Options Modal -->
 <div id="options-modal" class="modal-overlay" hidden>
   <div class="modal-card" style="width: 300px; max-height: 92vh; overflow-y: auto; align-items: stretch; background: var(--window-bg);">
-    <div style="font-weight: 600; font-size: 14px; margin-bottom: 4px; color: var(--text-primary);">Import options</div>
+    <div style="font-weight: 600; font-size: 13px; margin-bottom: 4px; color: var(--text-primary);">Import options</div>
 
     <div class="modal-section-title" style="margin-top: 8px;">Viewports</div>
     <div class="vp-chips" id="vp-chips">
@@ -823,7 +808,7 @@ textarea::placeholder { color: var(--text-tertiary); }
     
     <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
       <button class="btn-tertiary" id="opt-cancel">Cancel</button>
-      <button class="modal-ok" id="opt-proceed" style="width: auto; padding: 0 16px; background: #0d99ff; border: none;">Proceed</button>
+      <button class="modal-ok" id="opt-proceed" style="width: auto; padding: 0 16px; background: var(--brand); border: none;">Proceed</button>
     </div>
   </div>
 </div>
@@ -852,7 +837,7 @@ textarea::placeholder { color: var(--text-tertiary); }
 
 <!-- Fixed Top Glass Bar -->
 <div class="glass-topbar">
-  <button class="settings-btn" id="settings-btn" title="Opções de Importação">
+  <button class="settings-btn" id="settings-btn" title="Opções de importação" aria-label="Opções de importação">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
   </button>
   <div class="mode-section" style="width: 100%; max-width: 280px; margin-bottom: 0;">
@@ -868,7 +853,7 @@ textarea::placeholder { color: var(--text-tertiary); }
     </div>
   </div>
   
-  <button class="theme-menu-btn" id="theme-btn" title="Aparência">
+  <button class="theme-menu-btn" id="theme-btn" title="Aparência" aria-label="Aparência">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
   </button>
 </div>
@@ -906,7 +891,7 @@ textarea::placeholder { color: var(--text-tertiary); }
           <line x1="12" y1="3" x2="12" y2="15"/>
         </svg>
       </div>
-      <span class="ac-label">Carregar<br>HTML ou PDF</span>
+      <span class="ac-label">Carregar arquivo<br><span class="ac-sub">HTML, ZIP ou PDF</span></span>
     </label>
     <button class="action-card" id="card-paste">
       <div class="ac-icon">
@@ -915,7 +900,7 @@ textarea::placeholder { color: var(--text-tertiary); }
           <polyline points="8 6 2 12 8 18"/>
         </svg>
       </div>
-      <span class="ac-label">Colar<br>código HTML</span>
+      <span class="ac-label">Colar código<br><span class="ac-sub">HTML e CSS</span></span>
     </button>
     <button class="action-card" id="card-url">
       <div class="ac-icon">
@@ -924,7 +909,7 @@ textarea::placeholder { color: var(--text-tertiary); }
           <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
         </svg>
       </div>
-      <span class="ac-label">Importar<br>por link</span>
+      <span class="ac-label">Importar link<br><span class="ac-sub">URL de uma página</span></span>
     </button>
     <input type="file" id="file-input" accept=".html,.htm,.zip,.mhtml,.mht,.eml,.emlx,.msg,.pdf,application/pdf,.json,.easyhtml.json,application/json" multiple>
   </div>
@@ -934,7 +919,7 @@ textarea::placeholder { color: var(--text-tertiary); }
 
   <!-- URL input (collapsed by default) -->
   <div class="url-panel" id="url-panel">
-    <input type="url" id="url-input" placeholder="https://exemplo.com" spellcheck="false">
+    <input type="url" id="url-input" aria-label="Link da página" placeholder="https://exemplo.com" spellcheck="false">
     <button type="button" class="url-go" id="url-go">Buscar</button>
   </div>
 
@@ -953,9 +938,9 @@ textarea::placeholder { color: var(--text-tertiary); }
 
   <!-- Textarea (collapsed by default) -->
   <div class="textarea-panel" id="textarea-panel">
-    <div style="font-size: 11px; font-weight: 500; color: rgba(0,0,0,0.5); margin-bottom: 4px;">HTML</div>
+    <div style="font-size: 11px; font-weight: 500; color: var(--text-secondary); margin-bottom: 4px;">HTML</div>
     <textarea id="html-input" placeholder="Cole o HTML aqui." spellcheck="false"></textarea>
-    <div style="font-size: 11px; font-weight: 500; color: rgba(0,0,0,0.5); margin: 8px 0 4px;">CSS (opcional)</div>
+    <div style="font-size: 11px; font-weight: 500; color: var(--text-secondary); margin: 8px 0 4px;">CSS (opcional)</div>
     <textarea id="css-input" placeholder="Cole aqui o CSS que acompanha o HTML." spellcheck="false" style="min-height: 64px;"></textarea>
   </div>
 
