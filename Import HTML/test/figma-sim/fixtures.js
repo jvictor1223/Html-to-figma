@@ -214,6 +214,13 @@ fetch('${A('data.json')}').then(r=>r.json()).then(d=>{const p=document.createEle
 <a class="b" href="https://exemplo.com/x">Botão 1</a> <a class="b" href="https://exemplo.com/y">Botão 2</a>
 <div class="card"><h3>Card</h3><a class="b" href="#">Dentro</a></div><div class="card"><h3>Card</h3><a class="b" href="#">Dentro</a></div></body></html>`;
 
+  pages.forms = `<!DOCTYPE html><html><head><title>Formulários</title><style>body{font:14px sans-serif;accent-color:#e91e63}
+input,select{display:block;margin:6px;width:200px}input[type=checkbox],input[type=radio]{width:16px;height:16px}
+.f{padding:6px;border:1px solid #999;color:#111}.f::placeholder{color:rgb(0,128,0);font-style:italic}.f:focus{border-color:#0057ff;outline:2px solid #0057ff}.f:disabled{background:#eee;color:#999}</style></head><body>
+<select><option>Primeira</option><option selected>Segunda opção</option></select>
+<input type="checkbox" checked><input type="checkbox"><input type="radio" checked><input type="range" min="0" max="10" value="7">
+<input type="date" value="2026-01-02"><input type="color" value="#ff8800"><input type="file">
+<input class="f" placeholder="Seu e-mail"></body></html>`;
   pages.deep = `<!DOCTYPE html><html><head><title>Profundo</title></head><body>${'<div style="padding:1px">'.repeat(400)}fundo${'</div>'.repeat(400)}</body></html>`;
   pages.empty = `<!DOCTYPE html><html><head><title>Vazia</title></head><body></body></html>`;
   pages.darkmode = `<!DOCTYPE html><html><head><title>Tema</title><style>:root{--bg:#ffffff;--fg:#111111;color-scheme:light dark}

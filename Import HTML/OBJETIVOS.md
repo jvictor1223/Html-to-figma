@@ -256,12 +256,12 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 |---|---|---|---|---|
 | 7.1 | `<input>` texto, `<textarea>` | Campo com valor ou placeholder | ✅ | P1 |
 | 7.2 | `<button>` | Botão como frame com auto layout | ✅ | P1 |
-| 7.3 | `<select>` | Campo com opção selecionada e seta | ⬜ | P2 |
-| 7.4 | Checkbox, radio, toggle | Desenhar no estado marcado/desmarcado | ⬜ | P2 |
-| 7.5 | `<input type="range/date/file/color">` | Representação visual nativa | ⬜ | P3 |
-| 7.6 | `::placeholder` | Cor e estilo do placeholder | 🟡 | P2 |
-| 7.7 | `:hover`, `:focus`, `:active` | Variantes do componente (Default, Hover, Focus) | ⬜ | P2 |
-| 7.8 | `:disabled`, `[aria-*]` | Variante Disabled | ⬜ | P3 |
+| 7.3 | `<select>` | Campo com opção selecionada e seta | ✅ estilo do CSS + opção selecionada + seta vetorial (sem seta própria com `appearance:none`) | P2 |
+| 7.4 | Checkbox, radio, toggle | Desenhar no estado marcado/desmarcado | ✅ nativos desenhados com `accent-color`; toggles (`role=switch`/`appearance:none`) seguem o CSS | P2 |
+| 7.5 | `<input type="range/date/file/color">` | Representação visual nativa | 🟡 trilho+thumb, valor (ou máscara dd/mm/aaaa), amostra de cor, botão+nome do arquivo; sem ícone de calendário | P3 |
+| 7.6 | `::placeholder` | Cor e estilo do placeholder | ✅ estilo computado de `::placeholder` | P2 |
+| 7.7 | `:hover`, `:focus`, `:active` | Variantes do componente (Default, Hover, Focus) | 🟡 Hover e Focus (`:focus`/`:focus-visible`) no mesmo component set; `:active` não | P2 |
+| 7.8 | `:disabled`, `[aria-*]` | Variante Disabled | 🟡 `:disabled` vira `State=Disabled`; `[aria-*]` não | P3 |
 | 7.9 | `<details>` / `<summary>`, `<dialog>` | Estado aberto e fechado | ⬜ | P3 |
 
 ## 8. Design system (tokens, estilos e componentes)

@@ -3013,6 +3013,7 @@ async function postProcessImageNodes(nodes) {
     for (const child of (node.children || [])) collect(child);
     // Hover variants carry their own IR (with its own images).
     if (node.hover && node.hover.ir) collect(node.hover.ir);
+    for (const k in (node.states || {})) collect(node.states[k].ir);
   }
 
   for (const root of nodes) collect(root);
@@ -3730,33 +3731,96 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
   // Inputs have no child nodes and no textContent, but may have typed value or
   // placeholder text that the designer needs to see. We create a text child
   // inside the input's bounding rect so the label is visible in Figma.
-  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
-    const inputFxs   = extractFrameStyles(cs);
-    const inputText  = (el.value || el.placeholder || '').trim();
-    const inputChildren = [];
-    if (inputText) {
-      const tSt = extractTextStyles(cs);
-      // Show value in solid color; show placeholder in reduced opacity.
-      if (!el.value && el.placeholder) {
-        tSt.color = tSt.color
-          ? { ...tSt.color, a: (tSt.color.a || 1) * 0.5 }
-          : { r: 0, g: 0, b: 0, a: 0.4 };
+  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') {
+    const itype = el.tagName === 'INPUT' ? (el.type || 'text').toLowerCase() : '';
+    const native = cs.appearance !== 'none' && cs.webkitAppearance !== 'none';
+    const svgOf = (body) => ({
+      type: 'svg', name, x, y, width: w, height: h, opacity: op,
+      outerHTML: '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' + body + '</svg>',
+      _flex: { ...fc, zIndex },
+    });
+    const accent = (cs.accentColor && cs.accentColor !== 'auto') ? cs.accentColor : '#0075ff'; // azul padrão do Chromium
+
+    // Checkbox / radio nativos: desenho marcado/desmarcado (toggles role=switch ficam no CSS).
+    if ((itype === 'checkbox' || itype === 'radio') && native && el.getAttribute('role') !== 'switch') {
+      const on = el.checked, dim = el.disabled ? ' opacity="0.5"' : '';
+      if (itype === 'radio') {
+        const r = Math.min(w, h) / 2;
+        return svgOf('<g' + dim + '><circle cx="' + w / 2 + '" cy="' + h / 2 + '" r="' + (r - 0.5) + '" fill="#fff" stroke="' + (on ? accent : '#767676') + '"/>' +
+          (on ? '<circle cx="' + w / 2 + '" cy="' + h / 2 + '" r="' + (r * 0.5) + '" fill="' + accent + '"/>' : '') + '</g>');
       }
-      const padL = Math.round(parsePx(cs.paddingLeft));
-      const padT = Math.round(parsePx(cs.paddingTop));
-      inputChildren.push({
-        type: 'rich_text',
-        name: inputText.substring(0, 25),
-        x: padL, y: padT,
-        width:  Math.max(1, w - padL - Math.round(parsePx(cs.paddingRight))),
-        height: Math.max(1, h - padT - Math.round(parsePx(cs.paddingBottom))),
-        opacity: 1,
-        autoWidth: false,
-        fullText: inputText,
-        ranges: [{ start: 0, end: inputText.length, styles: tSt }],
-        _flex: { flexGrow: 0, flexShrink: 1, alignSelf: 'auto', position: 'static' },
-        _marginTop: 0, _marginBottom: 0,
-      });
+      return svgOf('<g' + dim + '><rect x="0.5" y="0.5" width="' + (w - 1) + '" height="' + (h - 1) + '" rx="2" fill="' + (on ? accent : '#fff') + '" stroke="' + (on ? accent : '#767676') + '"/>' +
+        (on ? '<path d="M' + w * 0.22 + ' ' + h * 0.52 + ' L' + w * 0.42 + ' ' + h * 0.72 + ' L' + w * 0.78 + ' ' + h * 0.3 + '" fill="none" stroke="#fff" stroke-width="' + Math.max(1.5, w / 8) + '" stroke-linecap="round" stroke-linejoin="round"/>' : '') + '</g>');
+    }
+    // Range nativo: trilho + preenchido + thumb na posição do valor.
+    if (itype === 'range' && native) {
+      const min = parseFloat(el.min) || 0, max = isNaN(parseFloat(el.max)) ? 100 : parseFloat(el.max);
+      const t = max > min ? Math.max(0, Math.min(1, ((parseFloat(el.value) || 0) - min) / (max - min))) : 0;
+      const tr = Math.min(8, h / 2), cy = h / 2, cx = tr + t * (w - 2 * tr);
+      return svgOf('<rect x="0" y="' + (cy - 2) + '" width="' + w + '" height="4" rx="2" fill="#efefef" stroke="#b2b2b2" stroke-width="0.5"/>' +
+        '<rect x="0" y="' + (cy - 2) + '" width="' + cx + '" height="4" rx="2" fill="' + accent + '"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="' + tr + '" fill="' + accent + '"/>');
+    }
+
+    const inputFxs   = extractFrameStyles(cs);
+    const padL = Math.round(parsePx(cs.paddingLeft)), padR = Math.round(parsePx(cs.paddingRight));
+    const padT = Math.round(parsePx(cs.paddingTop)),  padB = Math.round(parsePx(cs.paddingBottom));
+    const inputChildren = [];
+    const textChild = (text, tSt, tx, tw) => inputChildren.push({
+      type: 'rich_text',
+      name: text.substring(0, 25),
+      x: tx, y: padT,
+      width:  Math.max(1, tw),
+      height: Math.max(1, h - padT - padB),
+      opacity: 1,
+      autoWidth: false,
+      fullText: text,
+      ranges: [{ start: 0, end: text.length, styles: tSt }],
+      _flex: { flexGrow: 0, flexShrink: 1, alignSelf: 'auto', position: 'static' },
+      _marginTop: 0, _marginBottom: 0,
+    });
+    const textW = w - padL - padR;
+    const svgChild = (cname, cx, cy, cw, ch, body) => inputChildren.push({
+      type: 'svg', name: cname, x: cx, y: cy, width: cw, height: ch, opacity: 1,
+      outerHTML: '<svg xmlns="http://www.w3.org/2000/svg" width="' + cw + '" height="' + ch + '" viewBox="0 0 ' + cw + ' ' + ch + '">' + body + '</svg>',
+      _flex: { flexGrow: 0, flexShrink: 0, alignSelf: 'auto', position: 'absolute' },
+    });
+
+    if (el.tagName === 'SELECT') {
+      const opt = el.options && el.options[el.selectedIndex];
+      const label = opt ? (opt.label || opt.text || '').trim() : '';
+      if (label) textChild(label, extractTextStyles(cs), padL, textW - (native ? 16 : 0));
+      if (native) { // seta; com appearance:none a seta (se houver) vem do background do CSS
+        svgChild('chevron', w - padR - 12, Math.round(h / 2 - 3), 10, 6,
+          '<path d="M1 1 L5 5 L9 1" fill="none" stroke="' + cs.color + '" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>');
+      }
+    } else if (itype === 'color') {
+      const sw = Math.max(1, textW), sh = Math.max(1, h - padT - padB);
+      svgChild('swatch', padL, padT, sw, sh, '<rect width="' + sw + '" height="' + sh + '" fill="' + (/^#[0-9a-f]{6}$/i.test(el.value) ? el.value : '#000000') + '"/>');
+    } else if (itype === 'file') {
+      const f = el.files && el.files.length ? (el.files.length > 1 ? el.files.length + ' arquivos' : el.files[0].name) : 'Nenhum arquivo escolhido';
+      const tSt = extractTextStyles(cs);
+      const bw = Math.min(textW, Math.round(parsePx(cs.fontSize) * 7.5));
+      const bh = Math.max(2, h - padT - padB);
+      svgChild('button', padL, padT, Math.max(2, bw), bh, '<rect x="0.5" y="0.5" width="' + (Math.max(2, bw) - 1) + '" height="' + (bh - 1) + '" rx="2" fill="#efefef" stroke="#767676"/>');
+      textChild('Escolher arquivo', tSt, padL + 6, bw - 6);
+      textChild(f, tSt, padL + bw + 6, textW - bw - 6);
+    } else {
+      const ph = !el.value && el.placeholder;
+      let inputText = (el.value || el.placeholder || '').trim();
+      if (!inputText && /^(date|time|datetime-local|month|week)$/.test(itype)) {
+        inputText = { date: 'dd/mm/aaaa', time: '--:--', 'datetime-local': 'dd/mm/aaaa --:--', month: '---------- de ----', week: 'Semana --, ----' }[itype];
+      }
+      if (inputText) {
+        let tSt = extractTextStyles(cs);
+        if (ph) { // ::placeholder do CSS (cor, estilo); fallback: cor do texto a 50%
+          let pcs = null;
+          try { pcs = _GCS(el, '::placeholder'); } catch (e) {}
+          if (pcs && pcs.color) tSt = extractTextStyles(pcs);
+          else tSt.color = tSt.color ? { ...tSt.color, a: (tSt.color.a || 1) * 0.5 } : { r: 0, g: 0, b: 0, a: 0.4 };
+        }
+        textChild(inputText, tSt, padL, textW);
+      }
     }
     return {
       type: 'frame', name, x, y, width: w, height: h,
@@ -5014,14 +5078,23 @@ async function renderAndExtract(htmlStr, viewport, theme) {
 const HOVER_FORCE_CLASS   = '__h2f-hover';
 const HOVER_MAX_TARGETS   = 50;
 const HOVER_MAX_SUBTREE   = 300;
-/** Map<Element, string> alvo → chave (seletores :hover que o atingem). Null = desligado. */
+// Estados forçados por classe. focus/disabled seguem o mesmo caminho do hover
+// e viram variantes extras (ir.states) no mesmo component set.
+const STATE_DEFS = [
+  { state: 'hover',    re: /^:hover(?![\w-])/i,               cls: HOVER_FORCE_CLASS },
+  { state: 'focus',    re: /^:focus(-visible)?(?![\w-])/i,    cls: '__h2f-focus' },
+  { state: 'disabled', re: /^:disabled(?![\w-])/i,            cls: '__h2f-disabled' },
+];
+const STATE_ANY_RE = /:(hover|focus|focus-visible|disabled)(?![\w-])/i;
+/** Map<Element, {estado: chave}> alvo → chave (seletores que o atingem). Null = desligado. */
 let _HOVER_TARGETS = null;
 /** WeakMap<Element, {'': info, '::before': info, '::after': info}> transitions pré-congelamento. */
 let _HOVER_TRANS   = new WeakMap();
 let _HOVER_BUSY    = false;
 
 /** Índices de ':hover' de nível superior (fora de parênteses/colchetes/aspas). */
-function hoverTopLevelIndexes(sel) {
+function hoverTopLevelIndexes(sel, def) {
+  const re = (def || STATE_DEFS[0]).re;
   const out = [];
   let depth = 0, quote = null;
   for (let i = 0; i < sel.length; i++) {
@@ -5031,9 +5104,9 @@ function hoverTopLevelIndexes(sel) {
     if (ch === '"' || ch === "'") { quote = ch; continue; }
     if (ch === '(' || ch === '[') depth++;
     else if (ch === ')' || ch === ']') depth--;
-    else if (depth === 0 && ch === ':' && sel[i + 1] !== ':' && sel[i - 1] !== ':' &&
-             sel.substr(i, 6).toLowerCase() === ':hover' && !/[\w-]/.test(sel[i + 6] || '')) {
-      out.push(i);
+    else if (depth === 0 && ch === ':' && sel[i + 1] !== ':' && sel[i - 1] !== ':') {
+      const m = re.exec(sel.slice(i));
+      if (m) out.push({ i, len: m[0].length });
     }
   }
   return out;
@@ -5050,12 +5123,12 @@ function hoverIsCombinatorAt(sel, i) {
  * `.card:hover .title` → `.card`; `.nav li:hover > a` → `.nav li`.
  * Retorna null quando o composto fica vazio/universal (`:hover`, `* :hover`).
  */
-function hoverTargetSelector(sel) {
-  const idx = hoverTopLevelIndexes(sel);
+function hoverTargetSelector(sel, def) {
+  const idx = hoverTopLevelIndexes(sel, def);
   if (!idx.length) return null;
-  const last = idx[idx.length - 1];
+  const last = idx[idx.length - 1].i;
   // fim do composto: próximo combinador de nível superior
-  let end = last + 6, depth = 0;
+  let end = last + idx[idx.length - 1].len, depth = 0;
   while (end < sel.length) {
     const ch = sel[end];
     if (ch === '(' || ch === '[') depth++;
@@ -5072,7 +5145,7 @@ function hoverTargetSelector(sel) {
     else if (depth === 0 && hoverIsCombinatorAt(sel, start - 1)) break;
     start--;
   }
-  const strip = s => s.replace(/:hover(?![\w-])/gi, '')
+  const strip = s => s.replace(/:(hover|focus|focus-visible|focus-within|active|disabled)(?![\w-])/gi, '')
     .replace(/::?(before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b(\([^)]*\))?/gi, '');
   const compound = strip(sel.slice(start, end)).trim();
   if (!compound || compound === '*') return null;
@@ -5081,12 +5154,13 @@ function hoverTargetSelector(sel) {
 
 /** Reescreve um seletor: último :hover → classe de força, os anteriores somem
  *  (passar o mouse no filho também deixa os ancestrais em :hover). */
-function hoverRewriteSelector(sel) {
-  const idx = hoverTopLevelIndexes(sel);
+function hoverRewriteSelector(sel, def) {
+  const idx = hoverTopLevelIndexes(sel, def);
+  const cls = (def || STATE_DEFS[0]).cls;
   let out = sel;
   for (let k = idx.length - 1; k >= 0; k--) {
-    const rep = k === idx.length - 1 ? '.' + HOVER_FORCE_CLASS : '';
-    out = out.slice(0, idx[k]) + rep + out.slice(idx[k] + 6);
+    const rep = k === idx.length - 1 ? '.' + cls : '';
+    out = out.slice(0, idx[k].i) + rep + out.slice(idx[k].i + idx[k].len);
   }
   return out;
 }
@@ -5104,7 +5178,7 @@ function hoverCollectRules(iWin, rules, out) {
   for (const r of Array.from(rules || [])) {
     const kind = r.constructor && r.constructor.name;
     if (kind === 'CSSStyleRule') {
-      if (r.selectorText && r.selectorText.indexOf(':hover') !== -1 && r.style && r.style.length) out.push(r);
+      if (r.selectorText && STATE_ANY_RE.test(r.selectorText) && r.style && r.style.length) out.push(r);
     } else if (kind === 'CSSMediaRule') {
       if (hoverMediaMatches(iWin, r.conditionText || (r.media && r.media.mediaText))) hoverCollectRules(iWin, r.cssRules, out);
     } else if (kind === 'CSSSupportsRule') {
@@ -5153,19 +5227,20 @@ function prepareHoverCapture(iDoc, iWin) {
   if (!rules.length) return;
 
   const css = [];
-  const targets = new Map();
-  for (const r of rules) {
-    const sels = splitTopLevelCommas(r.selectorText).filter(s => hoverTopLevelIndexes(s).length);
+  const targets = new Map(); // el → { estado: Set<seletor> }
+  for (const def of STATE_DEFS) for (const r of rules) {
+    const sels = splitTopLevelCommas(r.selectorText).filter(s => hoverTopLevelIndexes(s, def).length);
     if (!sels.length) continue;
-    css.push(sels.map(hoverRewriteSelector).join(', ') + ' { ' + r.style.cssText + ' }');
+    css.push(sels.map(s => hoverRewriteSelector(s, def)).join(', ') + ' { ' + r.style.cssText + ' }');
     for (const s of sels) {
-      const tSel = hoverTargetSelector(s);
+      const tSel = hoverTargetSelector(s, def);
       if (!tSel) continue;
       let found;
       try { found = iDoc.querySelectorAll(tSel); } catch (e) { continue; }
       for (const el of found) {
-        if (!targets.has(el)) targets.set(el, new Set());
-        targets.get(el).add(s);
+        if (!targets.has(el)) targets.set(el, {});
+        const t = targets.get(el);
+        (t[def.state] = t[def.state] || new Set()).add(s);
       }
     }
   }
@@ -5188,7 +5263,9 @@ function prepareHoverCapture(iDoc, iWin) {
     if (cs.display === 'none' || cs.visibility === 'hidden') continue;
     const rc = el.getBoundingClientRect();
     if (rc.width < 1 || rc.height < 1) continue;
-    chosen.set(el, Array.from(targets.get(el)).sort().join(' , '));
+    const keys = {};
+    for (const st in targets.get(el)) keys[st] = Array.from(targets.get(el)[st]).sort().join(' , ');
+    chosen.set(el, keys);
     for (const n of hoverSubtree(el)) {
       if (_HOVER_TRANS.has(n)) continue;
       const rec = {};
@@ -5308,42 +5385,53 @@ function hoverTransitionFor(changes) {
 
 function hoverStripForceClass(ir) {
   if (!ir) return;
-  if (typeof ir.name === 'string' && ir.name.indexOf(HOVER_FORCE_CLASS) !== -1) {
-    ir.name = ir.name.replace('.' + HOVER_FORCE_CLASS, '');
-  }
+  if (typeof ir.name === 'string') for (const d of STATE_DEFS) ir.name = ir.name.replace('.' + d.cls, '');
   if (Array.isArray(ir.children)) ir.children.forEach(hoverStripForceClass);
 }
 
 /** Chamado por collectChildren para cada alvo: anexa ir.hover se houver mudança. */
 async function captureHoverState(el, ir, rootRect, depth, parentRect, parentCs) {
   if (_HOVER_BUSY || !_HOVER_TARGETS || !ir || ir.type === 'contents') return;
-  const key = _HOVER_TARGETS.get(el);
-  if (key === undefined) return;
+  const keys = _HOVER_TARGETS.get(el);
+  if (!keys) return;
+  for (const def of STATE_DEFS) {
+    if (keys[def.state] === undefined) continue;
+    const res = await captureOneState(el, ir, def, rootRect, depth, parentRect, parentCs);
+    if (!res) continue;
+    res.key = keys[def.state];
+    if (def.state === 'hover') ir.hover = res;
+    else (ir.states = ir.states || {})[def.state] = res;
+  }
+}
+
+/** Força a classe do estado, re-caminha e devolve { ir, transition } ou null. */
+async function captureOneState(el, ir, def, rootRect, depth, parentRect, parentCs) {
   _HOVER_BUSY = true;
   try {
     const nodes  = hoverSubtree(el);
     const before = hoverSnapshot(nodes);
-    el.classList.add(HOVER_FORCE_CLASS);
-    let hoverIR = null, changes = [];
+    el.classList.add(def.cls);
+    let stIR = null, changes = [];
     try {
       void el.offsetHeight;
       changes = hoverDiff(nodes, before, hoverSnapshot(nodes));
-      if (changes.length) hoverIR = await walkElement(el, rootRect, depth, parentRect, parentCs);
+      if (changes.length) stIR = await walkElement(el, rootRect, depth, parentRect, parentCs);
     } finally {
-      el.classList.remove(HOVER_FORCE_CLASS);
+      el.classList.remove(def.cls);
       void el.offsetHeight;
     }
-    if (!hoverIR || hoverIR.type === 'contents') return;
-    hoverStripForceClass(hoverIR);
-    hoverIR.name = ir.name;
-    if ('_marginTop' in ir)    hoverIR._marginTop    = ir._marginTop;
-    if ('_marginBottom' in ir) hoverIR._marginBottom = ir._marginBottom;
-    // Compara sem os `hover` de alvos internos (já anexados ao IR Default).
-    const noHover = (k, v) => (k === 'hover' ? undefined : v);
-    if (JSON.stringify(hoverIR, noHover) === JSON.stringify(ir, noHover)) return; // hover sem efeito visível
-    ir.hover = { ir: hoverIR, transition: hoverTransitionFor(changes), key };
+    if (!stIR || stIR.type === 'contents') return null;
+    hoverStripForceClass(stIR);
+    stIR.name = ir.name;
+    if ('_marginTop' in ir)    stIR._marginTop    = ir._marginTop;
+    if ('_marginBottom' in ir) stIR._marginBottom = ir._marginBottom;
+    // Compara sem os estados de alvos internos (já anexados ao IR Default).
+    const noStates = (k, v) => (k === 'hover' || k === 'states' ? undefined : v);
+    if (JSON.stringify(stIR, noStates) === JSON.stringify(ir, noStates)) return null; // sem efeito visível
+    return { ir: stIR, transition: hoverTransitionFor(changes) };
   } catch (e) {
-    console.warn('[easyHTML] hover capture failed:', e);
+    console.warn('[easyHTML] ' + def.state + ' capture failed:', e);
+    return null;
   } finally {
     _HOVER_BUSY = false;
   }
@@ -7340,6 +7428,7 @@ function requestFontCheck(nodes) {
     }
     (n.children || []).forEach(walk);
     if (n.hover && n.hover.ir) walk(n.hover.ir);
+    for (const k in (n.states || {})) walk(n.states[k].ir);
   })({ children: nodes });
   parent.postMessage({ pluginMessage: { type: 'check-fonts', families: Array.from(families), stacks } }, '*');
 }
