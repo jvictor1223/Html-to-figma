@@ -659,6 +659,14 @@ function applyStrokes(node, border, outline) {
       node.strokeAlign = 'INSIDE';
     } catch (e) { return; }
 
+    // border-style dashed/dotted → dash pattern (Figma has one per node).
+    var dw = Math.max(t, r, b, l);
+    if (firstSide.style === 'dashed') {
+      try { node.dashPattern = [3 * dw, 2 * dw]; } catch (e) {}
+    } else if (firstSide.style === 'dotted') {
+      try { node.dashPattern = [dw, dw]; node.strokeCap = 'ROUND'; } catch (e) {}
+    }
+
     var isUniform = t > 0 && t === r && r === b && b === l;
     if (isUniform) {
       try { node.strokeWeight = t; } catch (e) {}
@@ -1307,6 +1315,11 @@ async function buildRichText(ir) {
     }
   }
 
+  // Simple <ul>/<ol> → native Figma list (one paragraph per item).
+  if (ir.listType) {
+    try { t.setRangeListOptions(0, len, { type: ir.listType }); } catch (err) {}
+  }
+
   // Non-Latin scripts (CJK, Arabic, Hebrew, Thai, Indic) → Noto per script.
   await applyScriptFallbacks(t);
 
@@ -1357,6 +1370,11 @@ async function buildRichText(ir) {
   }
 
   applyBlendMode(t, ir.mixBlendMode);
+
+  // text-shadow → DROP_SHADOW (CSS text-shadow has no spread).
+  if (ir.textShadows && ir.textShadows.length) {
+    applyEffects(t, { shadows: ir.textShadows.map(function (sh) { return Object.assign({}, sh, { spread: 0 }); }) });
+  }
 
   return t;
 }
@@ -2393,6 +2411,59 @@ async function applyTokens(roots, cssTokens, extra) {
     for (var dr = 0; dr < roots.length; dr++) {
       if (themeOf[roots[dr].id] !== 'dark') continue;
       try { roots[dr].setExplicitVariableModeForCollection(targetColl, darkModeId); } catch (e) {}
+    }
+  }
+
+  // ── 1a. Length tokens → FLOAT variables bound to padding, gap, radius, font size ──
+  // shortcut: matched by px value (first token with that value wins), not by the
+  // var() the property really used; upgrade if the UI starts recording var() sources.
+  var tokByPx = {};
+  (cssTokens || []).forEach(function (t) {
+    if (t && t.px > 0 && !tokByPx[Math.round(t.px * 100)]) tokByPx[Math.round(t.px * 100)] = t.name;
+  });
+  if (Object.keys(tokByPx).length) {
+    var floatVarByName = {};
+    var floatLocals = await figma.variables.getLocalVariablesAsync('FLOAT');
+    var floatVarFor = function (px) {
+      if (typeof px !== 'number' || px <= 0) return null;
+      var tn = tokByPx[Math.round(px * 100)];
+      if (!tn) return null;
+      var vname = cssTokenToVarName(tn);
+      if (floatVarByName[vname] !== undefined) return floatVarByName[vname];
+      floatVarByName[vname] = null;
+      try {
+        if (!targetColl) {
+          targetColl = collections.filter(function (c) { return c.name === 'HTML Import'; })[0]
+            || figma.variables.createVariableCollection('HTML Import');
+        }
+        var fv = floatLocals.filter(function (x) { return x.variableCollectionId === targetColl.id && x.name === vname; })[0]
+          || figma.variables.createVariable(vname, targetColl, 'FLOAT');
+        fv.setValueForMode(targetColl.defaultModeId, Math.round(px * 100) / 100);
+        floatVarByName[vname] = fv;
+        created.variables++;
+      } catch (e) { console.warn('[easyHTML] FLOAT variable failed for', vname, e); }
+      return floatVarByName[vname];
+    };
+    var NUM_FIELDS = ['paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom', 'itemSpacing',
+      'topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius'];
+    for (var ni = 0; ni < all.length; ni++) {
+      var nn = all[ni];
+      if (nn.type === 'TEXT') {
+        var tfs = nn.fontSize;
+        var tv = tfs !== figma.mixed && nn.characters.length ? floatVarFor(tfs) : null;
+        if (tv) { try { nn.setRangeBoundVariable(0, nn.characters.length, 'fontSize', tv); } catch (e) {} }
+        continue;
+      }
+      for (var nf2 = 0; nf2 < NUM_FIELDS.length; nf2++) {
+        var fld = NUM_FIELDS[nf2];
+        if (!(fld in nn)) continue;
+        if (fld === 'itemSpacing' && (!nn.layoutMode || nn.layoutMode === 'NONE')) continue;
+        if (fld.indexOf('padding') === 0 && (!nn.layoutMode || nn.layoutMode === 'NONE')) continue;
+        var fval = nn[fld];
+        if (typeof fval !== 'number' && /Radius$/.test(fld) && typeof nn.cornerRadius === 'number') fval = nn.cornerRadius;
+        var fvv = floatVarFor(fval);
+        if (fvv) { try { nn.setBoundVariable(fld, fvv); } catch (e) {} }
+      }
     }
   }
 

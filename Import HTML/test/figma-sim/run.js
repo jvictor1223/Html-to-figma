@@ -45,6 +45,30 @@ add({ name: 'colar-html', group: 'Entradas', title: 'Colar HTML no campo de text
 add({ name: 'colar-html+css', group: 'Entradas', title: 'Colar HTML + CSS separado',
   async run(s) { await s.paste('<div class="x">Com CSS à parte</div>', '.x{color:#ff0000;padding:20px;background:#eee}'); },
   check(sim, res, ctx) { ctx.expect(hasText(sim, /CSS à parte/), 'texto ausente'); ctx.expect(all(sim).some(n => (n._p.fills || []).some(p => p.type === 'SOLID' && Math.abs(p.color.r - 0.933) < 0.01)), 'fundo #eee do CSS colado não aplicado'); } });
+add({ name: 'tokens-numericos-listas', group: 'Conteúdo', title: 'Variáveis numéricas, borda tracejada, text-shadow e listas nativas',
+  settings: () => ({ pixelPerfect: false }),
+  async run(s) { await s.paste(
+    '<div class="card"><h2 class="sh">Sombra</h2><ul><li>Um</li><li>Dois</li></ul><ol><li>Primeiro</li><li>Segundo</li></ol><div class="dash">Tracejado</div><div class="dot">Pontilhado</div></div>',
+    '*{margin:0}:root{--space-md:24px;--gap-sm:12px;--radius-lg:16px;--brand:#3355ff}.card{display:flex;flex-direction:column;gap:var(--gap-sm);padding:var(--space-md);border-radius:var(--radius-lg);background:var(--brand)}' +
+    '.sh{text-shadow:2px 3px 4px rgba(0,0,0,.5)}.dash{border:2px dashed #000;padding:8px}.dot{border:3px dotted #f00;padding:8px}'); },
+  check(sim, res, ctx) {
+    const floats = Array.from(sim.variables.values()).filter(v => v.resolvedType === 'FLOAT');
+    const fv = nm => floats.find(v => v.name === nm);
+    ctx.expect(fv('space-md') && fv('gap-sm') && fv('radius-lg'), 'variáveis FLOAT ausentes: ' + floats.map(v => v.name).join(','));
+    const bound = (field, nm) => all(sim).some(n => n._p.boundVariables && n._p.boundVariables[field] && fv(nm) && n._p.boundVariables[field].id === fv(nm).id);
+    ctx.expect(bound('paddingLeft', 'space-md'), 'padding não ligado a space-md');
+    ctx.expect(bound('itemSpacing', 'gap-sm'), 'gap não ligado a gap-sm');
+    ctx.expect(bound('topLeftRadius', 'radius-lg'), 'raio não ligado a radius-lg');
+    const dash = all(sim).find(n => /dash|Tracejado/i.test(n._p.name) && (n._p.dashPattern || []).length);
+    ctx.expect(dash && dash._p.dashPattern[0] === 6 && dash._p.dashPattern[1] === 4, 'borda tracejada sem dashPattern [6,4]');
+    ctx.expect(all(sim).some(n => (n._p.dashPattern || [])[0] === 3 && n._p.strokeCap === 'ROUND'), 'borda pontilhada sem dashPattern [3,3] + ROUND');
+    const sh = all(sim).find(n => n.type === 'TEXT' && /Sombra/.test(n._chars));
+    ctx.expect(sh && (sh._p.effects || []).some(e => e.type === 'DROP_SHADOW' && e.offset.y === 3), 'text-shadow não virou DROP_SHADOW');
+    const list = t => all(sim).find(n => n.type === 'TEXT' && n._chars === t);
+    const ul = list('Um\nDois'), ol = list('Primeiro\nSegundo');
+    ctx.expect(ul && ul._runs.every(r => r.listOptions && r.listOptions.type === 'UNORDERED'), 'ul não virou lista UNORDERED: ' + texts(sim).join(' | '));
+    ctx.expect(ol && ol._runs.every(r => r.listOptions && r.listOptions.type === 'ORDERED'), 'ol não virou lista ORDERED');
+  } });
 add({ name: 'arquivo-html', group: 'Entradas', title: 'Arquivo .html',
   async run(s, b) { await s.file(path.join(b.FIX, 'basic.html')); },
   check(sim, res, ctx) { ctx.expect(hasText(sim, /Card 3/), 'texto ausente'); } });

@@ -185,9 +185,9 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 3.13 | `text-overflow: ellipsis`, `-webkit-line-clamp` | Truncar texto, max lines | 🟡 | P2 |
 | 3.14 | `white-space` (nowrap, pre) | Auto width vs. quebra fixa | ✅ | P1 |
 | 3.15 | `<pre>`, `<code>` | Texto monoespaçado preservando espaços | ✅ | P2 |
-| 3.16 | `<ul>`, `<ol>`, `list-style` | Lista nativa do Figma (marcadores e numeração) | ⬜ | P2 |
+| 3.16 | `<ul>`, `<ol>`, `list-style` | Lista nativa do Figma (marcadores e numeração) | 🟡 lista nativa quando todos os itens são texto simples (disc/circle/square/decimal); listas aninhadas ou com imagem seguem como frames | P2 |
 | 3.17 | `::marker` | Marcador personalizado | ⬜ | P3 |
-| 3.18 | `text-shadow` | Drop shadow no texto | ⬜ | P2 |
+| 3.18 | `text-shadow` | Drop shadow no texto | ✅ (spread ignorado) | P2 |
 | 3.19 | Texto com gradiente (`background-clip: text`) | Fill de gradiente no texto | 🟡 | P3 |
 | 3.20 | `text-indent`, `word-spacing` | Indentação de parágrafo | ⬜ | P3 |
 | 3.21 | `font-variant`, `font-feature-settings` (tabular, small caps) | OpenType features | ⬜ | P3 |
@@ -211,7 +211,7 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 4.11 | Cores com alpha (rgba, hsla, `color-mix`, `oklch`) | Cor com opacidade correta | 🟡 sem oklch/color-mix testado | P2 |
 | 4.12 | `border` (largura, cor) | Stroke | ✅ | P1 |
 | 4.13 | Bordas diferentes por lado | Stroke individual por lado | ✅ | P1 |
-| 4.14 | `border-style: dashed / dotted` | Stroke tracejado (dash pattern) | ⬜ | P2 |
+| 4.14 | `border-style: dashed / dotted` | Stroke tracejado (dash pattern) | ✅ dashed [3w,2w], dotted [w,w] + cap redondo; um padrão por nó | P2 |
 | 4.15 | `border-radius` (incl. por canto) | Corner radius individual | ✅ | P1 |
 | 4.16 | `outline` | Stroke externo | ✅ | P2 |
 | 4.17 | `border-image` | Imagem na borda | ⬜ | P3 |
@@ -269,7 +269,7 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | # | Função | Objetivo no Figma | Status | Prioridade |
 |---|---|---|---|---|
 | 8.1 | Variáveis CSS de cor (`--cor`) | Variables de cor ligadas aos fills | ✅ | P1 |
-| 8.2 | Variáveis CSS de número (espaço, raio, tamanho) | Variables numéricas ligadas a padding, gap e radius | ⬜ | P1 |
+| 8.2 | Variáveis CSS de número (espaço, raio, tamanho) | Variables numéricas ligadas a padding, gap e radius | 🟡 tokens px/rem do :root viram FLOAT e ligam padding, gap, raio e font-size por valor igual (não pelo var() real); só 1 modo | P1 |
 | 8.3 | Variáveis CSS de texto (fonte) | Variables de string | ⬜ | P3 |
 | 8.4 | Tema claro/escuro (`prefers-color-scheme`, `[data-theme]`) | Uma coleção com modos Light e Dark | ⬜ | P2 |
 | 8.5 | Breakpoints | Modos de variável por viewport | ⬜ | P3 |
