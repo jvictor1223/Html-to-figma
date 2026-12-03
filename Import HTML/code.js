@@ -2827,8 +2827,12 @@ async function applyTokens(roots, cssTokens, extra) {
     // A style carries its own opacity (1): applying it to a translucent paint
     // (e.g. white at 12%) would make the layer opaque.
     if (p0.opacity !== undefined && p0.opacity < 0.99) return null;
-    if (p0.boundVariables && p0.boundVariables.color) return styleByVar[p0.boundVariables.color.id] || null;
-    return styleByKey[colorKey(p0.color)] || null;
+    var st = (p0.boundVariables && p0.boundVariables.color && styleByVar[p0.boundVariables.color.id])
+      || styleByKey[colorKey(p0.color)] || null;
+    // A style from an older import can share the variable but hold another color
+    // (white "surface" painted dark text white): only apply a matching one.
+    if (st && st.paints[0] && st.paints[0].color && colorKey(st.paints[0].color) !== colorKey(p0.color)) return null;
+    return st;
   }
   if (Object.keys(styleByKey).length || Object.keys(styleByVar).length) {
     for (var ci = 0; ci < all.length; ci++) {
