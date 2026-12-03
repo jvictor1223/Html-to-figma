@@ -15,7 +15,7 @@ const http = require('http');
 const { chromium } = require('playwright');
 const { McpClient, freePort, check } = require('./helpers');
 
-const UI_URL = 'file://' + encodeURI(path.resolve(__dirname, '..', '..', 'Import HTML', 'ui.html'));
+const UI_URL = require('url').pathToFileURL(path.resolve(__dirname, '..', '..', 'Import HTML', 'ui.html')).href;
 
 async function main() {
   const port = await freePort();

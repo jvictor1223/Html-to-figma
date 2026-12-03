@@ -1181,11 +1181,9 @@ function applyTextChildSizing(childNode, childIR, fl, isRow, parentNode, crossSh
   // width (common in flex-column containers whose width = max child content width).
   if (childIR.autoWidth || childNode.textAutoResize === 'WIDTH_AND_HEIGHT') {
     try { childNode.layoutGrow = 0; } catch (e) {}
-    if (crossShouldFill) {
-      try { childNode.layoutAlign = 'STRETCH'; } catch (e) {}
-    } else {
-      try { childNode.layoutAlign = 'INHERIT'; } catch (e) {}
-    }
+    // Never STRETCH: it fixes the width to the browser-measured parent and the
+    // substitute font (often wider) then wraps mid-word ("Produt/os").
+    try { childNode.layoutAlign = 'INHERIT'; } catch (e) {}
     return;
   }
 
@@ -1352,7 +1350,7 @@ async function buildRichText(ir) {
   // 1.3× caused false negatives when line-height > 1.3× fontSize (e.g.
   // line-height:1.8 body text) — a single-line element measured taller than
   // the threshold and was incorrectly treated as multi-line.
-  var isSingleLine  = !ir.autoWidth && !hasNewlines && (ir.height <= lineHeightPx * 1.1);
+  var isSingleLine  = !ir.autoWidth && !hasNewlines && (ir.singleLine || ir.height <= lineHeightPx * 1.1);
 
   if (ir.autoWidth || isSingleLine) {
     // Let Figma compute natural width from the loaded font.

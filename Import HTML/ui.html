@@ -3679,6 +3679,13 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
       }
     }
 
+    // Figma's SVG parser doesn't know CSS custom properties (fill="var(--x)" → black).
+    if (/var\(\s*--/.test(svgMarkup)) {
+      const svgCs = _GCS(el);
+      svgMarkup = svgMarkup.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/g, (m, prop, fb) =>
+        (svgCs.getPropertyValue(prop) || '').trim() || (fb || '').trim() || 'none');
+    }
+
     if (!/<svg\b[^>]*\sxmlns\s*=/i.test(svgMarkup)) {
       svgMarkup = svgMarkup.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
     }
@@ -3832,7 +3839,18 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     // Threshold 1.1× matches code.js. Was 1.3×, which caused false negatives for
     // elements with tall line-height (e.g. line-height:1.8 at 14px → 25.2px height,
     // above the old 1.3×14×1.2=21.8 threshold → wrongly treated as multi-line).
-    const isSingleLine   = h <= lineH * 1.1;
+    // Real line count from the rendered line boxes: line-height "normal" makes the
+    // height heuristic miss single-line labels (they then wrap with a wider font).
+    let measuredSingle = false;
+    try {
+      const rg = el.ownerDocument.createRange(); rg.selectNodeContents(el);
+      const rects = Array.from(rg.getClientRects()).filter(q => q.width > 0 && q.height > 0);
+      if (rects.length) {
+        const top0 = Math.min(...rects.map(q => q.top));
+        measuredSingle = rects.every(q => q.top < top0 + lineH * 0.6);
+      }
+    } catch (e) {}
+    const isSingleLine   = measuredSingle || h <= lineH * 1.1;
 
     // Determine autoWidth by CSS intent, not by arbitrary geometric thresholds.
     //
@@ -3876,6 +3894,7 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
 
     return {
       type: 'rich_text', name, x, y, width: w, height: h, opacity: op, autoWidth,
+      singleLine:   isSingleLine,
       fullText:     rt.fullText,
       ranges:       rt.ranges,
       maxLines:     rt.maxLines,
@@ -4415,11 +4434,14 @@ function extractDirectTextNode(textNode, parentCs, rootRect, parentOpacity) {
     : rawText.trim();
   if (!text) return null;
 
-  let tRect;
+  let tRect, singleLine = false;
   try {
     const range = _CDOC.createRange();
     range.selectNode(textNode);
     tRect = range.getBoundingClientRect();
+    // One line box → Figma sizes it to the loaded font instead of wrapping it.
+    const rs = Array.from(range.getClientRects()).filter(q => q.width > 0 && q.height > 0);
+    singleLine = rs.length > 0 && rs.every(q => q.top < rs[0].top + q.height * 0.6);
   } catch (e) {
     return null;
   }
@@ -4435,6 +4457,7 @@ function extractDirectTextNode(textNode, parentCs, rootRect, parentOpacity) {
     width:    tRect.width,
     height:   tRect.height,
     opacity:  parentOpacity,
+    singleLine,
     fullText: displayText,
     ranges:   [linkHrefFor(textNode.parentElement)
                  ? { start: 0, end: displayText.length, styles: st, href: linkHrefFor(textNode.parentElement) }
