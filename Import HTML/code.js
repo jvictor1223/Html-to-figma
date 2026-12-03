@@ -1891,7 +1891,9 @@ async function buildFigmaNodeInner(ir) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /** IR signature → list of built SceneNodes (filled during buildFigmaNode). */
-var _sigNodes = {};
+var _sigNodes = {}; _variantOf = {};
+/** node id → { key, mod } from irVariantKey / the modifier classes. */
+var _variantOf = {};
 
 function _hashStr(str) {
   var h = 5381;
@@ -1900,33 +1902,71 @@ function _hashStr(str) {
 }
 
 /**
- * Structural signature of an IR subtree. Text content and image sources are
- * deliberately left out (they become overrides); SVG markup is included so
- * two different icons never share a component.
+ * Stable part of the layer key "tag.class#id": ids, digits, generated hashes
+ * and BEM modifiers ("--primary") are per-copy noise, not structure.
  */
-function irSignature(ir) {
+function stableKey(ir) {
+  var k = String(ir.nodeKey || String(ir.name || '').split(' / ')[0]).replace(/#.*$/, '');
+  var dot = k.indexOf('.');
+  if (dot < 0) return k.replace(/\d+/g, '');
+  var tag = k.slice(0, dot), cls = k.slice(dot + 1);
+  if (/^(css|sc|jsx|emotion|e|tw|svelte|astro)-|^_?[a-zA-Z]{1,3}\d|^(?=[a-z0-9]*\d)[a-z0-9]{5,8}$/.test(cls)) return tag;
+  cls = cls.replace(/--.*$/, '').replace(/^(is|has)-.*$/, '').replace(/\d+/g, '').replace(/[-_]+$/, '');
+  return cls ? tag + '.' + cls : tag;
+}
+
+/** Width for the signature: FILL items match any width, others in 8px buckets. */
+function sigWidth(ir) {
+  var f = ir._flex;
+  if (f && (f.wSemantic === 'fill' || f.flexGrow > 0)) return 'F';
+  return String(Math.round(safeNumber(ir.width, 0) / 8));
+}
+
+/**
+ * Structural signature of an IR subtree. Text content, image sources,
+ * background colors and modifier classes are left out (they become
+ * overrides or variants, see irVariantKey); SVG markup is included so two
+ * different icons never share a component. `top` drops the root width:
+ * instances are resized to each copy anyway.
+ * shortcut: 8px buckets can split two widths across a bucket edge; upgrade to clustering if it shows up.
+ */
+function irSignature(ir, top) {
   if (!ir) return '';
+  if (top) return ir.type === 'frame' || ir.type === undefined ? irFrameSig(ir, '') : irSignature(ir);
   if (ir._sig) return ir._sig;
-  var w = Math.round(safeNumber(ir.width, 0));
   var sig;
   if (ir.type === 'rich_text' || ir.type === 'text') {
     var st = (ir.ranges && ir.ranges[0] && ir.ranges[0].styles) || {};
     sig = 't:' + (st.fontFamily || '') + ':' + (st.fontWeight || '') + ':' + Math.round(safeNumber(st.fontSize, 0));
   } else if (ir.type === 'svg') {
-    sig = 's:' + _hashStr(ir.outerHTML || '');
+    // Colors are a variant concern (an icon in a ghost vs primary button).
+    sig = 's:' + _hashStr(String(ir.outerHTML || '').replace(/(fill|stroke|color)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^;"'\s>]+)/gi, '$1'));
   } else if (ir.type === 'img') {
-    sig = 'i:' + w + 'x' + Math.round(safeNumber(ir.height, 0));
+    sig = 'i:' + sigWidth(ir) + 'x' + Math.round(safeNumber(ir.height, 0) / 8);
   } else if (ir.type === 'rect') {
-    sig = 'r:' + w;
+    sig = 'r:' + sigWidth(ir);
   } else {
-    var l = ir.layout || {};
-    var kids = (ir.children || []).map(irSignature).join(',');
-    var s = ir.styles || {};
-    var bg = s.background ? [s.background.r, s.background.g, s.background.b].map(function (v) { return Math.round(v * 255); }).join('.') : '-';
-    sig = 'f:' + (ir.nodeKey || ir.name || '') + ':' + (l.layout || '') + ':' + (l.direction || '') + ':' + w + ':' + bg + '[' + kids + ']';
+    sig = irFrameSig(ir, sigWidth(ir));
   }
   ir._sig = sig;
   return sig;
+}
+function irFrameSig(ir, w) {
+  var l = ir.layout || {};
+  var kids = (ir.children || []).map(function (c) { return irSignature(c); }).join(',');
+  return 'f:' + stableKey(ir) + ':' + (l.layout || '') + ':' + (l.direction || '') + ':' + w + '[' + kids + ']';
+}
+
+/** What tells variants apart: modifier classes and background colors, whole subtree. */
+function irVariantKey(ir) {
+  if (!ir) return '';
+  var s = ir.styles || {};
+  var bg = s.background ? colorKey(s.background) : '-';
+  if (ir.type === 'svg') bg = _hashStr(ir.outerHTML || '');
+  var st = ir.ranges && ir.ranges[0] && ir.ranges[0].styles;
+  if (st && st.color) bg = colorKey(st.color); // single-style text overrides carry characters only
+  var kids = (ir.children || []).map(irVariantKey).join(',');
+  return (ir.variant || '') + ':' + bg + (kids ? '[' + kids + ']' : '');
 }
 
 function irNodeCount(ir) {
@@ -1946,7 +1986,8 @@ function registerForComponents(ir, node) {
   if (ir.type !== 'frame' && ir.type !== undefined) return;
   // Only meaningful groups: at least one container + two leaves.
   if (irNodeCount(ir) < 3) return;
-  var sig = irSignature(ir);
+  var sig = irSignature(ir, true);
+  _variantOf[node.id] = { key: irVariantKey(ir), mod: ir.variant || '' };
   (_sigNodes[sig] = _sigNodes[sig] || []).push(node);
 }
 
@@ -1960,7 +2001,7 @@ function nodeDepth(node) {
 function isInsideInstanceOrComponent(node) {
   var p = node.parent;
   while (p && p.type !== 'PAGE') {
-    if (p.type === 'INSTANCE') return true;
+    if (p.type === 'INSTANCE' || p.type === 'COMPONENT') return true;
     p = p.parent;
   }
   return false;
@@ -2044,7 +2085,7 @@ async function replaceWithInstance(node, main) {
   }
   protoCarryOver(srcList, dstList); // SECTION 12: keep prototype link tags
   node.remove();
-  return true;
+  return inst;
 }
 
 /**
@@ -2062,6 +2103,7 @@ function nameComponent(main, copies, firstName) {
     while (_usedComponentNames[nm]) nm = base + ' ' + (n++);
     _usedComponentNames[nm] = true;
     main.name = nm;
+    _lastComponentName = nm;
   }
   try {
     var sel = main.getPluginData('easyhtml-selector');
@@ -2074,6 +2116,63 @@ function nameComponent(main, copies, firstName) {
   } catch (e) {}
 }
 var _usedComponentNames = {};
+var _lastComponentName = '';
+
+function _textsOf(node) {
+  return flattenTree(node).map(function (n) {
+    if (n.type !== 'TEXT') return null;
+    var single = true;
+    try { single = n.getStyledTextSegments(['fontName', 'fontSize', 'fills']).length <= 1; } catch (e) {}
+    return { chars: n.characters, single: single };
+  });
+}
+
+/** "btn--primary is-active" modifiers → "Primary Active" (variant value). */
+function variantLabel(mod) {
+  return String(mod || '').split(/\s+/).filter(Boolean).map(function (m) {
+    return m.replace(/^.*--|^(is|has)-/, '').replace(/[-_]+/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+  }).join(' ');
+}
+
+/**
+ * Texts that change between copies become TEXT component properties on
+ * `owner` (main or component set), bound in every main and set per instance.
+ * Only single-style texts: a property would flatten mixed styling.
+ */
+function addTextProperties(owner, mains, insts, texts) {
+  var ref = texts[0];
+  var n = 0;
+  for (var i = 1; i < ref.length; i++) {
+    if (!ref[i]) continue;
+    var vary = false, ok = true;
+    for (var c = 0; c < texts.length; c++) {
+      var t = texts[c][i];
+      if (!t || !t.single) { ok = false; break; }
+      if (t.chars !== ref[i].chars) vary = true;
+    }
+    if (!ok || !vary) continue;
+    var key;
+    try { key = owner.addComponentProperty(n ? 'Text ' + (n + 1) : 'Text', 'TEXT', ref[i].chars); }
+    catch (e) { console.warn('[easyHTML] addComponentProperty failed:', e); return; }
+    n++;
+    mains.forEach(function (m) {
+      var d = flattenTree(m)[i];
+      try { if (d && d.type === 'TEXT') d.componentPropertyReferences = { characters: key }; } catch (e) {}
+    });
+    insts.forEach(function (it) {
+      var props = {};
+      props[key] = it.texts[i] ? it.texts[i].chars : ref[i].chars;
+      try { it.inst.setProperties(props); } catch (e) {}
+    });
+  }
+}
+
+/** Puts the component set to the right of everything on the page. */
+function placeBeside(set) {
+  var maxX = 0;
+  figma.currentPage.children.forEach(function (c) { if (c !== set) maxX = Math.max(maxX, c.x + c.width); });
+  try { set.x = maxX + 200; set.y = 0; } catch (e) {}
+}
 
 async function componentizeRepeated() {
   _usedComponentNames = {};
@@ -2086,24 +2185,76 @@ async function componentizeRepeated() {
   // repeated pieces are already covered and are skipped below.
   groups.sort(function (a, b) { return nodeDepth(a[0]) - nodeDepth(b[0]); });
 
-  var made = 0, instances = 0;
+  var made = 0, instances = 0, sets = 0;
   for (var g = 0; g < groups.length; g++) {
+    // Nodes in hover component sets stay out (isInsideComponentSet).
     var alive = groups[g].filter(function (n) {
       return !n.removed && n.type === 'FRAME' && !isInsideInstanceOrComponent(n) && !isInsideComponentSet(n);
     });
     if (alive.length < 2) continue;
-    var main;
+    var texts = alive.map(_textsOf);
     var instName = alive[0].name;
-    try { main = figma.createComponentFromNode(alive[0]); }
-    catch (e) { console.warn('[easyHTML] createComponentFromNode failed:', e); continue; }
-    made++;
-    nameComponent(main, alive, instName);
-    for (var k = 1; k < alive.length; k++) {
-      try { if (await replaceWithInstance(alive[k], main)) instances++; }
-      catch (e) { console.warn('[easyHTML] instance swap failed:', e); }
+    // Same structure, different modifiers/colors → one variant per style.
+    var subs = [], byKey = {};
+    alive.forEach(function (n, i) {
+      var v = _variantOf[n.id] || { key: '', mod: '' };
+      if (!byKey[v.key]) { byKey[v.key] = { mod: v.mod, items: [] }; subs.push(byKey[v.key]); }
+      byKey[v.key].items.push(i);
+    });
+    var mains = [], insts = [], mainTexts = [];
+    for (var si = 0; si < subs.length; si++) {
+      var first = alive[subs[si].items[0]];
+      var main;
+      try { main = figma.createComponentFromNode(first); }
+      catch (e) { console.warn('[easyHTML] createComponentFromNode failed:', e); continue; }
+      mains.push(main);
+      mainTexts.push(texts[subs[si].items[0]]);
+      subs[si].main = main;
+      if (subs.length > 1) {
+        // The main moves into the set: an instance takes its place on the page.
+        try {
+          var fi = main.createInstance();
+          main.parent.insertChild(main.parent.children.indexOf(main), fi);
+          copyLayoutChildProps(main, fi);
+          fi.name = main.name;
+          insts.push({ inst: fi, texts: texts[subs[si].items[0]] });
+          instances++;
+        } catch (e) { console.warn('[easyHTML] variant instance failed:', e); }
+      }
+      for (var k = 1; k < subs[si].items.length; k++) {
+        var idx = subs[si].items[k];
+        try {
+          var inst = await replaceWithInstance(alive[idx], main);
+          if (inst) { instances++; insts.push({ inst: inst, texts: texts[idx] }); }
+        } catch (e) { console.warn('[easyHTML] instance swap failed:', e); }
+      }
     }
+    if (!mains.length) continue;
+    made += mains.length;
+    _lastComponentName = '';
+    nameComponent(mains[0], alive, instName);
+    var owner = mains[0];
+    if (mains.length > 1) {
+      var used = {};
+      mains.forEach(function (m, i) {
+        var v = variantLabel(subs[i].mod) || (i === 0 ? 'Default' : 'Style ' + (i + 1));
+        while (used[v]) v += ' ' + (i + 1);
+        used[v] = true;
+        resetVariantChildProps(m);
+        m.name = 'Variant=' + v;
+      });
+      try {
+        var set = figma.combineAsVariants(mains, figma.currentPage);
+        set.name = _lastComponentName || instName;
+        styleComponentSet(set);
+        placeBeside(set);
+        owner = set;
+        sets++;
+      } catch (e) { console.warn('[easyHTML] combineAsVariants failed:', e); }
+    }
+    addTextProperties(owner, mains, insts, mainTexts.concat(insts.map(function (it) { return it.texts; })));
   }
-  return { components: made, instances: instances };
+  return { components: made, instances: instances, componentSets: sets };
 }
 
 // ── Tokens ────────────────────────────────────────────────────────────────
@@ -3166,7 +3317,7 @@ function protoCarryOver(srcList, dstList) {
 function protoIsInInstance(node) {
   var p = node.parent;
   while (p && p.type !== 'PAGE' && p.type !== 'DOCUMENT') {
-    if (p.type === 'INSTANCE') return true;
+    if (p.type === 'INSTANCE' || p.type === 'COMPONENT') return true;
     p = p.parent;
   }
   return false;
@@ -3500,7 +3651,7 @@ async function handleUiMessage(msg) {
   if (msg.type === 'import-start') {
     _session = { chunks: [], receivedImages: 0, options: {} };
     _imageMapSession = {};
-    _sigNodes = {};
+    _sigNodes = {}; _variantOf = {};
     _hoverQueue = [];
     _stickQueue = [];
     return;
@@ -3764,7 +3915,7 @@ async function handleUiMessage(msg) {
       summary.fontSubstitutions = _fontSubstitutions;
       figma.ui.postMessage({ type: 'done', count: created.length, summary: summary, nodeId: target.id, replaced: replaced });
       // Free per-import state (IR references can be large).
-      _sigNodes = {}; _hoverQueue = []; _stickQueue = [];
+      _sigNodes = {}; _variantOf = {}; _hoverQueue = []; _stickQueue = [];
 
     } catch (err) {
       figma.ui.postMessage({

@@ -219,6 +219,16 @@ pageCase('fontes-web', '@font-face com/sem CORS, pilhas do sistema, pesos ausent
 pageCase('hover', 'Estados :hover viram component set + protótipo', 'hover.html', (sim, res, ctx) => {
   ctx.expect(all(sim).some(n => n.type === 'COMPONENT_SET'), 'nenhum component set de hover');
 });
+pageCase('componentes-variantes', 'Cards repetidos viram componente; botões com modificador viram variantes', 'components.html', (sim, res, ctx) => {
+  const comps = all(sim).filter(n => n.type === 'COMPONENT'), insts = all(sim).filter(n => n.type === 'INSTANCE');
+  ctx.expect(comps.length > 0, 'nenhum componente criado');
+  ctx.expect(insts.length >= 4, 'poucas instâncias: ' + insts.length);
+  const set = all(sim).find(n => n.type === 'COMPONENT_SET');
+  ctx.expect(set && set._children.length >= 2, 'nenhum component set de variantes (btn--primary/btn--ghost)');
+  ctx.expect(set && set._children.some(c => /Variant=Primary/.test(c._p.name)) && set._children.some(c => /Variant=Ghost/.test(c._p.name)), 'variantes sem nome Variant=Primary/Ghost: ' + (set ? set._children.map(c => c._p.name).join(', ') : '-'));
+  ctx.expect(all(sim).some(n => n._p.propDefs && Object.keys(n._p.propDefs).length), 'nenhuma propriedade de texto no componente');
+  ctx.expect(hasText(sim, /Plano Equipe/) && hasText(sim, /Saiba mais/), 'texto das instâncias perdido');
+});
 pageCase('aninhamento-400', 'Aninhamento de 400 níveis', 'deep.html', (sim, res, ctx) => { ctx.expect(hasText(sim, /fundo/), 'texto do fundo perdido'); });
 pageCase('pagina-vazia', 'Página vazia', 'empty.html', (sim, res, ctx) => { ctx.note('resultado: ' + res.count + ' frame(s)'); }, { allowEmpty: true });
 pageCase('ancoras-links', 'Âncoras (#id) e links entre páginas viram protótipo', 'anchors.html', (sim, res, ctx) => {

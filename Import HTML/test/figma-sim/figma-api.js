@@ -384,6 +384,29 @@ function createFigmaSim(opts = {}) {
   };
   M.getMainComponentAsync = async (n) => n._main || null;
   M.clone = (n) => proxy(cloneTree(n, n.type));
+  // component properties [docs]: variants can't own properties, their set does
+  M.addComponentProperty = (n, name, type, def) => {
+    if (!(n.type === 'COMPONENT_SET' || (n.type === 'COMPONENT' && !(n._parent && n._parent.type === 'COMPONENT_SET')))) reject('addComponentProperty', 'Can only add component properties to a component set or non-variant component', n);
+    if (!['TEXT', 'BOOLEAN', 'INSTANCE_SWAP', 'VARIANT'].includes(type)) reject('addComponentProperty', 'invalid type', n);
+    const key = type === 'VARIANT' ? name : name + '#' + (idSeq++) + ':0';
+    n._p.propDefs = Object.assign({}, n._p.propDefs, { [key]: { type, defaultValue: def } });
+    return key;
+  };
+  P.componentPropertyDefinitions = { get: n => clone(n._p.propDefs || {}) };
+  P.componentPropertyReferences = { get: n => n._p.propRefs || null, set: (n, v, op) => {
+    if (!insideComponentLike(n)) reject(op, 'Node is not inside a component', n);
+    n._p.propRefs = clone(v);
+  } };
+  M.setProperties = (n, props) => {
+    if (n.type !== 'INSTANCE') reject('setProperties', 'not an instance', n);
+    const main = unwrap(n._main), owner = main._parent && main._parent.type === 'COMPONENT_SET' ? main._parent : main;
+    const defs = owner._p.propDefs || {};
+    Object.keys(props).forEach(k => {
+      if (!defs[k]) reject('setProperties', 'Could not find a component property with name: ' + k, n);
+      const walk = t => { if (t.type === 'TEXT' && t._p.propRefs && t._p.propRefs.characters === k) P.characters.set(t, String(props[k]), 'setProperties'); (t._children || []).forEach(walk); };
+      walk(n);
+    });
+  };
   function cloneTree(src, type) {
     const c = new Node(type, clone(Object.assign({}, src._p)));
     c._chars = src._chars; c._runs = src._runs ? clone(src._runs) : undefined;

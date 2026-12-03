@@ -4098,6 +4098,9 @@ function applySemanticName(ir, el) {
     ir.nodeKey = ir.nodeKey || ir.name;
     ir.role = info.kind;
     ir.name = info.name;
+    // Modifier/state classes tell variants apart (code.js SECTION 11).
+    const mods = Array.from(el.classList || []).filter(c => /^[a-z][\w-]*--[\w-]+$|^(is|has)-[\w-]+$|^(active|selected|current|disabled|open)$/i.test(c));
+    if (mods.length) ir.variant = mods.sort().join(' ');
   } catch (e) { /* naming is cosmetic */ }
 }
 

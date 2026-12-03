@@ -220,6 +220,17 @@ fetch('${A('data.json')}').then(r=>r.json()).then(d=>{const p=document.createEle
 @media (prefers-color-scheme: dark){:root{--bg:#121212;--fg:#eeeeee}}body{background:var(--bg);color:var(--fg)}div{background:var(--fg);width:50px;height:20px}</style></head><body><p>Texto</p><div></div><div></div></body></html>`;
   pages.anchors = `<!DOCTYPE html><html><head><title>Âncoras</title></head><body><a href="#fim">Ir ao fim</a><a href="${base}/cors/basic.html">Outra página</a><div style="height:1500px"></div><h2 id="fim">Fim</h2></body></html>`;
 
+  // Repeated cards (ids, numbered classes, widths differing by a few px) and
+  // buttons that only differ by BEM modifier → components + a variant set.
+  const ico = '<svg width="12" height="12" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>';
+  pages.components = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Componentes</title><style>
+body{margin:0;font-family:Inter,sans-serif}.grid{display:flex;gap:16px;padding:24px}
+.card{padding:16px;border-radius:12px;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.1);display:flex;flex-direction:column;gap:8px}
+.btn{display:inline-flex;gap:6px;align-items:center;padding:8px 14px;border-radius:8px;color:#fff;text-decoration:none}
+.btn--primary{background:#0d99ff}.btn--ghost{background:#eee;color:#333}.bar{display:flex;gap:8px;padding:24px}</style></head><body>
+<div class="grid">${[['Plano Básico', 241], ['Plano Pro', 243], ['Plano Equipe', 240]].map(([t, w], i) => `<div class="card card-${i + 1}" id="plan-${i + 7}" style="width:${w}px"><h3>${t}</h3><p>Descrição ${i + 1}</p></div>`).join('')}</div>
+<div class="bar"><a class="btn btn--primary" href="#a">${ico}<span>Assinar</span></a><a class="btn btn--primary" href="#b">${ico}<span>Comprar</span></a><a class="btn btn--ghost" href="#c">${ico}<span>Saiba mais</span></a></div></body></html>`;
+
   for (const [k, v] of Object.entries(pages)) w(k + '.html', v);
 
   // zip: index.html + relative css + image
