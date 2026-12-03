@@ -149,7 +149,7 @@ async function openPlugin(browser, server, opts = {}) {
   const s = {
     sim, page, frame, logs, blocked,
     async waitReady(timeout = 90000) {
-      await frame.waitForFunction(() => /prontos|Nenhum|Erro|erro|Não foi possível|inválido|falh/i.test(document.getElementById('progress-label').textContent), null, { timeout });
+      await frame.waitForFunction(() => /prontos|Nenhum|Erro|erro|Não foi possível|não deixou|respondeu HTTP|inválido|falh/i.test(document.getElementById('progress-label').textContent), null, { timeout });
       return frame.textContent('#progress-label');
     },
     async importNow(timeout = 120000) {

@@ -6926,7 +6926,12 @@ async function fetchPageHtml(url) {
   if (res) return { html: await res.text(), finalUrl: res.headers.get('X-Final-Url') || url };
   attempts.push(...(errors.length ? errors : ['nenhum proxy disponível']));
   console.warn('[easyHTML] page download failed:', attempts.join('; '));
-  const err = new Error('Este site não deixou o plugin baixar a página. Capture pela extensão easyHTML no navegador e cole aqui (Ctrl/Cmd+V), ou informe seu proxy em Opções → Proxy.');
+  // The server itself answered with an error (404, 500…): say so instead of
+  // blaming CORS, which would send the user to the wrong fix.
+  const httpErr = /^direto: HTTP (\d+)/.exec(attempts[0] || '');
+  const err = new Error(httpErr
+    ? 'A página respondeu HTTP ' + httpErr[1] + (httpErr[1] === '404' ? ' (não encontrada). Confira o link.' : '. Tente de novo mais tarde.')
+    : 'Este site não deixou o plugin baixar a página. Capture pela extensão easyHTML no navegador e cole aqui (Ctrl/Cmd+V), ou informe seu proxy em Opções → Proxy.');
   err.details = attempts;
   throw err;
 }
