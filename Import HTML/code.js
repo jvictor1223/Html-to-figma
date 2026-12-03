@@ -1987,7 +1987,7 @@ async function buildFigmaNode(ir) {
 }
 
 async function buildFigmaNodeInner(ir) {
-  if (ir.hover && !ir._hoverQueued) return await buildAndQueueHover(ir);
+  if ((ir.hover || ir.states) && !ir._hoverQueued) return await buildAndQueueHover(ir);
   if (ir.type === 'rich_text') return await buildRichText(ir);
   if (ir.type === 'text')      return await buildText(ir);
   if (ir.type === 'rect')      return buildRect(ir);
@@ -3007,6 +3007,7 @@ function isInside(node, root) {
 // SECTION 12 — HOVER COMPONENTS (protótipo)
 //
 // O walker (ui.html) anexa `ir.hover = { ir, transition, key }` aos elementos
+// (e `ir.states.focus/disabled`, no mesmo formato, para :focus e :disabled)
 // que têm regra CSS :hover que muda algo visível. Aqui, depois do build e
 // antes de componentizeRepeated:
 //   1. o nó Default vira componente (no lugar) e é trocado por uma instância,
@@ -3261,13 +3262,23 @@ async function makeHoverComponentSet(node, ir, section) {
   var parent = node.parent;
   if (!parent) return null;
 
-  // Estado Hover: construído do IR capturado pelo walker. Os frames dele não
-  // entram no pass de componentes repetidos (filtro isInsideComponentSet).
-  var hoverNode = await buildFigmaNode(ir.hover.ir);
-  if (!hoverNode) return null;
-  section.appendChild(hoverNode);
-  // Mesmo nome de camada nos dois estados (Smart Animate casa por nome).
-  hoverNode.name = node.name;
+  // Estados extras (Hover, Focus, Disabled): construídos do IR capturado pelo
+  // walker. Os frames deles não entram no pass de componentes repetidos
+  // (filtro isInsideComponentSet).
+  var extra = [];
+  var st = ir.states || {};
+  var defs = [['Hover', ir.hover], ['Focus', st.focus], ['Disabled', st.disabled]];
+  try {
+    for (var d = 0; d < defs.length; d++) {
+      if (!defs[d][1] || !defs[d][1].ir) continue;
+      var sn = await buildFigmaNode(defs[d][1].ir);
+      if (!sn) continue;
+      section.appendChild(sn);
+      sn.name = node.name; // mesmo nome de camada (Smart Animate casa por nome)
+      extra.push({ label: defs[d][0], node: sn });
+    }
+  } catch (e) { extra.forEach(function (x) { x.node.remove(); }); throw e; }
+  if (!extra.length) return null;
 
   var defComp;
   try {
@@ -3280,7 +3291,7 @@ async function makeHoverComponentSet(node, ir, section) {
       return m;
     });
     defComp = figma.createComponentFromNode(node);   // fica no lugar de `node`
-  } catch (e) { hoverNode.remove(); throw e; }
+  } catch (e) { extra.forEach(function (x) { x.node.remove(); }); throw e; }
   var inst = defComp.createInstance();
   flattenTree(inst).forEach(function (n, i) {
     var m = protoMarks[i] || {};
@@ -3290,28 +3301,38 @@ async function makeHoverComponentSet(node, ir, section) {
   copyLayoutChildProps(defComp, inst);
   inst.name = defComp.name;
 
-  var hovComp = figma.createComponentFromNode(hoverNode);
   section.appendChild(defComp);
   resetVariantChildProps(defComp);
-  resetVariantChildProps(hovComp);
   defComp.name = 'State=Default';
-  hovComp.name = 'State=Hover';
+  var comps = [defComp];
+  var hovComp = null;
+  extra.forEach(function (x) {
+    var c = figma.createComponentFromNode(x.node);
+    resetVariantChildProps(c);
+    c.name = 'State=' + x.label;
+    if (x.label === 'Hover') hovComp = c;
+    comps.push(c);
+  });
 
-  var set = figma.combineAsVariants([defComp, hovComp], section);
+  var set = figma.combineAsVariants(comps, section);
   var hrole = '';
   try { hrole = defComp.getPluginData('easyhtml-role'); } catch (e) {}
   set.name = hrole || inst.name;
   styleComponentSet(set);
 
-  await defComp.setReactionsAsync([{
-    trigger: { type: 'ON_HOVER' },
-    actions: [{
-      type: 'NODE',
-      destinationId: hovComp.id,
-      navigation: 'CHANGE_TO',
-      transition: hoverTransition(ir.hover.transition),
-    }],
-  }]);
+  if (hovComp) {
+    try {
+      await defComp.setReactionsAsync([{
+        trigger: { type: 'ON_HOVER' },
+        actions: [{
+          type: 'NODE',
+          destinationId: hovComp.id,
+          navigation: 'CHANGE_TO',
+          transition: hoverTransition(ir.hover.transition),
+        }],
+      }]);
+    } catch (e) { console.warn('[easyHTML] hover reaction failed:', e); }
+  }
   return { set: set, main: defComp };
 }
 
@@ -3335,7 +3356,9 @@ async function buildHoverComponents(target) {
     var q = queue[i];
     if (q.node.removed || !q.node.parent || isInsideComponentSet(q.node)) continue;
     var h = q.ir.hover || {};
-    var key = (h.key || '') + '|' + irSignature(q.ir) + '|' + irSignature(h.ir) + '|' + JSON.stringify(h.transition || null);
+    var key = (h.key || '') + '|' + irSignature(q.ir) + '|' + (h.ir ? irSignature(h.ir) : '') + '|' + JSON.stringify(h.transition || null);
+    var qs = q.ir.states || {};
+    ['focus', 'disabled'].forEach(function (k) { if (qs[k]) key += '|' + k + ':' + (qs[k].key || '') + ':' + irSignature(qs[k].ir); });
     try {
       // Mesmo seletor + mesma estrutura → reaproveita o component set.
       if (byKey[key] && await replaceWithInstance(q.node, byKey[key].main)) { instances++; continue; }

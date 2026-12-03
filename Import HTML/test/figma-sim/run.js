@@ -263,6 +263,20 @@ pageCase('componentes-variantes', 'Cards repetidos viram componente; botões com
   ctx.expect(all(sim).some(n => n._p.propDefs && Object.keys(n._p.propDefs).length), 'nenhuma propriedade de texto no componente');
   ctx.expect(hasText(sim, /Plano Equipe/) && hasText(sim, /Saiba mais/), 'texto das instâncias perdido');
 });
+pageCase('formularios', 'select, checkbox/radio, range/date/color/file, ::placeholder, :focus/:disabled', 'forms.html', (sim, res, ctx) => {
+  const nodes = all(sim);
+  ctx.expect(hasText(sim, /Segunda opção/), 'opção selecionada do <select> ausente');
+  ctx.expect(nodes.some(n => n._p.name === 'chevron'), 'seta do <select> ausente');
+  ctx.expect(nodes.some(n => n._p.name === 'swatch'), 'amostra do input color ausente');
+  ctx.expect(hasText(sim, /Nenhum arquivo escolhido/), 'texto do input file ausente');
+  ctx.expect(hasText(sim, /2026-01-02/), 'valor do input date ausente');
+  const ph = nodes.find(n => n.type === 'TEXT' && /Seu e-mail/.test(n._chars));
+  const c = ph && ph._runs[0].fills && ph._runs[0].fills[0] && ph._runs[0].fills[0].color;
+  ctx.expect(c && c.g > 0.4 && c.r < 0.1, '::placeholder sem a cor do CSS: ' + JSON.stringify(c));
+  const vs = nodes.filter(n => n.type === 'COMPONENT' && /^State=/.test(n._p.name)).map(n => n._p.name);
+  ctx.expect(vs.includes('State=Focus'), 'variante Focus ausente: ' + vs.join(', '));
+  ctx.expect(vs.includes('State=Disabled'), 'variante Disabled ausente: ' + vs.join(', '));
+});
 pageCase('aninhamento-400', 'Aninhamento de 400 níveis', 'deep.html', (sim, res, ctx) => { ctx.expect(hasText(sim, /fundo/), 'texto do fundo perdido'); });
 pageCase('pagina-vazia', 'Página vazia', 'empty.html', (sim, res, ctx) => { ctx.note('resultado: ' + res.count + ' frame(s)'); }, { allowEmpty: true });
 pageCase('ancoras-links', 'Âncoras (#id) e links entre páginas viram protótipo', 'anchors.html', (sim, res, ctx) => {
