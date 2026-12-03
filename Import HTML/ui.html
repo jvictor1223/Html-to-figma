@@ -2235,7 +2235,8 @@ function mapBackgroundSizeToScaleMode(size, repeat) {
  */
 function extractLayout(cs, el) {
   const isFlex = cs.display === 'flex' || cs.display === 'inline-flex';
-  const pad    = parsePadding(cs);
+  // Figma strokes take no layout space, so the CSS border joins the padding.
+  const pad    = parsePadding(cs).map((v, i) => v + parsePx(cs[['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth'][i]]));
   const minW   = parseDimConstraint(cs.minWidth,  false);
   const maxW   = parseDimConstraint(cs.maxWidth,  true);
   const minH   = parseDimConstraint(cs.minHeight, false);
@@ -2289,7 +2290,9 @@ function extractLayout(cs, el) {
     return {
       layout: 'flex', direction: 'column',
       gap: 0, gapCross: 0,
-      justify: 'flex-start', align: 'flex-start',
+      // vertical-align of the cell (td defaults to middle).
+      justify: cs.verticalAlign === 'middle' ? 'center' : cs.verticalAlign === 'bottom' ? 'flex-end' : 'flex-start',
+      align: 'flex-start',
       wrap: false, padding: pad,
       minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH,
       _isTd: true,
@@ -2588,6 +2591,7 @@ function extractFlexChild(cs, el, rect, parentCs, parentRect) {
   return {
     flexGrow:   parseFloat(cs.flexGrow) || 0,
     flexShrink: isNaN(fs) ? 1 : fs,
+    flexBasis:  cs.flexBasis,
     alignSelf,
     position:   cs.position,
     _gridItem:  isGridItem,
@@ -3810,10 +3814,6 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
   // Skip margin spacer injection for table elements — tables have no CSS margins
   // between rows, and the polyfilled flex layout handles row spacing via Auto Layout.
   // Running spacers on table frames would misinterpret cell borders/padding as gaps.
-  if (!PIXEL_PERFECT && !isTableDisplay) {
-    injectAutoMarginSpacers(children, el, cs, rect, rootRect, w, layout);
-  }
-
   // Pseudo-elements as synthetic children at the start/end.
   const before = extractPseudo(el, '::before', rect, rootRect);
   const after  = extractPseudo(el, '::after',  rect, rootRect);
@@ -3828,9 +3828,16 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     children.reverse();
   }
 
+  // Margins → padding / itemSpacing / spacers / wrappers (needs visual order).
+  let finalLayout = layout;
+  if (!PIXEL_PERFECT && !isTableDisplay) {
+    finalLayout = inlineRunLayout(children, cs, layout) || layout;
+    applyFlexMargins(children, rect, rootRect, finalLayout);
+  }
+
   // Z-Index sorting: block layouts sort all children; Auto Layout only sorts
   // absolute-positioned children (flow children must stay in DOM order).
-  if (layout.layout === 'block') {
+  if (finalLayout.layout === 'block') {
     sortChildrenByZIndex(children);
   } else {
     const flow = children.filter(c => !c._flex || c._flex.position !== 'absolute');
@@ -3844,7 +3851,7 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     type:   'frame',
     name, x, y, width: w, height: h,
     styles:   extractFrameStyles(cs),
-    layout,
+    layout: finalLayout,
     children,
     _flex:    { ...fc, zIndex },
   };
@@ -4134,6 +4141,13 @@ async function collectChildren(el, rootRect, depth, parentCs, parentOpacity, par
           } else {
             ir._marginTop    = Math.round(parsePx(nodeCs.marginTop));
             ir._marginBottom = Math.round(parsePx(nodeCs.marginBottom));
+            ir._margin  = [nodeCs.marginTop, nodeCs.marginRight, nodeCs.marginBottom, nodeCs.marginLeft].map(parsePx);
+            ir._display = nodeCs.display;
+            // getComputedStyle resolves margin:auto to px; the typed OM keeps the keyword.
+            if (/flex/.test(parentCs && parentCs.display || '')) {
+              try { const m = node.computedStyleMap(); ir._marginAuto = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'].map(k => String(m.get(k)) === 'auto'); } catch (e) {}
+            }
+            if (nodeCs.aspectRatio && nodeCs.aspectRatio !== 'auto') ir.aspectRatio = nodeCs.aspectRatio;
             if (OPT_NAMES) applySemanticName(ir, node);
             else if (!ir.name || ir.name === 'Frame') ir.name = inferContextualName(node, nodeCs);
             if (_HOVER_TARGETS && _HOVER_TARGETS.has(node)) await captureHoverState(node, ir, rootRect, depth + 1, parentRect, parentCs);
@@ -4221,118 +4235,170 @@ function sortChildrenByZIndex(children) {
   children.sort((a, b) => ((a._flex && a._flex.zIndex) || 0) - ((b._flex && b._flex.zIndex) || 0));
 }
 
+const _inFlowIR = c => !(c._flex && (c._flex.position === 'absolute' || c._flex.position === 'fixed'));
+const _alignKey = a => a === 'center' ? 'center' : (a === 'flex-end' || a === 'end') ? 'end'
+  : (!a || a === 'stretch' || a === 'normal' || a === 'auto') ? 'stretch' : 'start';
+const _flexBox = (kind) => ({
+  layout: 'flex', direction: kind.direction, gap: 0, gapCross: 0, justify: kind.justify || 'flex-start',
+  align: kind.align || 'flex-start', wrap: false, padding: kind.padding || [0, 0, 0, 0],
+  minWidth: 0, maxWidth: 1e9, minHeight: 0, maxHeight: 1e9,
+});
+
 /**
- * Reifies per-child margins and `margin:auto` spacers as fixed/grow spacer
- * frames in flex-column parents. Figma's Auto Layout exposes a single
- * `itemSpacing` for every gap between siblings — there is no per-child margin.
- * To preserve HTML's per-child margin-top / margin-bottom and flex-grow
- * spacers (e.g. `margin-top: auto`), we measure each inter-child gap from
- * the actual layout and insert spacer frames that encode the true gap, then
- * zero the parent's `layout.gap` so the spacers own the spacing.
- *
- * A spacer is grow-1 when the observed gap exceeds the declared margins by
- * a meaningful amount (margin:auto case); otherwise it is a fixed-height
- * rectangle matching the observed gap.
- *
- * Only runs for flex-column parents with justify-content: flex-start —
- * other justify modes already distribute free space themselves.
+ * Block container whose in-flow children are inline-level boxes on ONE line
+ * (inline-block / inline-flex next to text) → horizontal Auto Layout, so the
+ * run stays editable instead of frozen at absolute x/y. The cross alignment
+ * is the one that reproduces most rendered offsets; a constant offset (the
+ * line's descent under a baseline-aligned run) goes to the padding.
+ * shortcut: runs that break across lines keep the block layout (exact x/y); add layoutWrap if needed.
  * @private
  */
-function injectAutoMarginSpacers(children, el, cs, rect, rootRect, w, layout) {
-  const isFlex    = cs.display === 'flex' || cs.display === 'inline-flex';
-  const isFlexCol = isFlex && (cs.flexDirection === 'column' || cs.flexDirection === 'column-reverse');
-  if (!isFlexCol || children.length <= 1) return;
+function inlineRunLayout(children, cs, layout) {
+  if (!layout || layout.layout !== 'block' || children.length < 2) return null;
+  const INLINE = /^(inline|inline-block|inline-flex|inline-grid)$/;
+  if (!children.every(c => _inFlowIR(c) && (c.type === 'text' || c.type === 'rich_text' || INLINE.test(c._display || '')))) return null;
+  if (!children.some(c => INLINE.test(c._display || ''))) return null;
+  const top = Math.max.apply(null, children.map(c => c.y)), bottom = Math.min.apply(null, children.map(c => c.y + c.height));
+  if (top >= bottom) return null;                                     // more than one line
+  for (let i = 1; i < children.length; i++) if (children[i].x < children[i - 1].x + children[i - 1].width - 1) return null;
+  const ta = cs.textAlign;
+  const justify = ta === 'center' ? 'center' : (ta === 'right' || ta === 'end') ? 'flex-end' : (ta === 'left' || ta === 'start' || !ta) ? 'flex-start' : null;
+  if (!justify) return null;
+  return Object.assign({}, layout, _flexBox({ direction: 'row', justify, align: 'auto-pick', padding: layout.padding.slice() }), { _inlineRun: true });
+}
 
-  const jc = cs.justifyContent;
-  const isFlexStart = jc === 'flex-start' || jc === 'start' || jc === 'normal' || !jc;
-  if (!isFlexStart) return;
+/**
+ * Turns child margins into what Figma Auto Layout can express:
+ *   - leading offset of the first child / trailing margin of the last → padding
+ *   - uniform gaps between siblings → itemSpacing
+ *   - uneven gaps → fixed spacer frames; `margin:auto` gaps → grow spacers
+ *   - cross-axis margins (incl. `margin: 0 auto`) → a transparent wrapper
+ *     frame per child whose padding/alignment reproduces the offset
+ * Also: flex-grow children whose rendered sizes Figma's FILL (equal shares of
+ * free space) would not reproduce, and non-auto flex-basis → FIXED.
+ * Runs only for non-wrapping flex parents (incl. inline runs).
+ * @private
+ */
+function applyFlexMargins(children, rect, rootRect, layout) {
+  if (!layout || layout.layout !== 'flex' || layout.wrap || layout._isTable || layout._isTr || layout._isTd) return;
+  if (!children.some(_inFlowIR)) return;
+  const row = layout.direction === 'row';
+  const pad = layout.padding = (layout.padding || [0, 0, 0, 0]).slice();
+  const ox = rect.left - rootRect.left, oy = rect.top - rootRect.top;
+  const mS = c => row ? c.x : c.y, mE = c => row ? c.x + c.width : c.y + c.height;
+  const cS = c => row ? c.y : c.x, cE = c => row ? c.y + c.height : c.x + c.width;
+  const MS = row ? 3 : 0, ME = row ? 1 : 2, CS = row ? 0 : 3, CE = row ? 2 : 1;   // [t,r,b,l] indices
+  const auto = (c, k) => !!(c._marginAuto && c._marginAuto[k]);
+  const mg = (c, k) => (c._margin && c._margin[k]) || 0;
+  const cStart = row ? oy + pad[0] : ox + pad[3];
+  const cEnd = row ? oy + rect.height - pad[2] : ox + rect.width - pad[1];
 
-  const padTop     = parsePx(cs.paddingTop);
-  const padLeft    = parsePx(cs.paddingLeft);
-  const padRight   = parsePx(cs.paddingRight);
-  const rowGap     = parsePx(cs.rowGap);
-  const parentRelX = rect.left - rootRect.left;
-  const parentRelY = rect.top  - rootRect.top;
-  const innerW     = Math.max(1, w - padLeft - padRight);
-
-  // In-flow children only — absolute/fixed stay untouched.
-  const isInFlow = (c) => !(c._flex && (c._flex.position === 'absolute' || c._flex.position === 'fixed'));
-
-  // Pass 1: measure the real gap between each consecutive in-flow pair.
-  // Decide up-front whether spacers are needed at all.
-  const pairs = [];
-  let prev = null;
-  let hasNonUniformGap = false;
-
-  for (const child of children) {
-    if (!isInFlow(child)) continue;
-    if (prev) {
-      const prevBottom = (prev.y - parentRelY) + prev.height;
-      const thisTop    = child.y - parentRelY;
-      const observed   = Math.max(0, Math.round(thisTop - prevBottom));
-      const declared   = (prev._marginBottom || 0) + (child._marginTop || 0) + rowGap;
-      const grow       = observed > declared + 4;
-      if (observed !== rowGap) hasNonUniformGap = true;
-      pairs.push({ prev, child, observed, declared, grow });
+  // ── Inline run: pick the cross alignment that fits most children ────────
+  if (layout.align === 'auto-pick') {
+    let best = null;
+    for (const key of ['flex-start', 'center', 'flex-end']) {
+      const offs = children.map(c => key === 'flex-start' ? cS(c) - cStart : key === 'flex-end' ? cEnd - cE(c) : (cS(c) - cStart) - (cEnd - cE(c)));
+      const k = key === 'center' ? 0 : Math.min.apply(null, offs);
+      const misses = offs.filter(o => Math.abs(o - k) > 1).length;
+      if (!best || misses < best.misses) best = { key, k, misses };
     }
-    prev = child;
+    layout.align = best.key;
+    if (best.k > 0.5) pad[best.key === 'flex-start' ? CS : CE] += Math.round(best.k);
+    return applyFlexMargins(children, rect, rootRect, layout);
   }
 
-  if (!hasNonUniformGap) return;
-
-  // Pass 2: rebuild the children list with spacers for every observed gap.
-  const withSpacers = [];
-  let pairIdx = 0;
-
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i];
-    withSpacers.push(child);
-    if (!isInFlow(child)) continue;
-
-    // Locate the pair whose "prev" is this child. If none (last in-flow child),
-    // no trailing spacer is needed.
-    const pair = pairs[pairIdx];
-    if (!pair || pair.prev !== child) continue;
-    pairIdx++;
-
-    const gap = pair.observed;
-    if (gap <= 0 && !pair.grow) continue;
-
-    const spacerH = Math.max(0, gap);
-    const spacerY = (child.y - parentRelY) + child.height;
-
-    withSpacers.push({
-      type:    'frame',
-      name:    'spacer',
-      x:       parentRelX + padLeft,
-      y:       parentRelY + spacerY,
-      width:   innerW,
-      height:  spacerH,
-      styles:  {},
-      layout:  {
-        layout: 'flex', direction: 'column', gap: 0, gapCross: 0,
-        justify: 'flex-start', align: 'flex-start',
-        wrap: false, padding: [0, 0, 0, 0],
-        minWidth: 0, maxWidth: 1e9, minHeight: 0, maxHeight: 1e9,
-      },
-      children: [],
-      _flex:   {
-        flexGrow:   pair.grow ? 1 : 0,
-        flexShrink: pair.grow ? 1 : 0,
-        alignSelf:  'stretch',
-        position:   'static',
-      },
-      _marginTop: 0, _marginBottom: 0,
-      isSpacer: true,
-    });
+  // ── Cross axis: wrap children whose margins Figma can't place ────────────
+  if (!/baseline/.test(layout.align || '')) {
+    const parentKey = _alignKey(layout.align);
+    const span = cEnd - cStart;
+    for (let i = 0; i < children.length; i++) {
+      const c = children[i];
+      if (!_inFlowIR(c) || c.isSpacer) continue;
+      const self = c._flex && c._flex.alignSelf;
+      if (/baseline/.test(self || '')) continue;
+      if (!(mg(c, CS) || mg(c, CE) || auto(c, CS) || auto(c, CE) || layout._inlineRun)) continue;
+      const isText = c.type === 'text' || c.type === 'rich_text';
+      const own = _alignKey(self && self !== 'auto' && self !== 'normal' ? self : layout.align);
+      const fills = own === 'stretch' && !(isText && (row || c.autoWidth));
+      const key = fills ? 'stretch' : (parentKey === 'stretch' ? 'start' : parentKey);
+      const size = cE(c) - cS(c);
+      const pStart = fills ? cStart : key === 'center' ? cStart + (span - size) / 2 : key === 'end' ? cEnd - size : cStart;
+      if (Math.abs(pStart - cS(c)) <= 1 && Math.abs((fills ? span : size) - size) <= 1) continue;
+      const aS = auto(c, CS), aE = auto(c, CE);
+      const wp = [0, 0, 0, 0];
+      let align = fills ? 'stretch' : 'flex-start';
+      if (aS && aE) align = 'center';
+      else if (aS) { align = 'flex-end'; wp[CE] = Math.max(0, cEnd - cE(c)); }
+      else { wp[CS] = Math.max(0, cS(c) - cStart); if (fills) wp[CE] = Math.max(0, cEnd - cE(c)); }
+      c._flex = Object.assign({}, c._flex, { alignSelf: align === 'center' ? 'auto' : align });
+      children[i] = {
+        type: 'frame', name: 'margin', isMarginWrapper: true,
+        x: row ? c.x : cStart, y: row ? cStart : c.y,
+        width: row ? c.width : span, height: row ? span : c.height,
+        styles: {}, layout: _flexBox({ direction: row ? 'row' : 'column', align, padding: wp }),
+        children: [c],
+        _flex: { flexGrow: (c._flex && c._flex.flexGrow) || 0, flexShrink: 0, alignSelf: 'stretch', position: 'static',
+                 wSemantic: row ? c._flex.wSemantic : 'fill', hSemantic: row ? 'fill' : c._flex.hSemantic, flexBasis: c._flex.flexBasis },
+        _margin: c._margin, _marginAuto: c._marginAuto,
+      };
+    }
   }
 
-  if (withSpacers.length !== children.length) {
-    children.length = 0;
-    withSpacers.forEach(c => children.push(c));
-    // Spacers now own the spacing — the parent must not add its own gap on top.
-    if (layout && layout.layout === 'flex') layout.gap = 0;
+  // ── Main axis: leading/trailing → padding, gaps → itemSpacing or spacers ─
+  const jc = layout.justify;
+  if (!jc || /^(normal|flex-start|start|left)$/.test(jc)) {
+    const kids = children.filter(_inFlowIR);
+    const lead = mS(kids[0]) - (row ? ox + pad[3] : oy + pad[0]);
+    if (lead > 0.5) pad[MS] += Math.round(lead);
+    const last = kids[kids.length - 1];
+    if (mg(last, ME) > 0 && !auto(last, ME)) pad[ME] += Math.round(mg(last, ME));
+    const gaps = [], grows = [];
+    for (let i = 1; i < kids.length; i++) {
+      gaps.push(mS(kids[i]) - mE(kids[i - 1]));
+      grows.push(auto(kids[i - 1], ME) || auto(kids[i], MS));
+    }
+    const uniform = gaps.every(g => Math.abs(g - gaps[0]) <= 0.5) && !grows.some(Boolean);
+    if (gaps.length && uniform && gaps[0] >= 0) layout.gap = Math.round(gaps[0]);
+    else if (gaps.length) {
+      const out = [];
+      for (const c of children) {
+        const k = kids.indexOf(c);
+        if (k > 0 && (gaps[k - 1] > 0.5 || grows[k - 1])) {
+          const g = Math.max(0, gaps[k - 1]);
+          out.push({
+            type: 'frame', name: 'spacer', isSpacer: true,
+            x: row ? mE(kids[k - 1]) : cStart, y: row ? cStart : mE(kids[k - 1]),
+            width: row ? g : 1, height: row ? 1 : g,
+            styles: {}, layout: _flexBox({ direction: row ? 'row' : 'column' }), children: [],
+            _flex: { flexGrow: grows[k - 1] ? 1 : 0, flexShrink: 0, alignSelf: 'flex-start', position: 'static',
+                     wSemantic: 'fixed', hSemantic: 'fixed' },
+            _marginTop: 0, _marginBottom: 0,
+          });
+        }
+        out.push(c);
+      }
+      children.length = 0;
+      out.forEach(c => children.push(c));
+      layout.gap = 0;
+    }
   }
+
+  // ── flex-grow / flex-basis → FILL only when FILL reproduces the sizes ────
+  // Figma splits free space equally between FILL children (flex: 1 1 0); CSS
+  // adds it on top of each flex-basis. Unequal grown sizes → FIXED.
+  const semKey = row ? 'wSemantic' : 'hSemantic';
+  const freeze = c => {
+    c._flex = Object.assign({}, c._flex, { flexGrow: 0 });
+    c._flex[semKey] = 'fixed';
+    if (c.isMarginWrapper) freeze(c.children[0]);
+  };
+  const growing = children.filter(c => _inFlowIR(c) && c._flex && c._flex.flexGrow > 0);
+  const sizes = growing.map(c => mE(c) - mS(c));
+  if (growing.length > 1 && sizes.some(v => Math.abs(v - sizes[0]) > 1)) growing.forEach(freeze);
+  children.forEach(c => {
+    const b = c._flex && c._flex.flexBasis;
+    if (b && b !== 'auto' && b !== 'content' && _inFlowIR(c) && !c.isSpacer && !(c._flex.flexGrow > 0)) freeze(c);
+  });
 }
 
 
