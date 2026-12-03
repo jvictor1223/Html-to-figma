@@ -24,7 +24,7 @@
 // ============================================================================
 'use strict';
 
-figma.showUI(__html__, { width: 520, height: 640, title: 'easyHTML - by JoCalix' });
+figma.showUI(__html__, { width: 520, height: 640, title: 'easyHTML - by JoCalix', themeColors: true });
 
 // Quick actions: "easyHTML" + a URL typed in the parameter field imports it
 // straight away (html.to.design offers the same from Figma's quick actions).
