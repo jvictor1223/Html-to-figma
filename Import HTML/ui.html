@@ -1847,19 +1847,27 @@ function splitGradientStops(inner) {
  * @private
  */
 function parseGradientStop(part, defaultPos) {
-  // Match a trailing percentage or pixel/length value. We extract % for position,
-  // but we must strip ALL lengths so parseColor doesn't choke on "rgba(...) 0px".
-  const lengthMatch = part.match(/\s+([\d.]+)(%|px|em|rem|vw|vh)?\s*$/);
-  const position = (lengthMatch && lengthMatch[2] === '%') 
-    ? parseFloat(lengthMatch[1]) / 100 
+  // Match one or two trailing lengths ("red 10%", "red -20%", "red 10% 30%",
+  // "red 20px"). We extract % for the position, but strip ALL lengths so
+  // parseColor doesn't choke on "rgba(...) 0px". Out-of-range positions are
+  // kept here (code.js clamps them to what Figma accepts).
+  const LEN = '(-?[\\d.]+)(%|px|em|rem|vw|vh)?';
+  const lengthMatch = part.match(new RegExp('\\s+' + LEN + '(?:\\s+' + LEN + ')?\\s*$'));
+  const position = (lengthMatch && lengthMatch[2] === '%')
+    ? parseFloat(lengthMatch[1]) / 100
     : defaultPos;
-  
-  const colorStr = lengthMatch 
-    ? part.slice(0, part.lastIndexOf(lengthMatch[0])).trim() 
+
+  const colorStr = lengthMatch
+    ? part.slice(0, part.lastIndexOf(lengthMatch[0])).trim()
     : part;
-    
+
   const color = parseColor(colorStr, true); // Allow transparent/zero-alpha for gradient stops
-  return color ? { position, color } : null;
+  if (!color) return null;
+  // Two-position stop ("red 10% 30%") = two stops of the same colour.
+  if (lengthMatch && lengthMatch[3] && lengthMatch[4] === '%') {
+    return [{ position, color }, { position: parseFloat(lengthMatch[3]) / 100, color }];
+  }
+  return { position, color };
 }
 
 /**
@@ -1889,7 +1897,8 @@ function parseLinearGradient(inner) {
   parts.forEach((part, i) => {
     const defaultPos = i / Math.max(parts.length - 1, 1);
     const stop = parseGradientStop(part, defaultPos);
-    if (stop) stops.push(stop);
+    if (Array.isArray(stop)) stops.push(...stop);
+    else if (stop) stops.push(stop);
   });
 
   return stops.length >= 2 ? { kind: 'linear', angle, stops } : null;
@@ -1953,7 +1962,8 @@ function parseRadialGradient(inner) {
   parts.forEach((part, i) => {
     const defaultPos = i / Math.max(parts.length - 1, 1);
     const stop = parseGradientStop(part, defaultPos);
-    if (stop) stops.push(stop);
+    if (Array.isArray(stop)) stops.push(...stop);
+    else if (stop) stops.push(stop);
   });
 
   return stops.length >= 2 ? { kind: 'radial', angle: 0, stops, cx, cy, rx, ry } : null;
@@ -2754,6 +2764,47 @@ function buildRichText(el) {
  * @param {DOMRect} rootRect
  * @returns {object|null}
  */
+/**
+ * ::before/::after of a text leaf. Inline quoted text ("→", "*", "Novo")
+ * joins the text itself; any other generated box (an icon square, a bar, an
+ * image) makes the element a frame so extractPseudo can draw it. Returns null
+ * in that case, else { before, after } with { text, styles } or null each.
+ */
+function textLeafPseudos(el) {
+  const out = { before: null, after: null };
+  for (const [key, pseudo] of [['before', '::before'], ['after', '::after']]) {
+    const pcs = _GCS(el, pseudo);
+    const content = pcs.content;
+    if (!content || content === 'none' || content === 'normal') continue;
+    if (pcs.display === 'none') continue;
+    const quoted = /^(["'])([\s\S]*)\1$/.exec(content);
+    const boxy = !/^inline/.test(pcs.display) || pcs.position === 'absolute' || pcs.position === 'fixed' || pcs.float !== 'none'
+      || (parseColor(pcs.backgroundColor) || null) !== null || (pcs.backgroundImage && pcs.backgroundImage !== 'none')
+      || parseFloat(pcs.borderTopWidth) > 0 || parseFloat(pcs.borderLeftWidth) > 0;
+    if (!quoted || boxy) return null;
+    if (pcs.visibility === 'hidden' || !quoted[2]) continue;
+    const st = extractTextStyles(pcs);
+    const text = st.textTransform === 'uppercase' ? quoted[2].toUpperCase() : quoted[2];
+    out[key] = { text, styles: st };
+  }
+  return out;
+}
+
+/** Prepends/appends the pseudo texts of textLeafPseudos to a rich-text IR. */
+function mergePseudoText(rt, ps) {
+  if (!rt || !ps) return;
+  if (ps.before) {
+    const n = ps.before.text.length;
+    rt.ranges = [{ start: 0, end: n, styles: ps.before.styles }].concat((rt.ranges || []).map(r => Object.assign({}, r, { start: r.start + n, end: r.end + n })));
+    rt.fullText = ps.before.text + (rt.fullText || '');
+  }
+  if (ps.after) {
+    const s0 = (rt.fullText || '').length;
+    rt.fullText = (rt.fullText || '') + ps.after.text;
+    rt.ranges = (rt.ranges || []).concat([{ start: s0, end: rt.fullText.length, styles: ps.after.styles }]);
+  }
+}
+
 function extractPseudo(el, pseudo, parentRect, rootRect) {
   const cs = _GCS(el, pseudo);
   const content = cs.content;
@@ -2818,6 +2869,43 @@ function extractPseudo(el, pseudo, parentRect, rootRect) {
  * @param {string} url
  * @returns {Promise<Uint8Array|null>}
  */
+/** 'png' | 'jpeg' | 'gif' when the bytes are a format Figma accepts, else null. */
+function sniffFigmaImageType(b) {
+  if (b.length >= 4 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47) return 'png';
+  if (b.length >= 3 && b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return 'jpeg';
+  if (b.length >= 4 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return 'gif';
+  return null;
+}
+
+/**
+ * createImageBitmap for any image blob. SVG has no intrinsic bitmap, and
+ * Chromium's createImageBitmap refuses SVG blobs, so SVG goes through an
+ * <img> (rendered at 2x, at least 512 px on the long side, for crisp output).
+ */
+async function decodeImageBlob(blob, head) {
+  const text = (blob.type || '').includes('svg') || isSvgHead(head);
+  if (!text) return createImageBitmap(blob);
+  let src = await blob.text();
+  if (!/xmlns=/.test(src)) src = src.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  const svgUrl = URL.createObjectURL(new Blob([src], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(new Error('svg decode')); img.src = svgUrl; });
+    let w = img.naturalWidth || 0, h = img.naturalHeight || 0;
+    if (!w || !h) { w = 300; h = 150; }
+    const scale = Math.min(4096 / w, 4096 / h, Math.max(2, 512 / Math.max(w, h)));
+    return await createImageBitmap(img, { resizeWidth: Math.max(1, Math.round(w * scale)), resizeHeight: Math.max(1, Math.round(h * scale)) });
+  } finally {
+    URL.revokeObjectURL(svgUrl);
+  }
+}
+function isSvgHead(b) {
+  let s = '';
+  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return /^\s*(<\?xml|<svg|<!-{2})/i.test(s); // "<!-{2}" on purpose: the literal comment opener inside a script tag confuses the HTML parser
+}
+
 async function fetchImageBytes(url) {
   if (!url) return null;
   try {
@@ -2833,12 +2921,15 @@ async function fetchImageBytes(url) {
     }
     if (!res || !res.ok) return null;
     const blob = await res.blob();
-    const mime = (blob.type || '').split(';')[0].toLowerCase();
-    const nativeFormat = ['image/png', 'image/jpeg', 'image/gif'].includes(mime);
+    // Trust the bytes, not the Content-Type: CDNs serve WebP/AVIF under
+    // ".png"/"image/png", and Figma's createImage only takes real PNG, JPEG
+    // or GIF ("Image type is unsupported").
+    const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+    const nativeFormat = sniffFigmaImageType(head) !== null;
 
     let bitmap;
     try {
-      bitmap = await createImageBitmap(blob);
+      bitmap = await decodeImageBlob(blob, head);
       if (nativeFormat && bitmap.width <= 4096 && bitmap.height <= 4096) {
         return new Uint8Array(await blob.arrayBuffer());
       }
@@ -3221,6 +3312,56 @@ function hasSlotDescendant(el) {
  * are copied into a local <defs>. Without this, Figma draws sprite icons
  * (GitHub, Stripe, most icon systems) as empty frames.
  */
+/**
+ * <use href="/icons.svg#star">: Figma's SVG importer does not load external
+ * sprites (the icon comes out empty). Fetch the sprite (directly or through
+ * the proxy), copy the referenced symbol into the rendered page and point the
+ * <use> at the copy, so svgSelfContainedMarkup can inline it.
+ */
+const _svgSpriteCache = new Map();   // absolute sprite URL → Promise<Document|null>
+async function inlineExternalSvgUses(svgEl) {
+  const uses = Array.from(svgEl.querySelectorAll('use')).filter(u => {
+    const h = u.getAttribute('href') || u.getAttribute('xlink:href') || '';
+    return h && !h.startsWith('#') && h.includes('#');
+  });
+  if (!uses.length) return;
+  const doc = svgEl.ownerDocument;
+  for (const u of uses) {
+    const raw = u.getAttribute('href') || u.getAttribute('xlink:href');
+    let abs;
+    try { abs = new URL(raw, doc.baseURI); } catch (e) { continue; }
+    const id = decodeURIComponent(abs.hash.slice(1));
+    abs.hash = '';
+    const key = abs.href;
+    if (!_svgSpriteCache.has(key)) {
+      _svgSpriteCache.set(key, fetchText(key).then(txt => txt ? new DOMParser().parseFromString(txt, 'image/svg+xml') : null).catch(() => null));
+    }
+    const sprite = await _svgSpriteCache.get(key);
+    const target = sprite && sprite.getElementById(id);
+    if (!target) continue;
+    const localId = 'easyhtml-sprite-' + Math.abs(hashString(key + '#' + id)).toString(36);
+    if (!doc.getElementById(localId)) {
+      let holder = doc.getElementById('easyhtml-sprite-holder');
+      if (!holder) {
+        holder = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        holder.id = 'easyhtml-sprite-holder';
+        holder.setAttribute('style', 'display:none');
+        (doc.body || doc.documentElement).appendChild(holder);
+      }
+      const copy = doc.importNode(target, true);
+      copy.id = localId;
+      holder.appendChild(copy);
+    }
+    u.setAttribute('href', '#' + localId);
+    u.removeAttribute('xlink:href');
+  }
+}
+function hashString(str) {
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+  return h;
+}
+
 function svgSelfContainedMarkup(svgEl) {
   const root = svgEl.getRootNode ? svgEl.getRootNode() : svgEl.ownerDocument;
   const byId = (id) => {
@@ -3362,7 +3503,22 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     el.style.removeProperty('content-visibility');
   }
 
-  if (w < 1 && h < 1 && depth > 0) return null;
+  if (w < 1 && h < 1 && depth > 0) {
+    // A 0×0 box can still paint descendants: <picture> or <a> wrapping an
+    // absolutely positioned <img>, empty positioned anchors with absolute
+    // children... Keep what they render, inlined like display:contents.
+    // Clipping (overflow other than visible) on a 0×0 box hides everything.
+    if (!el.children.length || (cs.overflow && cs.overflow !== 'visible')) return null;
+    const kept = [];
+    for (const child of el.children) {
+      const ir = await walkElement(child, rootRect, depth, parentRect, parentCs);
+      _annotateScrollStick(ir, child);
+      if (!ir) continue;
+      if (ir.type === 'contents') kept.push(...ir.children);
+      else { protoTagIR(ir, child, el); kept.push(ir); }
+    }
+    return kept.length ? { type: 'contents', children: kept } : null;
+  }
 
   const x = rect.left - rootRect.left;
   const y = rect.top  - rootRect.top;
@@ -3403,6 +3559,7 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     // inconsistent about auto-adding xmlns to outerHTML — Chrome does, Safari
     // may not. Inject if missing (regex matches xmlns on the opening <svg>
     // allowing whitespace, attributes before it, and any case).
+    try { await inlineExternalSvgUses(el); } catch (e) {}
     let svgMarkup = svgSelfContainedMarkup(el);
 
     // Resolve `currentColor` before extracting outerHTML.
@@ -3442,6 +3599,27 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     }
   }
 
+  // ── VIDEO: the poster (or the current frame when it can be read) ─────────
+  if (el.tagName === 'VIDEO') {
+    let src = el.poster || '';
+    if (!src && el.readyState >= 2 && el.videoWidth) {
+      try {
+        const c = _CDOC.createElement('canvas');
+        c.width = el.videoWidth; c.height = el.videoHeight;
+        c.getContext('2d').drawImage(el, 0, 0);
+        src = c.toDataURL('image/png');
+      } catch (e) { /* cross-origin video: tainted canvas */ }
+    }
+    if (src) {
+      return {
+        type: 'img', name, x, y, width: w, height: h, src, opacity: op,
+        scaleMode: objectFitToScaleMode(cs.objectFit === 'fill' ? 'contain' : cs.objectFit),
+        borderRadius: parseBorderRadius(cs),
+        _flex: { ...fc, zIndex },
+      };
+    }
+  }
+
   // ── IMG ───────────────────────────────────────────────────────────────────
   if (el.tagName === 'IMG') {
     // Source selection priority:
@@ -3467,8 +3645,10 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
   }
 
   // ── Rich text leaf ────────────────────────────────────────────────────────
-  if (depth > 0 && !hasShadowContent && isTextLeaf(el, cs)) {
+  const leafPseudo = (depth > 0 && !hasShadowContent && isTextLeaf(el, cs)) ? textLeafPseudos(el) : null;
+  if (leafPseudo) {
     const rt = buildRichText(el);
+    mergePseudoText(rt, leafPseudo);
     if (!rt.fullText) return null;
 
     // autoWidth — geometric detection. Text whose measured width is significantly
@@ -6746,7 +6926,12 @@ async function fetchPageHtml(url) {
   if (res) return { html: await res.text(), finalUrl: res.headers.get('X-Final-Url') || url };
   attempts.push(...(errors.length ? errors : ['nenhum proxy disponível']));
   console.warn('[easyHTML] page download failed:', attempts.join('; '));
-  const err = new Error('Este site não deixou o plugin baixar a página. Capture pela extensão easyHTML no navegador e cole aqui (Ctrl/Cmd+V), ou informe seu proxy em Opções → Proxy.');
+  // The server itself answered with an error (404, 500…): say so instead of
+  // blaming CORS, which would send the user to the wrong fix.
+  const httpErr = /^direto: HTTP (\d+)/.exec(attempts[0] || '');
+  const err = new Error(httpErr
+    ? 'A página respondeu HTTP ' + httpErr[1] + (httpErr[1] === '404' ? ' (não encontrada). Confira o link.' : '. Tente de novo mais tarde.')
+    : 'Este site não deixou o plugin baixar a página. Capture pela extensão easyHTML no navegador e cole aqui (Ctrl/Cmd+V), ou informe seu proxy em Opções → Proxy.');
   err.details = attempts;
   throw err;
 }

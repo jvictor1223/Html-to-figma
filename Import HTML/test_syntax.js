@@ -52,6 +52,18 @@ if (uiImportOk) console.log('ui.html and code.js have no "import (" patterns (st
 const scriptRegex = /<script>([\s\S]*?)<\/script>/g;
 let match;
 while ((match = scriptRegex.exec(html)) !== null) {
+  // The HTML parser, not JS, decides where a script ends: "<!--" followed
+  // later by "<script" puts it in the "double escaped" state and the real
+  // closing tag is swallowed, so the whole UI silently never runs.
+  const body = match[1];
+  for (const bad of [/<!--/]) {
+    const m2 = bad.exec(body);
+    if (m2) {
+      failed = true;
+      const line = html.slice(0, match.index + 8 + m2.index).split('\n').length;
+      console.error(`ui.html:${line}: ${JSON.stringify(m2[0])} inside the <script> body breaks HTML parsing; write it as e.g. "<!-" + "-" or "<\\/script"`);
+    }
+  }
   try {
     new Function(match[1]);
     console.log('ui.html <script> syntax is VALID.');

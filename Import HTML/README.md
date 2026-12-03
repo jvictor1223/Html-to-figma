@@ -73,6 +73,10 @@ Cada tela é renderizada na largura em que foi capturada (os viewports de Opçõ
 
 Teste automatizado: `node "Import HTML/test/capture-import.test.js"` (precisa do Playwright com Chromium).
 
+## Bateria de testes que simula o Figma
+
+`node "Import HTML/test/figma-sim/run.js"` roda 35 casos, cobrindo todas as entradas (colar, arquivo, zip, mhtml, eml, PDF, captura da extensão, link com e sem CORS, proxy, lote, re-importar, ação rápida, Melhorar importação, 3 viewports, tema claro e escuro) e edge cases como imagens em vários formatos, gradientes fora de 0–100%, RTL/CJK/emoji, HTML malformado, sprites SVG, sticky/fixed, pseudo-elementos, nomes de token inválidos e uma página pesada. A `ui.html` e o `code.js` reais rodam ligados como no Figma, com as regras da API medidas no Figma real. Detalhes em `Import HTML/test/figma-sim/README.md`. Antes de publicar, rode também `node "Import HTML/test_syntax.js"`.
+
 ## O que é importado
 
 | Classe HTML         | Nó no Figma                              |
