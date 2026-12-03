@@ -1462,7 +1462,8 @@ async function buildFrame(ir) {
 
   // Visual styling BEFORE geometry (some properties are geometry-dependent).
   applyFills(f, s);
-  try { f.clipsContent = !!s.overflow; } catch (e) {}
+  // The browser window clips whatever overflows the page (carousels, off-canvas menus).
+  try { f.clipsContent = !!s.overflow || !!ir.isRoot; } catch (e) {}
   applyOpacity(f, s.opacity);
   applyBlendMode(f, s.mixBlendMode);
   applyBorderRadius(f, s.borderRadius);
