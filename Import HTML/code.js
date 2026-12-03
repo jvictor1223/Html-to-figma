@@ -2213,6 +2213,8 @@ async function copyTextOverride(src, dst) {
   }
   try { await figma.loadFontAsync(dst.getRangeFontName(0, 1)); } catch (e) {}
   dst.characters = src.characters;
+  // Layer name follows the content (an instance otherwise keeps the main's text as name).
+  if (dst.name !== src.name) { try { dst.name = src.name; } catch (e) {} }
   // Single-style text: characters only, so the instance keeps following the
   // main component's typography (and the Text Style applied to it later).
   if (segs.length <= 1) {
