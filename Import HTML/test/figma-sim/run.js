@@ -207,6 +207,17 @@ pageCase('gradientes', 'Gradientes fora de 0–100%, duas posições, px, conic,
   }
   ctx.expect(all(sim).filter(n => (n._p.fills || []).some(p => /^GRADIENT/.test(p.type))).length >= 6, 'gradientes perdidos: ' + all(sim).filter(n => (n._p.fills || []).some(p => /^GRADIENT/.test(p.type))).length);
 });
+pageCase('midia', 'Mídia: <img> .svg/data:svg viram vetor, ícone de fonte vira imagem, object/background-position, conic, clip-path circle', 'media.html', (sim, res, ctx) => {
+  const nodes = all(sim);
+  ctx.expect(nodes.filter(n => n.type === 'VECTOR').length >= 3, '<img src=*.svg>/data:svg não viraram vetor');
+  const fontTexts = nodes.filter(n => n.type === 'TEXT' && n._runs.some(r => /Awesome|Material/.test(r.fontName.family) || /home/.test(n._chars)));
+  ctx.expect(!fontTexts.length, 'ícone de fonte virou texto: ' + fontTexts.map(n => n._chars).join(','));
+  const crops = nodes.filter(n => (n._p.fills || []).some(p => p.type === 'IMAGE' && p.scaleMode === 'CROP' && p.imageTransform));
+  ctx.expect(crops.length >= 2, 'object-position/background-position não viraram CROP: ' + crops.length);
+  ctx.expect(nodes.some(n => (n._p.fills || []).some(p => p.type === 'GRADIENT_ANGULAR')), 'conic-gradient não virou GRADIENT_ANGULAR');
+  const av = nodes.find(n => n.type === 'RECTANGLE' && n._p.width === 80 && n._p.height === 80);
+  ctx.expect(av && (av._p.topLeftRadius >= 40 || av._p.cornerRadius >= 40), 'clip-path:circle() não virou raio: ' + (av && JSON.stringify([av._p.cornerRadius, av._p.topLeftRadius])));
+});
 pageCase('texto-idiomas', 'Unicode, RTL, CJK, tailandês, hindi, emoji, fontes ausentes, line-clamp, tamanhos 0/0.4px, links js:/relativo', 'text.html', (sim, res, ctx) => {
   ctx.expect(hasText(sim, /مرحبا/), 'árabe ausente'); ctx.expect(hasText(sim, /日本語/), 'japonês ausente'); ctx.expect(hasText(sim, /👩🏽‍💻/), 'emoji ausente');
   const fonts = new Set(); all(sim).filter(n => n.type === 'TEXT').forEach(n => n._runs.forEach(r => fonts.add(r.fontName.family)));

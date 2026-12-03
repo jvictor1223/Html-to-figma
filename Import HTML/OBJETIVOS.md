@@ -201,11 +201,11 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 4.1 | `background-color` | Fill sólido | ✅ | P1 |
 | 4.2 | `linear-gradient` | Gradient linear | ✅ | P1 |
 | 4.3 | `radial-gradient` | Gradient radial | ✅ | P2 |
-| 4.4 | `conic-gradient` | Gradient angular | 🟡 | P3 |
+| 4.4 | `conic-gradient` | Gradient angular | ✅ (GRADIENT_ANGULAR; caixa não quadrada distorce o ângulo) | P3 |
 | 4.5 | `repeating-*-gradient` | Gradiente repetido ou imagem | ⬜ | P3 |
 | 4.6 | `background-image: url()` | Image fill | ✅ | P1 |
 | 4.7 | `background-size` (cover, contain) | Fill / Fit / Tile | ✅ | P1 |
-| 4.8 | `background-position` | Recorte da imagem no lugar certo | ⬜ | P2 |
+| 4.8 | `background-position` | Recorte da imagem no lugar certo | 🟡 (com `background-size: cover`, valores % ou px de 2 termos → CROP) | P2 |
 | 4.9 | Vários fundos empilhados | Vários fills na ordem certa | 🟡 | P2 |
 | 4.10 | `opacity` | Opacidade da camada | ✅ | P1 |
 | 4.11 | Cores com alpha (rgba, hsla, `color-mix`, `oklch`) | Cor com opacidade correta | 🟡 sem oklch/color-mix testado | P2 |
@@ -229,7 +229,7 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 5.7 | `mix-blend-mode` | Blend mode da camada | ✅ | P3 |
 | 5.8 | `transform: rotate()` | Rotação | 🟡 | P2 |
 | 5.9 | `transform: scale / translate / skew / matrix` | Tamanho e posição finais corretos | 🟡 | P2 |
-| 5.10 | `clip-path` | Máscara com forma | ⬜ | P3 |
+| 5.10 | `clip-path` | Máscara com forma | 🟡 (`circle(50%)`, `ellipse(50% 50%)` e `inset(0 round R)` viram raio; outras formas: ⬜) | P3 |
 | 5.11 | `mask-image` | Máscara de imagem/gradiente | ⬜ | P3 |
 | 5.12 | `transition`, `animation`, `@keyframes` | Smart animate entre variantes | ⬜ | P3 |
 
@@ -239,15 +239,15 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 |---|---|---|---|---|
 | 6.1 | `<img>` (incl. `srcset`) | Image fill com a imagem real | ✅ | P1 |
 | 6.2 | `object-fit` | Fill / Fit / Crop | ✅ | P1 |
-| 6.3 | `object-position` | Recorte posicionado | ⬜ | P3 |
+| 6.3 | `object-position` | Recorte posicionado | ✅ (com `object-fit: cover`) | P3 |
 | 6.4 | `<svg>` inline | Vetor editável | ✅ | P1 |
 | 6.5 | `<svg><use>` / sprites de ícone | Vetor resolvido a partir do símbolo | 🟡 | P2 |
-| 6.6 | Imagens `.svg` via `<img>` | Vetor editável, não bitmap | ⬜ | P2 |
+| 6.6 | Imagens `.svg` via `<img>` | Vetor editável, não bitmap | ✅ (`.svg` e `data:image/svg+xml` com object-fit fill/contain; erro de parse → imagem) | P2 |
 | 6.7 | `<canvas>` | Snapshot como imagem | ✅ | P3 |
 | 6.8 | `<video>` | Frame com o `poster` como imagem | ⬜ | P3 |
 | 6.9 | `<iframe>` (YouTube, mapas) | Placeholder com nome e tamanho | 🟡 | P3 |
 | 6.10 | `<picture>` / `<source>` | Usar a imagem escolhida pelo navegador | 🟡 | P2 |
-| 6.11 | Ícones por fonte (Font Awesome, Material Icons) | Converter em vetor | ⬜ | P2 |
+| 6.11 | Ícones por fonte (Font Awesome, Material Icons) | Converter em vetor | 🟡 (vira imagem PNG 2x desenhada com a fonte da página, não vetor) | P2 |
 | 6.12 | `::before` / `::after` | Camadas extras (ícones, decorações) | ✅ | P1 |
 
 ## 7. Formulários e estados

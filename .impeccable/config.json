@@ -191,6 +191,33 @@
         ],
         "createdAt": "2026-12-03T13:23:54.763Z",
         "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "overused-font",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures.js"
+        ],
+        "createdAt": "2026-12-03T13:31:06.303Z",
+        "reason": "Claude: fixture generator for the Figma simulator; fonts/colors are test inputs"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures.js"
+        ],
+        "createdAt": "2026-12-03T13:31:06.442Z",
+        "reason": "Claude: fixture generator for the Figma simulator; fonts/colors are test inputs"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures.js"
+        ],
+        "createdAt": "2026-12-03T13:31:06.601Z",
+        "reason": "Claude: fixture generator for the Figma simulator; fonts/colors are test inputs"
       }
     ]
   }

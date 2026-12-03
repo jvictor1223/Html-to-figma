@@ -809,8 +809,8 @@ function angleToGradientTransform(angleDeg) {
 
 /**
  * IR gradient → Figma GradientPaint.
- * Supports 'linear' (GRADIENT_LINEAR) and 'radial' (GRADIENT_RADIAL).
- * Conic gradients fall back to linear (Figma has no native conic).
+ * Supports 'linear' (GRADIENT_LINEAR), 'radial' (GRADIENT_RADIAL) and
+ * 'conic' (GRADIENT_ANGULAR).
  * @param {object} gradient - { kind, angle, stops }
  * @returns {object|null}
  */
@@ -864,7 +864,21 @@ function gradientToFill(gradient) {
     };
   }
 
-  // Linear (default + conic fallback).
+  if (gradient.kind === 'conic') {
+    // Node space → gradient space: move the CSS centre to (0.5, 0.5) and turn
+    // so CSS 0deg (12 o'clock, clockwise) lands on Figma's start (3 o'clock).
+    // shortcut: angles are in node units, so a non-square box skews them slightly.
+    var a = (90 - safeNumber(gradient.from, 0)) * Math.PI / 180;
+    var co = Math.cos(a), si = Math.sin(a);
+    var ccx = safeNumber(gradient.cx, 0.5), ccy = safeNumber(gradient.cy, 0.5);
+    return {
+      type: 'GRADIENT_ANGULAR',
+      gradientTransform: [[co, -si, 0.5 - (co * ccx - si * ccy)], [si, co, 0.5 - (si * ccx + co * ccy)]],
+      gradientStops:     stops,
+    };
+  }
+
+  // Linear (default).
   return {
     type: 'GRADIENT_LINEAR',
     gradientTransform: angleToGradientTransform(safeNumber(gradient.angle, 180)),
@@ -1898,6 +1912,7 @@ async function buildSvg(ir) {
   try {
     node = figma.createNodeFromSvg(ir.outerHTML);
   } catch (e) {
+    if (ir.src) return buildImg(ir); // <img src=*.svg> the parser refused: keep it as an image
     var r   = figma.createRectangle();
     r.name  = (ir.name || 'svg') + ' [SVG parse error]';
     r.fills = [{ type: 'SOLID', color: { r: 0.88, g: 0.88, b: 0.9 }, opacity: 1 }];
@@ -1990,13 +2005,51 @@ async function buildFigmaNodeInner(ir) {
   if ((ir.hover || ir.states) && !ir._hoverQueued) return await buildAndQueueHover(ir);
   if (ir.type === 'rich_text') return await buildRichText(ir);
   if (ir.type === 'text')      return await buildText(ir);
-  if (ir.type === 'rect')      return buildRect(ir);
   if (ir.type === 'svg')       return await buildSvg(ir);
-  if (ir.type === 'img')       return buildImg(ir);
   if (ir.type === 'pseudo')    return await buildPseudo(ir);
+  if (ir.type === 'rect' || ir.type === 'img') {
+    var leaf = ir.type === 'rect' ? buildRect(ir) : buildImg(ir);
+    await applyImagePosition(leaf, ir.type === 'img' ? ir.objectPosition : (ir.styles || {}).bgPosition, ir.width, ir.height);
+    return leaf;
+  }
   var frame = await buildFrame(ir);
+  await applyImagePosition(frame, (ir.styles || {}).bgPosition, ir.width, ir.height);
   registerForComponents(ir, frame);
   return frame;
+}
+
+/**
+ * object-position / background-position with cover: turns each FILL image
+ * paint into CROP with the offset the browser used (FILL always centres).
+ * @param {SceneNode} node
+ * @param {{x:number,xPx:boolean,y:number,yPx:boolean}|null} pos
+ */
+async function applyImagePosition(node, pos, w, h) {
+  if (!pos || !node || !(w > 0) || !(h > 0)) return;
+  try {
+    var fills = (node.fills || []).slice();
+    var changed = false;
+    for (var i = 0; i < fills.length; i++) {
+      var p = fills[i];
+      if (p.type !== 'IMAGE' || p.scaleMode !== 'FILL' || !p.imageHash) continue;
+      var im = figma.getImageByHash(p.imageHash);
+      var size = im ? await im.getSizeAsync() : null;
+      if (!size || !size.width || !size.height) continue;
+      var sc = Math.max(w / size.width, h / size.height);
+      var rw = size.width * sc, rh = size.height * sc;
+      var ox = pos.xPx ? pos.x : (w - rw) * pos.x;
+      var oy = pos.yPx ? pos.y : (h - rh) * pos.y;
+      ox = Math.min(0, Math.max(w - rw, ox)); // keep the crop inside the image
+      oy = Math.min(0, Math.max(h - rh, oy));
+      var np = { type: 'IMAGE', imageHash: p.imageHash, scaleMode: 'CROP', imageTransform: [[w / rw, 0, -ox / rw], [0, h / rh, -oy / rh]] };
+      if (p.opacity !== undefined) np.opacity = p.opacity;
+      if (p.visible !== undefined) np.visible = p.visible;
+      if (p.blendMode !== undefined) np.blendMode = p.blendMode;
+      fills[i] = np;
+      changed = true;
+    }
+    if (changed) node.fills = fills;
+  } catch (e) {}
 }
 
 

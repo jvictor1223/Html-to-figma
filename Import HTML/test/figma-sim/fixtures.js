@@ -238,6 +238,18 @@ body{margin:0;font-family:Inter,sans-serif}.grid{display:flex;gap:16px;padding:2
 .btn--primary{background:#0d99ff}.btn--ghost{background:#eee;color:#333}.bar{display:flex;gap:8px;padding:24px}</style></head><body>
 <div class="grid">${[['Plano Básico', 241], ['Plano Pro', 243], ['Plano Equipe', 240]].map(([t, w], i) => `<div class="card card-${i + 1}" id="plan-${i + 7}" style="width:${w}px"><h3>${t}</h3><p>Descrição ${i + 1}</p></div>`).join('')}</div>
 <div class="bar"><a class="btn btn--primary" href="#a">${ico}<span>Assinar</span></a><a class="btn btn--primary" href="#b">${ico}<span>Comprar</span></a><a class="btn btn--ghost" href="#c">${ico}<span>Saiba mais</span></a></div></body></html>`;
+  pages.media = `<!DOCTYPE html><html><head><title>Mídia</title><style>body{margin:0;padding:10px}
+@font-face{font-family:"Font Awesome 6 Free";src:url(${A('fonts/missing.woff2')})}
+.fa::before{font-family:"Font Awesome 6 Free";content:"\\f015";font-size:24px}
+.mi{font-family:"Material Icons";font-size:24px;display:inline-block;width:24px;height:24px;overflow:hidden}
+#objpos{width:100px;height:100px;object-fit:cover;object-position:0% 0%}
+#bgpos{width:100px;height:100px;background:url(${A('img/photo.jpg')}) right top/cover no-repeat}
+#conic{width:100px;height:100px;background:conic-gradient(from 90deg at 30% 40%,red,blue,red)}
+#avatar{width:80px;height:80px;clip-path:circle(50%)}</style></head><body>
+<img id="svgimg" src="${A('img/logo.svg')}" width="120" height="40">
+<img id="svgdata" src="data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="red"/></svg>')}" width="40" height="40">
+<i class="fa" id="fa"></i><span class="mi" id="mi">home</span>
+<img id="objpos" src="${A('img/photo.png')}"><div id="bgpos"></div><div id="conic"></div><img id="avatar" src="${A('img/photo.jpg')}"></body></html>`;
 
   for (const [k, v] of Object.entries(pages)) w(k + '.html', v);
 
