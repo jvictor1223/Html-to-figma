@@ -95,6 +95,11 @@ function createFigmaSim(opts = {}) {
       } else if (p.type === 'IMAGE') {
         onlyKeys(op, p, common.concat(['imageHash', 'scaleMode', 'imageTransform', 'scalingFactor', 'rotation', 'filters']), path, node);
         enumv(op, p.scaleMode, ['FILL', 'FIT', 'CROP', 'TILE'], node);
+        if (p.imageTransform !== undefined) {                                                              // [docs] 2x3, used with CROP
+          const t = p.imageTransform;
+          if (!Array.isArray(t) || t.length !== 2 || t.some(r => !Array.isArray(r) || r.length !== 3)) reject(op, 'imageTransform must be a 2x3 matrix at ' + path, node);
+          t.forEach((r, ri) => r.forEach((v, ci) => num(op, v, { path: path + '.imageTransform[' + ri + '][' + ci + ']' }, node)));
+        }
         if (p.imageHash !== null && !sim.images.has(p.imageHash)) reject(op, 'Invalid SHA1 hash', node);  // [real]
       } else {
         reject(op, 'Invalid paint type ' + JSON.stringify(p.type) + ' at ' + path, node);

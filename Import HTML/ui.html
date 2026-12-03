@@ -1539,6 +1539,12 @@ function parseGap(cs) {
 
 /** Four corner radii in pixels. */
 function parseBorderRadius(cs) {
+  // clip-path circle()/ellipse() centred at 50% (avatars) or inset(0 round R)
+  // becomes a corner radius; other shapes keep the box radius.
+  const cp = cs.clipPath || '';
+  if (/^(circle\(50%|ellipse\(50% 50%)( at 50% 50%)?\)$/.test(cp)) return { tl: 9999, tr: 9999, br: 9999, bl: 9999 };
+  const ins = /^inset\(0px round ([\d.]+)px\)$/.exec(cp);
+  if (ins) { const r = +ins[1]; return { tl: r, tr: r, br: r, bl: r }; }
   return {
     tl: parsePx(cs.borderTopLeftRadius),
     tr: parsePx(cs.borderTopRightRadius),
@@ -1973,7 +1979,7 @@ function parseRadialGradient(inner) {
  * Extracts gradient data from a single backgroundImage layer string.
  * Linear → { kind:'linear', angle, stops }
  * Radial → { kind:'radial', stops }
- * Conic  → fallback to linear using the color stops (Figma has no conic)
+ * Conic  → { kind:'conic', from (deg), cx, cy, stops } (Figma GRADIENT_ANGULAR)
  * Non-gradient / url() / none → null
  * @param {string} layer - a single background layer (NOT the full composite)
  * @returns {object|null}
@@ -2016,7 +2022,11 @@ function extractGradientFromLayer(layer) {
       const color = parseColor(colorStr, true);
       return color ? { position: Math.max(0, Math.min(1, pos)), color } : null;
     }).filter(Boolean);
-    if (stops.length >= 2) return { kind: 'linear', angle: 0, stops };
+    if (stops.length < 2) return null;
+    const from = /^from\s+(-?[\d.]+)(deg|turn|rad)/i.exec(inner);
+    const at = /\bat\s+(-?[\d.]+)%\s+(-?[\d.]+)%/i.exec(inner);
+    const fromDeg = !from ? 0 : from[2] === 'turn' ? +from[1] * 360 : from[2] === 'rad' ? +from[1] * 180 / Math.PI : +from[1];
+    return { kind: 'conic', from: fromDeg, cx: at ? +at[1] / 100 : 0.5, cy: at ? +at[2] / 100 : 0.5, stops };
     return null;
   }
 
@@ -2183,6 +2193,7 @@ function extractFrameStyles(cs) {
     backgroundImageUrls: extractBgImageUrls(cs.backgroundImage),
     backgroundLayers,
     bgScaleMode:        mapBackgroundSizeToScaleMode(cs.backgroundSize, cs.backgroundRepeat),
+    bgPosition:         cs.backgroundSize === 'cover' ? parseImagePosition(cs.backgroundPosition) : null,
     borderRadius:       parseBorderRadius(cs),
     border:             parseBorder(cs),
     outline,
@@ -2204,6 +2215,17 @@ function extractFrameStyles(cs) {
  * Maps CSS `background-size` + `background-repeat` to Figma scaleMode.
  * cover → FILL, contain → FIT, repeat → TILE, otherwise FILL.
  */
+function parseImagePosition(v) {
+  // background-position / object-position (first layer) → per-axis fraction or px;
+  // null when centred (FILL already centres). 3/4-value forms are left as FILL.
+  const parts = String(v || '').split(',')[0].trim().split(/\s+/);
+  if (parts.length !== 2) return null;
+  const ax = parts.map(p => { const m = /^(-?[\d.]+)(%|px)$/.exec(p); return m ? { v: m[2] === '%' ? +m[1] / 100 : +m[1], px: m[2] === 'px' } : null; });
+  if (!ax[0] || !ax[1]) return null;
+  if (!ax[0].px && !ax[1].px && ax[0].v === 0.5 && ax[1].v === 0.5) return null;
+  return { x: ax[0].v, xPx: ax[0].px, y: ax[1].v, yPx: ax[1].px };
+}
+
 function mapBackgroundSizeToScaleMode(size, repeat) {
   if (repeat && repeat !== 'no-repeat' && repeat !== 'repeat-x' && repeat !== 'repeat-y') {
     if (repeat === 'repeat') return 'TILE';
@@ -3053,6 +3075,39 @@ async function postProcessImageNodes(nodes) {
  *   none       → CROP
  *   scale-down → FIT
  */
+const ICON_FONT_RE = /font ?awesome|material (icons|symbols)|icomoon|ionicons|bootstrap-icons|glyphicons|remixicon|feather|fontello|dashicons|tabler|phosphor|boxicons|line ?awesome|simple-line-icons|themify|lucide|icofont/i;
+
+/**
+ * Figma does not have icon fonts, so the glyph would become a wrong letter.
+ * Draws it (element text or ::before content) on a canvas of the page's
+ * document, where the web font is loaded, and returns a PNG data URL.
+ * shortcut: bitmap, not vector; a glyph→path conversion would need a font parser.
+ */
+function iconFontDataUrl(el, cs, w, h) {
+  if (!w || !h || w > 256 || h > 256 || el.children.length) return null;
+  let src = cs, text = (el.textContent || '').trim();
+  try {
+    const b = _GCS(el, '::before');
+    const m = /^"([\s\S]*)"$/.exec(b.content || '');
+    if (m && m[1].trim()) { src = b; text = m[1].trim(); }
+  } catch (e) {}
+  if (!text || text.length > 40) return null;
+  if (!ICON_FONT_RE.test(src.fontFamily || '') && !/^[\uE000-\uF8FF]/.test(text)) return null;
+  try {
+    const S = 2, c = _CDOC.createElement('canvas');
+    c.width = Math.round(w * S); c.height = Math.round(h * S);
+    const g = c.getContext('2d');
+    g.scale(S, S);
+    g.font = (src.fontStyle || 'normal') + ' ' + (src.fontWeight || '400') + ' ' + (src.fontSize || '16px') + ' ' + src.fontFamily;
+    g.fillStyle = src.color || cs.color || '#000';
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    const mt = g.measureText(text);
+    const asc = mt.actualBoundingBoxAscent || 0, desc = mt.actualBoundingBoxDescent || 0;
+    g.fillText(text, w / 2, h / 2 + (asc - desc) / 2);
+    return c.toDataURL('image/png');
+  } catch (e) { return null; }
+}
+
 function objectFitToScaleMode(objectFit) {
   switch (objectFit) {
     case 'fill':       return 'FILL';
@@ -3636,10 +3691,35 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     // so "Melhorar importação" can upgrade later; fetched only with OPT_HIRES.
     let hiResSrc = null;
     try { hiResSrc = pickImgHiResSrc(el, src); } catch (e) {}
+    // SVG file → editable vector (fill/contain keep the SVG's own aspect
+    // handling). On any failure the <img> stays a bitmap.
+    const fit = cs.objectFit || 'fill';
+    if ((fit === 'fill' || fit === 'contain') && /^data:image\/svg\+xml|\.svg([?#]|$)/i.test(src)) {
+      try {
+        const txt = src.startsWith('data:') ? await (await fetch(src)).text() : await fetchText(src);
+        const at = txt ? txt.search(/<svg\b/i) : -1;
+        if (at >= 0 && txt.length < 2 * 1024 * 1024) {
+          let svg = txt.slice(at).replace(/^<svg\b([^>]*)>/i, (m, a) => '<svg' + a.replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*')/gi, '') + ' width="' + w + '" height="' + h + '">');
+          if (!/^<svg\b[^>]*\sxmlns\s*=/i.test(svg)) svg = svg.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+          return { type: 'svg', name, x, y, width: w, height: h, outerHTML: svg, opacity: op, src, _flex: { ...fc, zIndex } };
+        }
+      } catch (e) {}
+    }
     return {
       type: 'img', name, x, y, width: w, height: h, src, hiResSrc, opacity: op,
       scaleMode:    objectFitToScaleMode(cs.objectFit),
+      objectPosition: cs.objectFit === 'cover' ? parseImagePosition(cs.objectPosition) : null,
       borderRadius: parseBorderRadius(cs),
+      _flex: { ...fc, zIndex },
+    };
+  }
+
+  // ── Icon font glyph (Font Awesome, Material Icons…) → bitmap at 2x ───────
+  const iconSrc = iconFontDataUrl(el, cs, w, h);
+  if (iconSrc) {
+    return {
+      type: 'img', name: name || 'icon', x, y, width: w, height: h, src: iconSrc, opacity: op,
+      scaleMode: 'FILL', borderRadius: parseBorderRadius(cs),
       _flex: { ...fc, zIndex },
     };
   }
