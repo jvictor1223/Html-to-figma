@@ -2734,8 +2734,14 @@ function isTextLeaf(el, cs) {
   // (claude.com wraps whole sections in them → the page became one text run).
   const hasBlock = (parent) => {
     for (const child of parent.children) {
-      const d = _GCS(child).display;
+      const ccs = _GCS(child), d = ccs.display;
       if (d === 'contents') { if (hasBlock(child)) return true; }
+      // Bare inline-block text spans (per-word reveal animations) flow like inline text.
+      else if (d === 'inline-block' && !hasBlock(child) && !hasContainerStyling(child, ccs) &&
+               !parseFloat(ccs.paddingLeft) && !parseFloat(ccs.paddingRight) &&
+               !parseFloat(ccs.paddingTop) && !parseFloat(ccs.paddingBottom) &&
+               child.textContent.trim() && !child.matches('img,svg,video,canvas,input,button,select,textarea,iframe') &&
+               !child.querySelector('img,svg,video,canvas,input,button,select,textarea,iframe')) continue;
       else if (d !== 'none' && BLOCK_DISPLAYS.has(d)) return true;
     }
     return false;
@@ -2780,7 +2786,9 @@ function buildRichText(el) {
       } else {
         raw = node.textContent.replace(/[\n\r]+/g, ' ').replace(/\s+/g, ' ');
       }
-      if (!raw.trim()) return;
+      // Whitespace between inline elements (<span>a</span> <span>b</span>) is a real space.
+      if (!raw.trim()) { if (fullText && !/\s$/.test(fullText) && !/^(pre|pre-wrap|break-spaces)$/.test(ws)) fullText += (ws === 'pre-line' && raw.includes('\n')) ? '\n' : ' '; return; }
+      if (/ $/.test(fullText) && /^ /.test(raw) && !/^(pre|pre-wrap|break-spaces)$/.test(ws)) raw = raw.slice(1);
       const st    = extractTextStyles(parentCs);
       const start = fullText.length;
       fullText   += raw;
