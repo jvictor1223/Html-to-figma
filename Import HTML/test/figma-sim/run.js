@@ -156,6 +156,16 @@ add({ name: 'tema-claro-escuro', group: 'Entradas', title: 'Tema claro + escuro 
 
 // ── 2. Edge cases de conteúdo ──────────────────────────────────────────────
 const pageCase = (name, title, file, check, extra) => add(Object.assign({ name, group: 'Conteúdo', title, async run(s, b) { await s.url(b.base + '/cors/' + file); }, check }, extra || {}));
+pageCase('grid-nativo', 'CSS grid de 3 colunas com item ocupando 2 colunas vira grid nativo', 'grid.html', (sim, res, ctx) => {
+  const g = all(sim).find(n => n._p.layoutMode === 'GRID');
+  ctx.expect(!!g, 'nenhum frame com layoutMode GRID');
+  if (!g) return;
+  ctx.expect(g._p.gridColumnCount === 3 && g._p.gridRowCount === 2, 'trilhas: ' + g._p.gridColumnCount + 'x' + g._p.gridRowCount);
+  ctx.expect((g._p.gridColumnSizes || []).every(t => t.type === 'FLEX'), 'colunas 1fr deveriam ser FLEX: ' + JSON.stringify(g._p.gridColumnSizes));
+  ctx.expect(g._p.gridColumnGap === 24 && g._p.gridRowGap === 16, 'gaps: ' + g._p.gridColumnGap + '/' + g._p.gridRowGap);
+  const pos = g._children.map(c => c._grid ? [c._grid.r, c._grid.c, c._grid.rs, c._grid.cs].join(',') : '-').join(' ');
+  ctx.expect(pos === '0,0,1,1 0,1,1,2 1,0,1,1 1,1,1,1 1,2,1,1', 'posições: ' + pos);
+}, { settings: () => ({ pixelPerfect: false }) });
 pageCase('imagens-formatos', 'Imagens: png/jpg/webp/svg/gif/bmp/4096+/mime errado/sem CORS/404/data:/picture/srcset/background', 'images.html', (sim, res, ctx) => {
   const ph = placeholders(sim).map(n => n._p.name);
   ctx.expect(imagePaints(sim) >= 11, 'imagens importadas: ' + imagePaints(sim));

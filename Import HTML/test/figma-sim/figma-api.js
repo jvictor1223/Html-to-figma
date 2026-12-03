@@ -214,6 +214,33 @@ function createFigmaSim(opts = {}) {
     if (v === 'FILL' && !isAL(n._parent)) reject(op, 'node must be an auto-layout frame or a child of an auto-layout frame', n); // [real]
     return v;
   });
+  // grid auto layout [docs: plugin-typings GridLayoutMixin / GridChildrenMixin]
+  const needGrid = (op, n) => { if (n._p.layoutMode !== 'GRID') reject(op, 'Grid properties require layoutMode === GRID', n); };
+  for (const s of ['gridRowCount', 'gridColumnCount']) simple(s, (n, v, op) => { needGrid(op, n); return num(op, v, { min: 1, int: true }, n); });
+  for (const s of ['gridRowGap', 'gridColumnGap']) simple(s, (n, v, op) => { needGrid(op, n); return num(op, v, { min: 0 }, n); });
+  for (const [s, cnt] of [['gridRowSizes', 'gridRowCount'], ['gridColumnSizes', 'gridColumnCount']]) simple(s, (n, v, op) => {
+    needGrid(op, n);
+    if (!Array.isArray(v) || v.length !== (n._p[cnt] || 1)) reject(op, s + ' length must equal ' + cnt, n);
+    return v.map((t, i) => {
+      onlyKeys(op, t, ['type', 'value'], '[' + i + ']', n); enumv(op, t.type, ['FLEX', 'FIXED', 'HUG'], n);
+      if (t.type === 'FIXED') num(op, t.value, { min: 0, path: '[' + i + '].value' }, n);
+      return { type: t.type, value: t.value };
+    });
+  });
+  function gridCheck(op, parent, child, g) {
+    if (!parent || parent._p.layoutMode !== 'GRID') reject(op, 'node must be a child of a grid auto-layout frame', child);
+    if (g.r + g.rs > (parent._p.gridRowCount || 1) || g.c + g.cs > (parent._p.gridColumnCount || 1)) reject(op, 'grid index out of bounds', child);
+    for (const o of parent._children) {
+      if (o === child || !o._grid) continue;
+      const q = o._grid;
+      if (g.r < q.r + q.rs && q.r < g.r + g.rs && g.c < q.c + q.cs && q.c < g.c + g.cs) reject(op, 'grid cell is occupied by another node', child);
+    }
+  }
+  for (const [s, k] of [['gridRowSpan', 'rs'], ['gridColumnSpan', 'cs']]) P[s] = { get: n => (n._grid ? n._grid[k] : 1), set: (n, v, op) => {
+    num(op, v, { min: 1, int: true }, n);
+    const g = Object.assign({ r: 0, c: 0, rs: 1, cs: 1 }, n._grid, { [k]: v });
+    gridCheck(op, n._parent, n, g); n._grid = g;
+  } };
   simple('overflowDirection', (n, v, op) => enumv(op, v, ['NONE', 'HORIZONTAL', 'VERTICAL', 'BOTH'], n));
   simple('numberOfFixedChildren', (n, v, op) => {
     num(op, v, { min: 0, int: true }, n);
@@ -309,11 +336,18 @@ function createFigmaSim(opts = {}) {
       if (child._parent === n && at < index) index--;            // moving within the same parent
     }
     n._children.splice(index, 0, child);
-    child._parent = n;
+    child._parent = n; child._grid = null;
     if (!isAL(n)) { child._p.layoutPositioning = 'AUTO'; child._p.layoutSizingHorizontal = 'FIXED'; child._p.layoutSizingVertical = 'FIXED'; }
   };
   function insideComponentLike(n) { for (let p = n; p; p = p._parent) if (p.type === 'COMPONENT' || p.type === 'INSTANCE') return true; return false; }
   M.appendChild = (n, child) => M.insertChild(n, n._children ? n._children.length : 0, child);
+  M.appendChildAt = (n, child, r, c) => {
+    const op = 'appendChildAt';
+    if (n._p.layoutMode !== 'GRID') reject(op, 'appendChildAt requires layoutMode === GRID', n);
+    num(op, r, { min: 0, int: true }, n); num(op, c, { min: 0, int: true }, n);
+    gridCheck(op, n, child, { r, c, rs: 1, cs: 1 });
+    M.appendChild(n, child); child._grid = { r, c, rs: 1, cs: 1 };
+  };
   M.remove = (n) => {
     if (n._removed) reject('remove', 'The node (id ' + n.id + ') does not exist', n);
     if (n._parent && insideInstance(n._parent)) reject('remove', 'Cannot remove a child of an instance', n);
