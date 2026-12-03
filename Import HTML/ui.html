@@ -2728,10 +2728,17 @@ function hasContainerStyling(el, cs) {
  */
 function isTextLeaf(el, cs) {
   if (!el.textContent.trim()) return false;
-  for (const child of el.children) {
-    const d = _GCS(child).display;
-    if (d !== 'none' && d !== 'contents' && BLOCK_DISPLAYS.has(d)) return false;
-  }
+  // display:contents wrappers are transparent: their own children count as ours
+  // (claude.com wraps whole sections in them → the page became one text run).
+  const hasBlock = (parent) => {
+    for (const child of parent.children) {
+      const d = _GCS(child).display;
+      if (d === 'contents') { if (hasBlock(child)) return true; }
+      else if (d !== 'none' && BLOCK_DISPLAYS.has(d)) return true;
+    }
+    return false;
+  };
+  if (hasBlock(el)) return false;
   if (cs && hasContainerStyling(el, cs)) return false;
   return true;
 }
@@ -3680,7 +3687,9 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
       const PAINT = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray',
                      'stroke-linecap', 'stroke-linejoin', 'opacity', 'stop-color', 'stop-opacity',
                      'font-family', 'font-size', 'font-weight', 'text-anchor', 'letter-spacing'];
-      [el, ...el.querySelectorAll('*')].forEach(n => {
+      // Root <svg> skipped: Figma reads a fill there as the frame's background
+      // (a light QR code got a solid light square behind it).
+      el.querySelectorAll('*').forEach(n => {
         if (/^(defs|style|script|title|desc|mask|clipPath)$/i.test(n.localName) || n.closest('mask,clipPath')) return;
         const c = _GCS(n), alphaSet = new Set();
         PAINT.forEach(pr => {
@@ -3699,6 +3708,8 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
           n.setAttribute(pr, v);
         });
       });
+      // Children now carry their own paint, so the root's fill is only a background hint to Figma.
+      if (el.querySelector('path,rect,circle,ellipse,polygon,polyline,line,text')) el.removeAttribute('fill');
     } catch (e) {}
     let svgMarkup = svgSelfContainedMarkup(el);
 
@@ -5252,7 +5263,9 @@ async function renderAndExtract(htmlStr, viewport, theme) {
     const bail = setTimeout(resolve, 8000);
     iframe.addEventListener('load', () => { clearTimeout(bail); resolve(); }, { once: true });
     // outerHTML drops the doctype; captures keep standards mode.
-    iframe.srcdoc = (isCapture && doc.doctype ? '<!DOCTYPE html>' : '') + doc.documentElement.outerHTML;
+    // Pages that declare a doctype must stay in standards mode: quirks mode broke
+    // modern layouts (claude.com rendered as one run of inline text).
+    iframe.srcdoc = (doc.doctype ? '<!DOCTYPE html>' : '') + doc.documentElement.outerHTML;
   });
 
   const iWin = iframe.contentWindow;

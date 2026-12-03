@@ -1927,6 +1927,9 @@ async function buildSvg(ir) {
     return r;
   }
   node.name = ir.name || 'svg';
+  // An <svg> root never paints a background in the browser; Figma's importer
+  // sometimes gives the frame one (QR codes became solid light squares).
+  try { if (node.type === 'FRAME') node.fills = []; } catch (e) {}
   safeResize(node, ir.width, ir.height);
   applyOpacity(node, ir.opacity);
   return node;
