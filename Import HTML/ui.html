@@ -6914,6 +6914,12 @@ async function fetchPageHtml(url) {
   } catch (e) {
     attempts.push('direto: bloqueado por CORS');
   }
+  // Local helper (mcp/server.js): opens the page in this computer's Chrome,
+  // runs its JavaScript and returns the whole page, like SingleFile.
+  const helper = await fetchViaLocalHelper(url);
+  if (helper.html) return { html: helper.html, finalUrl: helper.finalUrl || url };
+  if (helper.httpStatus) attempts.unshift('direto: HTTP ' + helper.httpStatus);
+  attempts.push(helper.error);
   // Some public proxies answer 200 with an error page or JSON: only accept
   // something that looks like HTML.
   const looksLikeHtml = async (r) => {
@@ -6931,9 +6937,28 @@ async function fetchPageHtml(url) {
   const httpErr = /^direto: HTTP (\d+)/.exec(attempts[0] || '');
   const err = new Error(httpErr
     ? 'A página respondeu HTTP ' + httpErr[1] + (httpErr[1] === '404' ? ' (não encontrada). Confira o link.' : '. Tente de novo mais tarde.')
-    : 'Este site não deixou o plugin baixar a página. Capture pela extensão easyHTML no navegador e cole aqui (Ctrl/Cmd+V), ou informe seu proxy em Opções → Proxy.');
+    : helper.offline
+      ? 'Não consegui baixar a página. Ligue o ajudante local (na pasta mcp: npm install e depois npm start) e tente de novo, ou capture pela extensão easyHTML e cole aqui (Ctrl/Cmd+V).'
+      : 'Não consegui baixar a página (' + helper.error + '). Capture pela extensão easyHTML e cole aqui (Ctrl/Cmd+V).');
   err.details = attempts;
   throw err;
+}
+
+/** Returns { html, finalUrl } or { error, offline, httpStatus }. */
+async function fetchViaLocalHelper(url) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 120000);
+  try {
+    setProgress('indeterminate', 'Abrindo a página no Chrome pelo ajudante local…');
+    const res = await fetch(mcpBaseUrl() + '/render?url=' + encodeURIComponent(url) + '&width=1440',
+      { headers: { 'X-EasyHTML-Client': 'figma-plugin' }, signal: ctrl.signal });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body.html) return body;
+    const st = /HTTP (\d{3})/.exec(body.error || '');
+    return { error: 'ajudante: ' + (body.error || 'HTTP ' + res.status), httpStatus: st ? st[1] : null };
+  } catch (e) {
+    return { error: ctrl.signal.aborted ? 'ajudante: demorou demais' : 'ajudante local desligado', offline: !ctrl.signal.aborted };
+  } finally { clearTimeout(t); }
 }
 
 async function importFromUrl() {
