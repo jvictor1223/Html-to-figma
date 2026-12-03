@@ -50,7 +50,7 @@ As opções ficam salvas entre sessões (`figma.clientStorage`).
 
 ### Proxy para importar por link
 
-O plugin roda num iframe e a maioria dos sites não libera CORS. Para importar qualquer URL, publique o Worker em `proxy/cloudflare-worker.js` (instruções no topo do arquivo, plano gratuito da Cloudflare) e cole o endereço em Opções → Proxy, no formato `https://seu-proxy.workers.dev/?url=`.
+O plugin roda num iframe e a maioria dos sites não libera CORS. Sem configurar nada, ele baixa a página por proxies públicos gratuitos (dá para desligar em Opções). Para mais velocidade e para sites pesados em JavaScript, publique o proxy próprio da pasta `proxy/` (veja `proxy/README.md`, um comando, plano gratuito da Cloudflare) e cole o endereço em Opções → Proxy, no formato `https://seu-proxy.workers.dev/?url=`. Se nada funcionar, capture a página com a extensão e cole no plugin.
 
 ## Como usar
 

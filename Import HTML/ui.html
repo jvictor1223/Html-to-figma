@@ -806,7 +806,12 @@ textarea::placeholder { color: var(--text-tertiary); }
 
     <div class="modal-section-title">Proxy para importar por link</div>
     <input class="modal-text-input" id="proxy-input" placeholder="https://seu-proxy.workers.dev/?url=" spellcheck="false" style="margin-bottom: 6px;">
-    <div class="modal-hint" style="margin-top: 0;">Usado só quando o site bloqueia CORS. A URL importada é adicionada ao final (encodeURIComponent). Veja proxy/cloudflare-worker.js no repositório.</div>
+    <div class="modal-hint" style="margin-top: 0;">Opcional. Usado quando o site bloqueia CORS; o seu proxy também renderiza o JavaScript da página. A URL importada é adicionada ao final (encodeURIComponent). Veja proxy/README.md no repositório.</div>
+    <div class="modal-option-row">
+      <div class="toggle-switch on" id="tog-publicproxy"></div>
+      Usar proxies públicos como reserva
+    </div>
+    <div class="modal-hint">Sem proxy próprio (ou se ele falhar), o link é baixado por proxies públicos gratuitos (allorigins, codetabs, corsproxy). Eles veem a URL importada. Para páginas privadas, use a extensão.</div>
 
     <!-- SECTION 24 (MCP): agentes de código -->
     <div class="modal-section-title">Agentes de código</div>
@@ -1131,8 +1136,68 @@ let CURRENT_BASE_URL = null;
 let _cssTokens = [];
 
 function proxiedUrl(url) {
-  if (!CORS_PROXY) return url;
-  return CORS_PROXY + encodeURIComponent(url);
+  const own = CORS_PROXY || DEFAULT_PROXY;
+  if (!own) return url;
+  return own + encodeURIComponent(url);
+}
+
+// ── Proxies: own one first, then public ones, so "Importar por link" works
+// without any setup. Sites that send no CORS headers (most of them, e.g.
+// apple.com) can only be read through a server.
+/** easyHTML's own proxy (proxy/ in the repo, deployed with wrangler). Used when
+ *  Opções → Proxy is empty. */
+const DEFAULT_PROXY = '';
+/** Public CORS proxies, tried in order when the own proxy is missing or fails. */
+const PUBLIC_PROXIES = [
+  { name: 'allorigins', make: (u) => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u) },
+  { name: 'codetabs',   make: (u) => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u) },
+  { name: 'corsproxy',  make: (u) => 'https://corsproxy.io/?url=' + encodeURIComponent(u) },
+];
+let OPT_PUBLIC_PROXY = true;
+/** Name of the proxy that answered last: tried first next time. */
+let _proxyWinner = null;
+
+/** [{ name, make(url, isPage) }] in the order to try. */
+function proxyChain() {
+  const chain = [];
+  const own = CORS_PROXY || DEFAULT_PROXY;
+  if (own) {
+    // The own Worker renders JavaScript-heavy pages in a real browser when
+    // asked (render=1) and falls back to a plain fetch when it can't.
+    chain.push({ name: 'own', make: (u, isPage) => own + encodeURIComponent(u) + (isPage ? '&render=1' : '') });
+  }
+  if (OPT_PUBLIC_PROXY) chain.push(...PUBLIC_PROXIES);
+  if (_proxyWinner) chain.sort((a, b) => (b.name === _proxyWinner) - (a.name === _proxyWinner));
+  return chain;
+}
+
+function fetchWithTimeout(url, ms, init) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  return fetch(url, Object.assign({}, init, { signal: ctl.signal })).finally(() => clearTimeout(t));
+}
+
+/**
+ * GET through the proxy chain. Returns { res, proxy } for the first answer
+ * with HTTP 2xx (and that passes accept(res), if given), else
+ * { res: null, errors: [...] }.
+ */
+async function fetchViaProxies(url, opts) {
+  const o = opts || {};
+  const errors = [];
+  for (const p of proxyChain()) {
+    try {
+      const res = await fetchWithTimeout(p.make(url, !!o.isPage), o.timeout || 25000);
+      if (res.ok && (!o.accept || await o.accept(res.clone()))) {
+        _proxyWinner = p.name;
+        return { res, proxy: p.name };
+      }
+      errors.push(p.name + ': HTTP ' + res.status);
+    } catch (e) {
+      errors.push(p.name + ': ' + (e && e.name === 'AbortError' ? 'tempo esgotado' : 'falhou'));
+    }
+  }
+  return { res: null, errors };
 }
 
 /** Absolute href of the nearest <a>, limited to schemes Figma accepts. */
@@ -2851,8 +2916,8 @@ async function fetchImageBytes(url) {
       res = null;
     }
     // Cross-origin images without CORS headers: retry through the proxy.
-    if ((!res || !res.ok) && CORS_PROXY && /^https?:/i.test(url)) {
-      res = await fetch(proxiedUrl(url));
+    if ((!res || !res.ok) && /^https?:/i.test(url)) {
+      res = (await fetchViaProxies(url, { timeout: 20000 })).res;
     }
     if (!res || !res.ok) return null;
     const blob = await res.blob();
@@ -4549,12 +4614,8 @@ async function fetchText(url) {
     const r = await fetch(url, { mode: 'cors' });
     if (r.ok) return await r.text();
   } catch (e) {}
-  if (CORS_PROXY) {
-    try {
-      const r = await fetch(proxiedUrl(url));
-      if (r.ok) return await r.text();
-    } catch (e) {}
-  }
+  const { res } = await fetchViaProxies(url, { timeout: 20000 });
+  if (res) { try { return await res.text(); } catch (e) {} }
   return null;
 }
 
@@ -6697,7 +6758,7 @@ function currentSnapshot() {
     hyperlinks: OPT_LINKS, tokens: OPT_TOKENS, components: OPT_COMPONENTS, hover: OPT_HOVER, protoLinks: OPT_PROTO,
     names: OPT_NAMES, viewports: Array.from(SELECTED_VPS), pixelPerfect: PIXEL_PERFECT,
     colorStyles: OPT_COLOR_STYLES, libraryVars: OPT_LIB_VARS, cleanPage: OPT_CLEAN, theme: OPT_THEME, fontMap: FONT_MAP,
-    hires: OPT_HIRES,
+    hires: OPT_HIRES, publicProxy: OPT_PUBLIC_PROXY,
   };
 }
 
@@ -6733,11 +6794,14 @@ const togLibVars = document.getElementById('tog-libvars');
 setupToggle(togLibVars, (isOn) => { OPT_LIB_VARS = isOn; saveSettings(); });
 const togClean = document.getElementById('tog-clean');
 setupToggle(togClean, (isOn) => { OPT_CLEAN = isOn; saveSettings(); reparseIfLoaded(); });
+const togPublicProxy = document.getElementById('tog-publicproxy');
+setupToggle(togPublicProxy, (isOn) => { OPT_PUBLIC_PROXY = isOn; saveSettings(); });
 
 function syncExtraOptionsUI() {
   togColorStyles.classList.toggle('on', OPT_COLOR_STYLES);
   togLibVars.classList.toggle('on', OPT_LIB_VARS);
   togClean.classList.toggle('on', OPT_CLEAN);
+  togPublicProxy.classList.toggle('on', OPT_PUBLIC_PROXY);
   document.querySelectorAll('[data-theme-pass]').forEach(c => c.classList.toggle('on', c.dataset.themePass === OPT_THEME));
 }
 document.querySelectorAll('[data-theme-pass]').forEach(chip => {
@@ -6783,6 +6847,7 @@ function applySettings(st) {
   if (typeof st.colorStyles === 'boolean') OPT_COLOR_STYLES = st.colorStyles;
   if (typeof st.libraryVars === 'boolean') OPT_LIB_VARS = st.libraryVars;
   if (typeof st.cleanPage === 'boolean')   OPT_CLEAN = st.cleanPage;
+  if (typeof st.publicProxy === 'boolean') OPT_PUBLIC_PROXY = st.publicProxy;
   if (typeof st.theme === 'string')        OPT_THEME = st.theme;
   if (typeof st.pixelPerfect === 'boolean' && st.pixelPerfect !== PIXEL_PERFECT) {
     PIXEL_PERFECT = st.pixelPerfect;
@@ -6849,18 +6914,21 @@ async function fetchPageHtml(url) {
   } catch (e) {
     attempts.push('direto: bloqueado por CORS');
   }
-  if (CORS_PROXY) {
-    try {
-      const res = await fetch(proxiedUrl(url));
-      if (res.ok) return { html: await res.text(), finalUrl: res.headers.get('X-Final-Url') || url };
-      attempts.push('proxy: HTTP ' + res.status);
-    } catch (e) {
-      attempts.push('proxy: ' + (e && e.message ? e.message : 'falhou'));
-    }
-  } else {
-    attempts.push('nenhum proxy configurado (Opções → Proxy)');
-  }
-  throw new Error('Não foi possível baixar a página (' + attempts.join('; ') + ').');
+  // Some public proxies answer 200 with an error page or JSON: only accept
+  // something that looks like HTML.
+  const looksLikeHtml = async (r) => {
+    const ct = (r.headers.get('content-type') || '').toLowerCase();
+    if (ct && !/html|text\/plain|xml/.test(ct)) return false;
+    const head = (await r.text()).slice(0, 4000).toLowerCase();
+    return /<(!doctype html|html|head|body)\b/.test(head);
+  };
+  const { res, errors } = await fetchViaProxies(url, { isPage: true, timeout: 45000, accept: looksLikeHtml });
+  if (res) return { html: await res.text(), finalUrl: res.headers.get('X-Final-Url') || url };
+  attempts.push(...(errors.length ? errors : ['nenhum proxy disponível']));
+  console.warn('[easyHTML] page download failed:', attempts.join('; '));
+  const err = new Error('Este site não deixou o plugin baixar a página. Capture pela extensão easyHTML no navegador e cole aqui (Ctrl/Cmd+V), ou informe seu proxy em Opções → Proxy.');
+  err.details = attempts;
+  throw err;
 }
 
 async function importFromUrl() {
