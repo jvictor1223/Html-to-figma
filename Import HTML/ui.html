@@ -721,6 +721,7 @@ textarea::placeholder { color: var(--text-tertiary); }
 
     <div class="modal-section-title" style="margin-top: 8px;">Viewports</div>
     <div class="vp-chips" id="vp-chips">
+      <button type="button" class="vp-chip" data-vp="wide">Desktop 1920</button>
       <button type="button" class="vp-chip on" data-vp="desktop">Desktop 1440</button>
       <button type="button" class="vp-chip" data-vp="tablet">Tablet 768</button>
       <button type="button" class="vp-chip" data-vp="mobile">Mobile 375</button>
@@ -1080,13 +1081,14 @@ let PIXEL_PERFECT = true;
 
 /** Viewport presets (same widths html.to.design documents: desktop/tablet/mobile). */
 const VIEWPORTS = {
+  wide:    { id: 'wide',    label: 'Desktop', width: 1920, height: 1080 },
   desktop: { id: 'desktop', label: 'Desktop', width: 1440, height: 1024 },
   tablet:  { id: 'tablet',  label: 'Tablet',  width: 768,  height: 1024 },
   mobile:  { id: 'mobile',  label: 'Mobile',  width: 375,  height: 812  },
 };
 let SELECTED_VPS = new Set(['desktop']);
 function selectedViewports() {
-  const order = ['desktop', 'tablet', 'mobile'];
+  const order = ['wide', 'desktop', 'tablet', 'mobile'];
   const out = order.filter(id => SELECTED_VPS.has(id)).map(id => VIEWPORTS[id]);
   return out.length ? out : [VIEWPORTS.desktop];
 }
@@ -5234,10 +5236,9 @@ async function renderAndExtract(htmlStr, viewport, theme) {
     doc.head.insertBefore(base, doc.head.firstChild);
   }
 
-  // Extension captures: the layout width must be exactly viewport.width, so the
-  // render iframe gets no scrollbar gutter (purely visual, no layout change).
-  const isCapture = vp.id === 'capture';
-  if (isCapture && doc.head) {
+  // The layout width must be exactly viewport.width (a 1440 page came out 1425),
+  // so the render iframe gets no scrollbar gutter (purely visual).
+  if (doc.head) {
     const noScrollbar = doc.createElement('style');
     noScrollbar.textContent = 'html{scrollbar-width:none}html::-webkit-scrollbar{display:none}';
     doc.head.appendChild(noScrollbar);
@@ -5358,6 +5359,21 @@ async function renderAndExtract(htmlStr, viewport, theme) {
   // pulsing rings, glow effects, and transforms to appear at arbitrary sizes
   // and opacities. Removing animation entirely reverts elements to their base
   // CSS styles — the design's static, intentional appearance.
+  // Scroll-reveal content (words/cards at opacity 0 until scrolled into view)
+  // is shown by most sites under prefers-reduced-motion: emulate it.
+  try {
+    const walkRM = (rules) => {
+      for (const rule of Array.from(rules)) {
+        if (rule.media && /prefers-reduced-motion/i.test(rule.media.mediaText || '')) {
+          rule.media.mediaText = rule.media.mediaText
+            .replace(/\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/gi, ALWAYS_TRUE_MQ)
+            .replace(/\(\s*prefers-reduced-motion\s*:\s*no-preference\s*\)/gi, ALWAYS_FALSE_MQ);
+        }
+        if (rule.cssRules) { try { walkRM(rule.cssRules); } catch (e) {} }
+      }
+    };
+    for (const sheet of Array.from(iDoc.styleSheets)) { try { walkRM(sheet.cssRules); } catch (e) {} }
+  } catch (e) {}
   try {
     const freezeStyle = iDoc.createElement('style');
     freezeStyle.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; }';
