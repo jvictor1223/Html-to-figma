@@ -3663,6 +3663,9 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
 
   const fc      = extractFlexChild(cs, el, rect, parentCs, parentRect);
   const zIndex  = parseInt(cs.zIndex, 10) || 0;
+  // No stacking context: descendants' z-index competes with this element's siblings.
+  fc.zAuto = cs.zIndex === 'auto' && cs.transform === 'none' && cs.filter === 'none'
+    && parseFloat(cs.opacity) >= 1 && cs.isolation !== 'isolate' && cs.mixBlendMode === 'normal';
   const opRaw   = parseFloat(cs.opacity);
   const op      = isNaN(opRaw) ? 1 : opRaw;
 
@@ -4152,6 +4155,15 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     applyFlexMargins(children, rect, rootRect, finalLayout);
   }
 
+  // A child without its own stacking context paints its z-indexed descendants
+  // at their z among our children (tile text z:2 over a sibling image).
+  const zOf = c => (c._flex && c._flex.zIndex) || 0;
+  for (const c of children) {
+    if (c._flex && c._flex.zAuto && !zOf(c) && c.children) {
+      const zMax = Math.max(0, ...c.children.map(zOf));
+      if (zMax > 0) c._flex.zIndex = zMax;
+    }
+  }
   // Z-Index sorting: block layouts sort all children; Auto Layout only sorts
   // absolute-positioned children (flow children must stay in DOM order).
   if (finalLayout.layout === 'block') {
@@ -4159,9 +4171,11 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
   } else {
     const flow = children.filter(c => !c._flex || c._flex.position !== 'absolute');
     const abs  = children.filter(c => c._flex && c._flex.position === 'absolute');
-    abs.sort((a, b) => ((a._flex && a._flex.zIndex) || 0) - ((b._flex && b._flex.zIndex) || 0));
+    abs.sort((a, b) => zOf(a) - zOf(b));
+    // Absolute children under a flow child's z go below the flow.
+    const flowZ = Math.max(0, ...flow.map(zOf));
     children.length = 0;
-    children.push(...flow, ...abs);
+    children.push(...abs.filter(c => zOf(c) < flowZ), ...flow, ...abs.filter(c => zOf(c) >= flowZ));
   }
 
   return {
