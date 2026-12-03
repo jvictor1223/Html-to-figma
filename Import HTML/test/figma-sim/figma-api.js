@@ -95,6 +95,11 @@ function createFigmaSim(opts = {}) {
       } else if (p.type === 'IMAGE') {
         onlyKeys(op, p, common.concat(['imageHash', 'scaleMode', 'imageTransform', 'scalingFactor', 'rotation', 'filters']), path, node);
         enumv(op, p.scaleMode, ['FILL', 'FIT', 'CROP', 'TILE'], node);
+        if (p.imageTransform !== undefined) {                                                              // [docs] 2x3, used with CROP
+          const t = p.imageTransform;
+          if (!Array.isArray(t) || t.length !== 2 || t.some(r => !Array.isArray(r) || r.length !== 3)) reject(op, 'imageTransform must be a 2x3 matrix at ' + path, node);
+          t.forEach((r, ri) => r.forEach((v, ci) => num(op, v, { path: path + '.imageTransform[' + ri + '][' + ci + ']' }, node)));
+        }
         if (p.imageHash !== null && !sim.images.has(p.imageHash)) reject(op, 'Invalid SHA1 hash', node);  // [real]
       } else {
         reject(op, 'Invalid paint type ' + JSON.stringify(p.type) + ' at ' + path, node);
@@ -177,6 +182,7 @@ function createFigmaSim(opts = {}) {
   simple('strokeAlign', (n, v, op) => enumv(op, v, ['INSIDE', 'OUTSIDE', 'CENTER'], n));
   simple('dashPattern', (n, v, op) => { (v || []).forEach(x => num(op, x, { min: 0 }, n)); return v.slice(); });
   simple('effects', (n, v, op) => effects(op, v, n));
+  simple('strokeCap', (n, v, op) => { if (n.type === 'TEXT') reject(op, 'no such property', n); return enumv(op, v, ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'], n); });
   simple('cornerRadius', (n, v, op) => { if (n.type === 'TEXT') reject(op, 'no such property', n); return num(op, v, { min: 0 }, n); }); // [real]
   for (const c of ['topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius']) simple(c, (n, v, op) => num(op, v, { min: 0 }, n));
   simple('clipsContent', (n, v, op) => { if (!FRAMEISH.includes(n.type)) reject(op, 'no such property', n); return !!v; });
@@ -214,6 +220,33 @@ function createFigmaSim(opts = {}) {
     if (v === 'FILL' && !isAL(n._parent)) reject(op, 'node must be an auto-layout frame or a child of an auto-layout frame', n); // [real]
     return v;
   });
+  // grid auto layout [docs: plugin-typings GridLayoutMixin / GridChildrenMixin]
+  const needGrid = (op, n) => { if (n._p.layoutMode !== 'GRID') reject(op, 'Grid properties require layoutMode === GRID', n); };
+  for (const s of ['gridRowCount', 'gridColumnCount']) simple(s, (n, v, op) => { needGrid(op, n); return num(op, v, { min: 1, int: true }, n); });
+  for (const s of ['gridRowGap', 'gridColumnGap']) simple(s, (n, v, op) => { needGrid(op, n); return num(op, v, { min: 0 }, n); });
+  for (const [s, cnt] of [['gridRowSizes', 'gridRowCount'], ['gridColumnSizes', 'gridColumnCount']]) simple(s, (n, v, op) => {
+    needGrid(op, n);
+    if (!Array.isArray(v) || v.length !== (n._p[cnt] || 1)) reject(op, s + ' length must equal ' + cnt, n);
+    return v.map((t, i) => {
+      onlyKeys(op, t, ['type', 'value'], '[' + i + ']', n); enumv(op, t.type, ['FLEX', 'FIXED', 'HUG'], n);
+      if (t.type === 'FIXED') num(op, t.value, { min: 0, path: '[' + i + '].value' }, n);
+      return { type: t.type, value: t.value };
+    });
+  });
+  function gridCheck(op, parent, child, g) {
+    if (!parent || parent._p.layoutMode !== 'GRID') reject(op, 'node must be a child of a grid auto-layout frame', child);
+    if (g.r + g.rs > (parent._p.gridRowCount || 1) || g.c + g.cs > (parent._p.gridColumnCount || 1)) reject(op, 'grid index out of bounds', child);
+    for (const o of parent._children) {
+      if (o === child || !o._grid) continue;
+      const q = o._grid;
+      if (g.r < q.r + q.rs && q.r < g.r + g.rs && g.c < q.c + q.cs && q.c < g.c + g.cs) reject(op, 'grid cell is occupied by another node', child);
+    }
+  }
+  for (const [s, k] of [['gridRowSpan', 'rs'], ['gridColumnSpan', 'cs']]) P[s] = { get: n => (n._grid ? n._grid[k] : 1), set: (n, v, op) => {
+    num(op, v, { min: 1, int: true }, n);
+    const g = Object.assign({ r: 0, c: 0, rs: 1, cs: 1 }, n._grid, { [k]: v });
+    gridCheck(op, n._parent, n, g); n._grid = g;
+  } };
   simple('overflowDirection', (n, v, op) => enumv(op, v, ['NONE', 'HORIZONTAL', 'VERTICAL', 'BOTH'], n));
   simple('numberOfFixedChildren', (n, v, op) => {
     num(op, v, { min: 0, int: true }, n);
@@ -289,6 +322,8 @@ function createFigmaSim(opts = {}) {
     if (n.type === 'SECTION') reject(op, 'use resizeWithoutConstraints on sections', n);
     n._p.width = Math.max(w, 0.0001); n._p.height = Math.max(h, 0.0001);
   };
+  M.lockAspectRatio = (n) => { n._p.targetAspectRatio = { x: n._p.width, y: n._p.height }; };
+  M.unlockAspectRatio = (n) => { n._p.targetAspectRatio = null; };
   M.resizeWithoutConstraints = (n, w, h) => { num('resizeWithoutConstraints', w, { min: 0 }, n); num('resizeWithoutConstraints', h, { min: 0 }, n); n._p.width = w; n._p.height = h; };
   function isAncestor(a, b) { for (let p = b; p; p = p._parent) if (p === a) return true; return false; }
   function insideInstance(n) { for (let p = n; p; p = p._parent) if (p.type === 'INSTANCE') return true; return false; }
@@ -309,11 +344,18 @@ function createFigmaSim(opts = {}) {
       if (child._parent === n && at < index) index--;            // moving within the same parent
     }
     n._children.splice(index, 0, child);
-    child._parent = n;
+    child._parent = n; child._grid = null;
     if (!isAL(n)) { child._p.layoutPositioning = 'AUTO'; child._p.layoutSizingHorizontal = 'FIXED'; child._p.layoutSizingVertical = 'FIXED'; }
   };
   function insideComponentLike(n) { for (let p = n; p; p = p._parent) if (p.type === 'COMPONENT' || p.type === 'INSTANCE') return true; return false; }
   M.appendChild = (n, child) => M.insertChild(n, n._children ? n._children.length : 0, child);
+  M.appendChildAt = (n, child, r, c) => {
+    const op = 'appendChildAt';
+    if (n._p.layoutMode !== 'GRID') reject(op, 'appendChildAt requires layoutMode === GRID', n);
+    num(op, r, { min: 0, int: true }, n); num(op, c, { min: 0, int: true }, n);
+    gridCheck(op, n, child, { r, c, rs: 1, cs: 1 });
+    M.appendChild(n, child); child._grid = { r, c, rs: 1, cs: 1 };
+  };
   M.remove = (n) => {
     if (n._removed) reject('remove', 'The node (id ' + n.id + ') does not exist', n);
     if (n._parent && insideInstance(n._parent)) reject('remove', 'Cannot remove a child of an instance', n);
@@ -384,6 +426,29 @@ function createFigmaSim(opts = {}) {
   };
   M.getMainComponentAsync = async (n) => n._main || null;
   M.clone = (n) => proxy(cloneTree(n, n.type));
+  // component properties [docs]: variants can't own properties, their set does
+  M.addComponentProperty = (n, name, type, def) => {
+    if (!(n.type === 'COMPONENT_SET' || (n.type === 'COMPONENT' && !(n._parent && n._parent.type === 'COMPONENT_SET')))) reject('addComponentProperty', 'Can only add component properties to a component set or non-variant component', n);
+    if (!['TEXT', 'BOOLEAN', 'INSTANCE_SWAP', 'VARIANT'].includes(type)) reject('addComponentProperty', 'invalid type', n);
+    const key = type === 'VARIANT' ? name : name + '#' + (idSeq++) + ':0';
+    n._p.propDefs = Object.assign({}, n._p.propDefs, { [key]: { type, defaultValue: def } });
+    return key;
+  };
+  P.componentPropertyDefinitions = { get: n => clone(n._p.propDefs || {}) };
+  P.componentPropertyReferences = { get: n => n._p.propRefs || null, set: (n, v, op) => {
+    if (!insideComponentLike(n)) reject(op, 'Node is not inside a component', n);
+    n._p.propRefs = clone(v);
+  } };
+  M.setProperties = (n, props) => {
+    if (n.type !== 'INSTANCE') reject('setProperties', 'not an instance', n);
+    const main = unwrap(n._main), owner = main._parent && main._parent.type === 'COMPONENT_SET' ? main._parent : main;
+    const defs = owner._p.propDefs || {};
+    Object.keys(props).forEach(k => {
+      if (!defs[k]) reject('setProperties', 'Could not find a component property with name: ' + k, n);
+      const walk = t => { if (t.type === 'TEXT' && t._p.propRefs && t._p.propRefs.characters === k) P.characters.set(t, String(props[k]), 'setProperties'); (t._children || []).forEach(walk); };
+      walk(n);
+    });
+  };
   function cloneTree(src, type) {
     const c = new Node(type, clone(Object.assign({}, src._p)));
     c._chars = src._chars; c._runs = src._runs ? clone(src._runs) : undefined;
@@ -432,6 +497,26 @@ function createFigmaSim(opts = {}) {
   });
   M.setRangeTextStyleIdAsync = async (n, s, e, id) => { range('setRangeTextStyleIdAsync', n, s, e); if (!styles.has(id)) reject('setRangeTextStyleIdAsync', 'style not found', n); const st = styles.get(id); requireLoaded('setRangeTextStyleIdAsync', n, [st.fontName]); };
   M.setRangeFillStyleIdAsync = async (n, s, e, id) => { range('setRangeFillStyleIdAsync', n, s, e); if (!styles.has(id)) reject('setRangeFillStyleIdAsync', 'style not found', n); };
+  M.setRangeListOptions = setRange('listOptions', (op, v, n) => { onlyKeys(op, v, ['type'], '', n); enumv(op, v.type, ['ORDERED', 'UNORDERED', 'NONE'], n); return { type: v.type }; }); // [docs]
+  function floatVar(op, v, n) {
+    const real = v && variables.get(v.id);
+    if (!real) reject(op, 'variable not found', n);
+    if (real.resolvedType !== 'FLOAT') reject(op, 'variable type ' + real.resolvedType + ' cannot be bound to a number field', n); // [docs]
+    return { type: 'VARIABLE_ALIAS', id: real.id };
+  }
+  M.setBoundVariable = (n, field, v) => {
+    const op = 'setBoundVariable';
+    const OK = ['width', 'height', 'itemSpacing', 'counterAxisSpacing', 'paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom', 'topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius', 'strokeWeight', 'opacity', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight'];
+    if (!OK.includes(field)) reject(op, 'field ' + field + ' is not bindable', n);
+    if (field.indexOf('padding') === 0 || field === 'itemSpacing') { if (!isAL(n)) reject(op, field + ' only exists on auto-layout frames', n); }
+    if (n.type === 'TEXT' && /Radius$/.test(field)) reject(op, 'no such property', n);
+    n._p.boundVariables = Object.assign({}, n._p.boundVariables, { [field]: floatVar(op, v, n) });
+  };
+  M.setRangeBoundVariable = (n, s, e, field, v) => {
+    const op = 'setRangeBoundVariable';
+    if (!['fontSize', 'letterSpacing', 'lineHeight', 'paragraphSpacing', 'paragraphIndent', 'fontFamily', 'fontStyle', 'fontWeight'].includes(field)) reject(op, 'field ' + field + ' is not bindable', n); // [docs]
+    setRange('boundFontSize', () => floatVar(op, v, n))(n, s, e, v);
+  };
   M.getRangeFontName = (n, s, e) => { range('getRangeFontName', n, s, e); const rs = n._runs.filter(r => r.start < e && r.end > s); const k = fontKey(rs[0].fontName); return rs.every(r => fontKey(r.fontName) === k) ? Object.assign({}, rs[0].fontName) : MIXED; };
   M.getStyledTextSegments = (n, fields) => {
     const segs = [];

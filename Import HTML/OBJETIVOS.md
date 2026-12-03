@@ -148,8 +148,8 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 2.3 | `justify-content`, `align-items`, `align-self` | Alinhamento do auto layout | ✅ | P1 |
 | 2.4 | `gap`, `row-gap`, `column-gap` | Spacing e counter-axis spacing | ✅ | P1 |
 | 2.5 | `padding` | Padding do frame | ✅ | P1 |
-| 2.6 | `margin` (incl. `auto`) | Converter em spacing/padding do pai | 🟡 | P1 |
-| 2.7 | `flex-grow`, `flex-shrink`, `flex-basis` | Fill / Hug / Fixed | 🟡 sem `flex-basis` | P1 |
+| 2.6 | `margin` (incl. `auto`) | Converter em spacing/padding do pai | ✅ (em flex sem wrap; justify ≠ start só no eixo cruzado) | P1 |
+| 2.7 | `flex-grow`, `flex-shrink`, `flex-basis` | Fill / Hug / Fixed | ✅ (FILL só quando reproduz as larguras; senão FIXED medido) | P1 |
 | 2.8 | `width/height`, `min-*`, `max-*` | Tamanho fixo e limites min/max | ✅ | P1 |
 | 2.9 | `display: grid` | Auto layout em grid do Figma (`layoutMode: GRID`) | 🟡 lê grid, mas não gera grid nativo | P1 |
 | 2.10 | `grid-template-*`, `grid-column/row` (span) | Colunas, linhas e span no grid nativo | ⬜ | P2 |
@@ -157,10 +157,10 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 2.12 | `position: fixed` / `sticky` | Fixed ao rolar / sticky no protótipo | 🟡 sem sticky | P2 |
 | 2.13 | `z-index` | Ordem das camadas | ✅ | P1 |
 | 2.14 | `overflow: hidden` / `scroll` | Clip content / overflow scroll no protótipo | 🟡 sem scroll | P2 |
-| 2.15 | `aspect-ratio` | Travar proporção | ⬜ | P3 |
-| 2.16 | `display: inline` / `inline-block` / `inline-flex` | Itens em linha sem quebrar o auto layout | 🟡 | P1 |
+| 2.15 | `aspect-ratio` | Travar proporção | ✅ (`lockAspectRatio`) | P3 |
+| 2.16 | `display: inline` / `inline-block` / `inline-flex` | Itens em linha sem quebrar o auto layout | 🟡 linha única vira auto layout horizontal; várias linhas ficam com x/y | P1 |
 | 2.17 | `display: none`, `visibility: hidden`, `content-visibility` | Ignorar ou criar camada oculta | ✅ | P1 |
-| 2.18 | `<table>` | Frames em linhas/colunas com larguras corretas | 🟡 | P2 |
+| 2.18 | `<table>` | Frames em linhas/colunas com larguras corretas | ✅ (larguras e alturas medidas, padding + borda) | P2 |
 | 2.19 | `box-sizing` | Medidas corretas de borda e padding | ✅ | P1 |
 | 2.20 | Media queries (`@media`) | Um frame por viewport (desktop, tablet, mobile) | ✅ | P1 |
 | 2.21 | Container queries (`@container`) | Respeitar o tamanho do container | ⬜ | P3 |
@@ -176,7 +176,7 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 3.4 | `font-size`, `font-weight`, `font-style` | Tamanho, peso, itálico | ✅ | P1 |
 | 3.5 | `line-height`, `letter-spacing` | Line height e tracking | ✅ | P1 |
 | 3.6 | `text-align` | Alinhamento horizontal | ✅ | P1 |
-| 3.7 | `vertical-align` | Alinhamento vertical em linha/célula | ⬜ | P3 |
+| 3.7 | `vertical-align` | Alinhamento vertical em linha/célula | 🟡 célula (top/middle/bottom); em linha: alinhamento escolhido pela geometria | P3 |
 | 3.8 | `text-transform` | Text case (upper, lower, title) | ✅ | P2 |
 | 3.9 | `text-decoration` (underline, line-through) | Decoração de texto | ✅ | P2 |
 | 3.10 | `text-decoration` estilo, cor e espessura | Decoração com cor/estilo | ⬜ | P3 |
@@ -201,11 +201,11 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 4.1 | `background-color` | Fill sólido | ✅ | P1 |
 | 4.2 | `linear-gradient` | Gradient linear | ✅ | P1 |
 | 4.3 | `radial-gradient` | Gradient radial | ✅ | P2 |
-| 4.4 | `conic-gradient` | Gradient angular | 🟡 | P3 |
+| 4.4 | `conic-gradient` | Gradient angular | ✅ (GRADIENT_ANGULAR; caixa não quadrada distorce o ângulo) | P3 |
 | 4.5 | `repeating-*-gradient` | Gradiente repetido ou imagem | ⬜ | P3 |
 | 4.6 | `background-image: url()` | Image fill | ✅ | P1 |
 | 4.7 | `background-size` (cover, contain) | Fill / Fit / Tile | ✅ | P1 |
-| 4.8 | `background-position` | Recorte da imagem no lugar certo | ⬜ | P2 |
+| 4.8 | `background-position` | Recorte da imagem no lugar certo | 🟡 (com `background-size: cover`, valores % ou px de 2 termos → CROP) | P2 |
 | 4.9 | Vários fundos empilhados | Vários fills na ordem certa | 🟡 | P2 |
 | 4.10 | `opacity` | Opacidade da camada | ✅ | P1 |
 | 4.11 | Cores com alpha (rgba, hsla, `color-mix`, `oklch`) | Cor com opacidade correta | 🟡 sem oklch/color-mix testado | P2 |
@@ -229,7 +229,7 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 5.7 | `mix-blend-mode` | Blend mode da camada | ✅ | P3 |
 | 5.8 | `transform: rotate()` | Rotação | 🟡 | P2 |
 | 5.9 | `transform: scale / translate / skew / matrix` | Tamanho e posição finais corretos | 🟡 | P2 |
-| 5.10 | `clip-path` | Máscara com forma | ⬜ | P3 |
+| 5.10 | `clip-path` | Máscara com forma | 🟡 (`circle(50%)`, `ellipse(50% 50%)` e `inset(0 round R)` viram raio; outras formas: ⬜) | P3 |
 | 5.11 | `mask-image` | Máscara de imagem/gradiente | ⬜ | P3 |
 | 5.12 | `transition`, `animation`, `@keyframes` | Smart animate entre variantes | ⬜ | P3 |
 
@@ -239,15 +239,15 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 |---|---|---|---|---|
 | 6.1 | `<img>` (incl. `srcset`) | Image fill com a imagem real | ✅ | P1 |
 | 6.2 | `object-fit` | Fill / Fit / Crop | ✅ | P1 |
-| 6.3 | `object-position` | Recorte posicionado | ⬜ | P3 |
+| 6.3 | `object-position` | Recorte posicionado | ✅ (com `object-fit: cover`) | P3 |
 | 6.4 | `<svg>` inline | Vetor editável | ✅ | P1 |
 | 6.5 | `<svg><use>` / sprites de ícone | Vetor resolvido a partir do símbolo | 🟡 | P2 |
-| 6.6 | Imagens `.svg` via `<img>` | Vetor editável, não bitmap | ⬜ | P2 |
+| 6.6 | Imagens `.svg` via `<img>` | Vetor editável, não bitmap | ✅ (`.svg` e `data:image/svg+xml` com object-fit fill/contain; erro de parse → imagem) | P2 |
 | 6.7 | `<canvas>` | Snapshot como imagem | ✅ | P3 |
 | 6.8 | `<video>` | Frame com o `poster` como imagem | ⬜ | P3 |
 | 6.9 | `<iframe>` (YouTube, mapas) | Placeholder com nome e tamanho | 🟡 | P3 |
 | 6.10 | `<picture>` / `<source>` | Usar a imagem escolhida pelo navegador | 🟡 | P2 |
-| 6.11 | Ícones por fonte (Font Awesome, Material Icons) | Converter em vetor | ⬜ | P2 |
+| 6.11 | Ícones por fonte (Font Awesome, Material Icons) | Converter em vetor | 🟡 (vira imagem PNG 2x desenhada com a fonte da página, não vetor) | P2 |
 | 6.12 | `::before` / `::after` | Camadas extras (ícones, decorações) | ✅ | P1 |
 
 ## 7. Formulários e estados
@@ -256,12 +256,12 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 |---|---|---|---|---|
 | 7.1 | `<input>` texto, `<textarea>` | Campo com valor ou placeholder | ✅ | P1 |
 | 7.2 | `<button>` | Botão como frame com auto layout | ✅ | P1 |
-| 7.3 | `<select>` | Campo com opção selecionada e seta | ⬜ | P2 |
-| 7.4 | Checkbox, radio, toggle | Desenhar no estado marcado/desmarcado | ⬜ | P2 |
-| 7.5 | `<input type="range/date/file/color">` | Representação visual nativa | ⬜ | P3 |
-| 7.6 | `::placeholder` | Cor e estilo do placeholder | 🟡 | P2 |
-| 7.7 | `:hover`, `:focus`, `:active` | Variantes do componente (Default, Hover, Focus) | ⬜ | P2 |
-| 7.8 | `:disabled`, `[aria-*]` | Variante Disabled | ⬜ | P3 |
+| 7.3 | `<select>` | Campo com opção selecionada e seta | ✅ estilo do CSS + opção selecionada + seta vetorial (sem seta própria com `appearance:none`) | P2 |
+| 7.4 | Checkbox, radio, toggle | Desenhar no estado marcado/desmarcado | ✅ nativos desenhados com `accent-color`; toggles (`role=switch`/`appearance:none`) seguem o CSS | P2 |
+| 7.5 | `<input type="range/date/file/color">` | Representação visual nativa | 🟡 trilho+thumb, valor (ou máscara dd/mm/aaaa), amostra de cor, botão+nome do arquivo; sem ícone de calendário | P3 |
+| 7.6 | `::placeholder` | Cor e estilo do placeholder | ✅ estilo computado de `::placeholder` | P2 |
+| 7.7 | `:hover`, `:focus`, `:active` | Variantes do componente (Default, Hover, Focus) | 🟡 Hover e Focus (`:focus`/`:focus-visible`) no mesmo component set; `:active` não | P2 |
+| 7.8 | `:disabled`, `[aria-*]` | Variante Disabled | 🟡 `:disabled` vira `State=Disabled`; `[aria-*]` não | P3 |
 | 7.9 | `<details>` / `<summary>`, `<dialog>` | Estado aberto e fechado | ⬜ | P3 |
 
 ## 8. Design system (tokens, estilos e componentes)

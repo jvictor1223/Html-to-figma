@@ -45,6 +45,30 @@ add({ name: 'colar-html', group: 'Entradas', title: 'Colar HTML no campo de text
 add({ name: 'colar-html+css', group: 'Entradas', title: 'Colar HTML + CSS separado',
   async run(s) { await s.paste('<div class="x">Com CSS à parte</div>', '.x{color:#ff0000;padding:20px;background:#eee}'); },
   check(sim, res, ctx) { ctx.expect(hasText(sim, /CSS à parte/), 'texto ausente'); ctx.expect(all(sim).some(n => (n._p.fills || []).some(p => p.type === 'SOLID' && Math.abs(p.color.r - 0.933) < 0.01)), 'fundo #eee do CSS colado não aplicado'); } });
+add({ name: 'tokens-numericos-listas', group: 'Conteúdo', title: 'Variáveis numéricas, borda tracejada, text-shadow e listas nativas',
+  settings: () => ({ pixelPerfect: false }),
+  async run(s) { await s.paste(
+    '<div class="card"><h2 class="sh">Sombra</h2><ul><li>Um</li><li>Dois</li></ul><ol><li>Primeiro</li><li>Segundo</li></ol><div class="dash">Tracejado</div><div class="dot">Pontilhado</div></div>',
+    '*{margin:0}:root{--space-md:24px;--gap-sm:12px;--radius-lg:16px;--brand:#3355ff}.card{display:flex;flex-direction:column;gap:var(--gap-sm);padding:var(--space-md);border-radius:var(--radius-lg);background:var(--brand)}' +
+    '.sh{text-shadow:2px 3px 4px rgba(0,0,0,.5)}.dash{border:2px dashed #000;padding:8px}.dot{border:3px dotted #f00;padding:8px}'); },
+  check(sim, res, ctx) {
+    const floats = Array.from(sim.variables.values()).filter(v => v.resolvedType === 'FLOAT');
+    const fv = nm => floats.find(v => v.name === nm);
+    ctx.expect(fv('space-md') && fv('gap-sm') && fv('radius-lg'), 'variáveis FLOAT ausentes: ' + floats.map(v => v.name).join(','));
+    const bound = (field, nm) => all(sim).some(n => n._p.boundVariables && n._p.boundVariables[field] && fv(nm) && n._p.boundVariables[field].id === fv(nm).id);
+    ctx.expect(bound('paddingLeft', 'space-md'), 'padding não ligado a space-md');
+    ctx.expect(bound('itemSpacing', 'gap-sm'), 'gap não ligado a gap-sm');
+    ctx.expect(bound('topLeftRadius', 'radius-lg'), 'raio não ligado a radius-lg');
+    const dash = all(sim).find(n => /dash|Tracejado/i.test(n._p.name) && (n._p.dashPattern || []).length);
+    ctx.expect(dash && dash._p.dashPattern[0] === 6 && dash._p.dashPattern[1] === 4, 'borda tracejada sem dashPattern [6,4]');
+    ctx.expect(all(sim).some(n => (n._p.dashPattern || [])[0] === 3 && n._p.strokeCap === 'ROUND'), 'borda pontilhada sem dashPattern [3,3] + ROUND');
+    const sh = all(sim).find(n => n.type === 'TEXT' && /Sombra/.test(n._chars));
+    ctx.expect(sh && (sh._p.effects || []).some(e => e.type === 'DROP_SHADOW' && e.offset.y === 3), 'text-shadow não virou DROP_SHADOW');
+    const list = t => all(sim).find(n => n.type === 'TEXT' && n._chars === t);
+    const ul = list('Um\nDois'), ol = list('Primeiro\nSegundo');
+    ctx.expect(ul && ul._runs.every(r => r.listOptions && r.listOptions.type === 'UNORDERED'), 'ul não virou lista UNORDERED: ' + texts(sim).join(' | '));
+    ctx.expect(ol && ol._runs.every(r => r.listOptions && r.listOptions.type === 'ORDERED'), 'ol não virou lista ORDERED');
+  } });
 add({ name: 'arquivo-html', group: 'Entradas', title: 'Arquivo .html',
   async run(s, b) { await s.file(path.join(b.FIX, 'basic.html')); },
   check(sim, res, ctx) { ctx.expect(hasText(sim, /Card 3/), 'texto ausente'); } });
@@ -68,7 +92,7 @@ add({ name: 'link-com-cors', group: 'Entradas', title: 'Link de site com CORS li
   check(sim, res, ctx) { ctx.expect(hasText(sim, /Título/), 'texto ausente'); ctx.expect(imagePaints(sim) >= 1, 'imagem ausente'); } });
 add({ name: 'link-sem-cors-sem-proxy', group: 'Entradas', title: 'Link de site sem CORS e sem proxy (maioria dos sites)', expectError: true,
   async run(s, b) { await s.url(b.base + '/nocors/basic.html'); },
-  check(sim, res, ctx, s) { ctx.expect(/proxy/i.test(ctx.label), 'mensagem de erro não orienta a configurar o proxy: ' + ctx.label); } });
+  check(sim, res, ctx, s) { ctx.expect(/ajudante|proxy/i.test(ctx.label), 'mensagem de erro não orienta a ligar o ajudante local: ' + ctx.label); } });
 add({ name: 'link-sem-cors-com-proxy', group: 'Entradas', title: 'Link sem CORS com proxy configurado', settings: b => ({ proxy: b.base + '/proxy?url=' }),
   async run(s, b) { await s.url(b.base + '/nocors/images.html'); },
   check(sim, res, ctx) { ctx.expect(imagePaints(sim) >= 5, 'poucas imagens via proxy: ' + imagePaints(sim)); } });
@@ -156,6 +180,16 @@ add({ name: 'tema-claro-escuro', group: 'Entradas', title: 'Tema claro + escuro 
 
 // ── 2. Edge cases de conteúdo ──────────────────────────────────────────────
 const pageCase = (name, title, file, check, extra) => add(Object.assign({ name, group: 'Conteúdo', title, async run(s, b) { await s.url(b.base + '/cors/' + file); }, check }, extra || {}));
+pageCase('grid-nativo', 'CSS grid de 3 colunas com item ocupando 2 colunas vira grid nativo', 'grid.html', (sim, res, ctx) => {
+  const g = all(sim).find(n => n._p.layoutMode === 'GRID');
+  ctx.expect(!!g, 'nenhum frame com layoutMode GRID');
+  if (!g) return;
+  ctx.expect(g._p.gridColumnCount === 3 && g._p.gridRowCount === 2, 'trilhas: ' + g._p.gridColumnCount + 'x' + g._p.gridRowCount);
+  ctx.expect((g._p.gridColumnSizes || []).every(t => t.type === 'FLEX'), 'colunas 1fr deveriam ser FLEX: ' + JSON.stringify(g._p.gridColumnSizes));
+  ctx.expect(g._p.gridColumnGap === 24 && g._p.gridRowGap === 16, 'gaps: ' + g._p.gridColumnGap + '/' + g._p.gridRowGap);
+  const pos = g._children.map(c => c._grid ? [c._grid.r, c._grid.c, c._grid.rs, c._grid.cs].join(',') : '-').join(' ');
+  ctx.expect(pos === '0,0,1,1 0,1,1,2 1,0,1,1 1,1,1,1 1,2,1,1', 'posições: ' + pos);
+}, { settings: () => ({ pixelPerfect: false }) });
 pageCase('imagens-formatos', 'Imagens: png/jpg/webp/svg/gif/bmp/4096+/mime errado/sem CORS/404/data:/picture/srcset/background', 'images.html', (sim, res, ctx) => {
   const ph = placeholders(sim).map(n => n._p.name);
   ctx.expect(imagePaints(sim) >= 11, 'imagens importadas: ' + imagePaints(sim));
@@ -172,6 +206,17 @@ pageCase('gradientes', 'Gradientes fora de 0–100%, duas posições, px, conic,
     ctx.info(id + ': ' + (f ? (f._p.fills || []).map(p => p.type).join('+') : 'frame não achado'));
   }
   ctx.expect(all(sim).filter(n => (n._p.fills || []).some(p => /^GRADIENT/.test(p.type))).length >= 6, 'gradientes perdidos: ' + all(sim).filter(n => (n._p.fills || []).some(p => /^GRADIENT/.test(p.type))).length);
+});
+pageCase('midia', 'Mídia: <img> .svg/data:svg viram vetor, ícone de fonte vira imagem, object/background-position, conic, clip-path circle', 'media.html', (sim, res, ctx) => {
+  const nodes = all(sim);
+  ctx.expect(nodes.filter(n => n.type === 'VECTOR').length >= 3, '<img src=*.svg>/data:svg não viraram vetor');
+  const fontTexts = nodes.filter(n => n.type === 'TEXT' && n._runs.some(r => /Awesome|Material/.test(r.fontName.family) || /home/.test(n._chars)));
+  ctx.expect(!fontTexts.length, 'ícone de fonte virou texto: ' + fontTexts.map(n => n._chars).join(','));
+  const crops = nodes.filter(n => (n._p.fills || []).some(p => p.type === 'IMAGE' && p.scaleMode === 'CROP' && p.imageTransform));
+  ctx.expect(crops.length >= 2, 'object-position/background-position não viraram CROP: ' + crops.length);
+  ctx.expect(nodes.some(n => (n._p.fills || []).some(p => p.type === 'GRADIENT_ANGULAR')), 'conic-gradient não virou GRADIENT_ANGULAR');
+  const av = nodes.find(n => n.type === 'RECTANGLE' && n._p.width === 80 && n._p.height === 80);
+  ctx.expect(av && (av._p.topLeftRadius >= 40 || av._p.cornerRadius >= 40), 'clip-path:circle() não virou raio: ' + (av && JSON.stringify([av._p.cornerRadius, av._p.topLeftRadius])));
 });
 pageCase('texto-idiomas', 'Unicode, RTL, CJK, tailandês, hindi, emoji, fontes ausentes, line-clamp, tamanhos 0/0.4px, links js:/relativo', 'text.html', (sim, res, ctx) => {
   ctx.expect(hasText(sim, /مرحبا/), 'árabe ausente'); ctx.expect(hasText(sim, /日本語/), 'japonês ausente'); ctx.expect(hasText(sim, /👩🏽‍💻/), 'emoji ausente');
@@ -219,12 +264,152 @@ pageCase('fontes-web', '@font-face com/sem CORS, pilhas do sistema, pesos ausent
 pageCase('hover', 'Estados :hover viram component set + protótipo', 'hover.html', (sim, res, ctx) => {
   ctx.expect(all(sim).some(n => n.type === 'COMPONENT_SET'), 'nenhum component set de hover');
 });
+pageCase('componentes-variantes', 'Cards repetidos viram componente; botões com modificador viram variantes', 'components.html', (sim, res, ctx) => {
+  const comps = all(sim).filter(n => n.type === 'COMPONENT'), insts = all(sim).filter(n => n.type === 'INSTANCE');
+  ctx.expect(comps.length > 0, 'nenhum componente criado');
+  ctx.expect(insts.length >= 4, 'poucas instâncias: ' + insts.length);
+  const set = all(sim).find(n => n.type === 'COMPONENT_SET');
+  ctx.expect(set && set._children.length >= 2, 'nenhum component set de variantes (btn--primary/btn--ghost)');
+  ctx.expect(set && set._children.some(c => /Variant=Primary/.test(c._p.name)) && set._children.some(c => /Variant=Ghost/.test(c._p.name)), 'variantes sem nome Variant=Primary/Ghost: ' + (set ? set._children.map(c => c._p.name).join(', ') : '-'));
+  ctx.expect(all(sim).some(n => n._p.propDefs && Object.keys(n._p.propDefs).length), 'nenhuma propriedade de texto no componente');
+  ctx.expect(hasText(sim, /Plano Equipe/) && hasText(sim, /Saiba mais/), 'texto das instâncias perdido');
+});
+pageCase('formularios', 'select, checkbox/radio, range/date/color/file, ::placeholder, :focus/:disabled', 'forms.html', (sim, res, ctx) => {
+  const nodes = all(sim);
+  ctx.expect(hasText(sim, /Segunda opção/), 'opção selecionada do <select> ausente');
+  ctx.expect(nodes.some(n => n._p.name === 'chevron'), 'seta do <select> ausente');
+  ctx.expect(nodes.some(n => n._p.name === 'swatch'), 'amostra do input color ausente');
+  ctx.expect(hasText(sim, /Nenhum arquivo escolhido/), 'texto do input file ausente');
+  ctx.expect(hasText(sim, /2026-01-02/), 'valor do input date ausente');
+  const ph = nodes.find(n => n.type === 'TEXT' && /Seu e-mail/.test(n._chars));
+  const c = ph && ph._runs[0].fills && ph._runs[0].fills[0] && ph._runs[0].fills[0].color;
+  ctx.expect(c && c.g > 0.4 && c.r < 0.1, '::placeholder sem a cor do CSS: ' + JSON.stringify(c));
+  const vs = nodes.filter(n => n.type === 'COMPONENT' && /^State=/.test(n._p.name)).map(n => n._p.name);
+  ctx.expect(vs.includes('State=Focus'), 'variante Focus ausente: ' + vs.join(', '));
+  ctx.expect(vs.includes('State=Disabled'), 'variante Disabled ausente: ' + vs.join(', '));
+});
 pageCase('aninhamento-400', 'Aninhamento de 400 níveis', 'deep.html', (sim, res, ctx) => { ctx.expect(hasText(sim, /fundo/), 'texto do fundo perdido'); });
 pageCase('pagina-vazia', 'Página vazia', 'empty.html', (sim, res, ctx) => { ctx.note('resultado: ' + res.count + ' frame(s)'); }, { allowEmpty: true });
 pageCase('ancoras-links', 'Âncoras (#id) e links entre páginas viram protótipo', 'anchors.html', (sim, res, ctx) => {
   const reacts = all(sim).filter(n => (n._p.reactions || []).length);
   ctx.expect(reacts.length >= 1, 'nenhuma interação de protótipo criada');
 });
+
+// ── 3. Geometria do auto layout ────────────────────────────────────────────
+// Recalcula o auto layout como o Figma faria (padding, itemSpacing, alinhamentos,
+// FIXED/HUG/FILL, wrap) e devolve a caixa absoluta de cada nó. Texto mantém o
+// tamanho do navegador (o simulador não mede fontes).
+function figmaLayout(sim) {
+  const box = new Map();
+  const P = n => n._p;
+  const isAL = n => n && n._children && P(n).layoutMode && P(n).layoutMode !== 'NONE';
+  const flow = n => (n._children || []).filter(c => P(c).layoutPositioning !== 'ABSOLUTE' && P(c).visible !== false);
+  function sizing(c, axis, parent) { // axis 'H'|'V'
+    const v = P(c)['layoutSizing' + (axis === 'H' ? 'Horizontal' : 'Vertical')];
+    if (v) return v;
+    if (isAL(parent)) {
+      const prim = (P(parent).layoutMode === 'HORIZONTAL') === (axis === 'H');
+      if (prim && P(c).layoutGrow > 0) return 'FILL';
+      if (!prim && P(c).layoutAlign === 'STRETCH') return 'FILL';
+    }
+    if (isAL(c)) { const prim = (P(c).layoutMode === 'HORIZONTAL') === (axis === 'H'); return (prim ? P(c).primaryAxisSizingMode : P(c).counterAxisSizingMode) === 'AUTO' ? 'HUG' : 'FIXED'; }
+    return 'FIXED';
+  }
+  // natural (HUG) size of an AL frame given a fixed size on the other axis when known
+  function hug(n, axis) {
+    const row = P(n).layoutMode === 'HORIZONTAL', prim = row === (axis === 'H');
+    const kids = flow(n).map(c => sizeOf(c, axis, n, null));
+    const pad = axis === 'H' ? P(n).paddingLeft + P(n).paddingRight : P(n).paddingTop + P(n).paddingBottom;
+    if (!kids.length) return pad;
+    if (prim && P(n).layoutWrap !== 'WRAP') return pad + kids.reduce((a, b) => a + b, 0) + (P(n).itemSpacing || 0) * (kids.length - 1);
+    return pad + Math.max.apply(null, kids);
+  }
+  function sizeOf(c, axis, parent, avail) {
+    const s = sizing(c, axis, parent);
+    if (s === 'FILL' && avail != null) return avail;
+    if (s === 'HUG' && isAL(c)) return hug(c, axis);
+    return axis === 'H' ? P(c).width : P(c).height;
+  }
+  function place(n, x, y, w, h) {
+    box.set(n, { x, y, w, h });
+    const kids = n._children || [];
+    if (!isAL(n)) { kids.forEach(c => place(c, x + P(c).x, y + P(c).y, sizeOf(c, 'H', n), sizeOf(c, 'V', n))); return; }
+    const row = P(n).layoutMode === 'HORIZONTAL';
+    const pl = P(n).paddingLeft || 0, pt = P(n).paddingTop || 0, pr = P(n).paddingRight || 0, pb = P(n).paddingBottom || 0;
+    const innerW = w - pl - pr, innerH = h - pt - pb;
+    const mainAvail = row ? innerW : innerH, crossAvail = row ? innerH : innerW;
+    const gap = P(n).itemSpacing || 0;
+    const fl = flow(n);
+    // lines (wrap)
+    const mainSize = c => sizeOf(c, row ? 'H' : 'V', n, null);
+    const lines = [[]]; let used = 0;
+    for (const c of fl) {
+      const m = mainSize(c);
+      const cur = lines[lines.length - 1];
+      if (P(n).layoutWrap === 'WRAP' && cur.length && used + gap + m > mainAvail + 0.5) { lines.push([c]); used = m; } else { used += (cur.length ? gap : 0) + m; cur.push(c); }
+    }
+    let crossPos = row ? pt : pl;
+    for (const line of lines) {
+      const fixedSum = line.filter(c => sizing(c, row ? 'H' : 'V', n) !== 'FILL').reduce((a, c) => a + mainSize(c), 0);
+      const nFill = line.filter(c => sizing(c, row ? 'H' : 'V', n) === 'FILL').length;
+      const free = mainAvail - fixedSum - gap * Math.max(0, line.length - 1);
+      const mains = line.map(c => sizing(c, row ? 'H' : 'V', n) === 'FILL' ? Math.max(0, free / nFill) : mainSize(c));
+      const crossOf = c => sizeOf(c, row ? 'V' : 'H', n, lines.length > 1 ? null : crossAvail);
+      const lineCross = lines.length > 1 ? Math.max.apply(null, line.map(crossOf)) : crossAvail;
+      const total = mains.reduce((a, b) => a + b, 0) + gap * Math.max(0, line.length - 1);
+      const pa = P(n).primaryAxisAlignItems || 'MIN';
+      let pos = (row ? pl : pt) + (nFill ? 0 : pa === 'CENTER' ? (mainAvail - total) / 2 : pa === 'MAX' ? mainAvail - total : 0);
+      const g = !nFill && pa === 'SPACE_BETWEEN' && line.length > 1 ? (mainAvail - total + gap * (line.length - 1)) / (line.length - 1) : gap;
+      line.forEach((c, i) => {
+        const cr = crossOf(c);
+        const ca = P(n).counterAxisAlignItems || 'MIN';
+        const off = sizing(c, row ? 'V' : 'H', n) === 'FILL' ? 0 : ca === 'CENTER' ? (lineCross - cr) / 2 : ca === 'MAX' ? lineCross - cr : 0;
+        const cx = row ? pos : crossPos + off, cy = row ? crossPos + off : pos;
+        place(c, x + cx, y + cy, row ? mains[i] : cr, row ? cr : mains[i]);
+        pos += mains[i] + g;
+      });
+      crossPos += lineCross + (P(n).counterAxisSpacing || 0);
+    }
+    kids.filter(c => P(c).layoutPositioning === 'ABSOLUTE').forEach(c => place(c, x + P(c).x, y + P(c).y, P(c).width, P(c).height));
+  }
+  for (const top of sim.page._children) place(top, P(top).x, P(top).y, P(top).width, P(top).height);
+  return box;
+}
+// Maior desvio (px) entre a caixa recalculada e o retângulo do navegador, por id.
+function geometryDeviation(sim, rects) {
+  const box = figmaLayout(sim);
+  const roots = sim.page._children.filter(n => n.type !== 'SECTION');
+  const root = roots[0], rb = box.get(root);
+  const out = [];
+  for (const [id, r] of Object.entries(rects)) {
+    const n = all({ page: root }).find(m => m._plugin && m._plugin['easyhtml-selector'] === '#' + id) || null;
+    if (!n) { out.push({ id, d: Infinity, why: 'nó não achado' }); continue; }
+    const g = box.get(n);
+    const d = Math.max(Math.abs(g.x - rb.x - r.x), Math.abs(g.y - rb.y - r.y), Math.abs(g.w - r.w), Math.abs(g.h - r.h));
+    out.push({ id, d: Math.round(d * 10) / 10, got: [g.x - rb.x, g.y - rb.y, g.w, g.h].map(Math.round).join(','), want: [r.x, r.y, r.w, r.h].map(Math.round).join(',') });
+  }
+  return out;
+}
+async function browserRects(page, url) {
+  const p = await page.context().browser().newPage({ viewport: { width: 1440, height: 1024 } });
+  await p.goto(url);
+  const r = await p.evaluate(() => { const o = {}; document.querySelectorAll('[id]').forEach(e => { const b = e.getBoundingClientRect(); o[e.id] = { x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height }; }); return o; });
+  await p.close();
+  return r;
+}
+add({ name: 'geometria-auto-layout', group: 'Layout', title: 'Auto layout: margens, flex-basis/shrink, aspect-ratio, inline-block, tabela (desvio < 2px)',
+  settings: () => ({ pixelPerfect: false }),
+  async run(s, b) { s.sim._rects = await browserRects(s.page, b.base + '/cors/autolayout.html'); await s.url(b.base + '/cors/autolayout.html'); },
+  check(sim, res, ctx) {
+    const dev = geometryDeviation(sim, sim._rects);
+    const bad = dev.filter(d => !(d.d < 2));
+    ctx.info('desvio máximo: ' + Math.max.apply(null, dev.map(d => d.d)) + 'px em ' + dev.length + ' nós');
+    bad.forEach(d => ctx.expect(false, '#' + d.id + ' desvia ' + d.d + 'px ' + (d.why || '(figma ' + d.got + ' vs navegador ' + d.want + ')')));
+    const ar = all(sim).find(n => n._plugin && n._plugin['easyhtml-selector'] === '#ar');
+    ctx.expect(ar && ar._p.targetAspectRatio, 'aspect-ratio não travou a proporção');
+    const inl = all(sim).find(n => n._plugin && n._plugin['easyhtml-selector'] === '#inl');
+    ctx.expect(inl && inl._p.layoutMode === 'HORIZONTAL', 'linha com inline-block e texto não virou auto layout horizontal');
+  } });
 
 // ── runner ─────────────────────────────────────────────────────────────────
 const EXPECTED_REJECTIONS = [

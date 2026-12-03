@@ -16,6 +16,8 @@
  *        POST /jobs/:id/result    → { ok, count, frames, summary, error }
  *        POST /jobs               → enqueue (used by a second MCP process, "relay")
  *        GET  /jobs/:id           → job status (relay)
+ *        GET  /render?url=&width= → page rendered by a local headless Chrome,
+ *                                   self-contained HTML (lib/render.js)
  *
  * When the port is taken by another easyHTML MCP process (e.g. Claude Code and
  * Cursor both started one), this process relays its jobs to that one. When it
@@ -29,6 +31,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { inlineLocalAssets } = require('./lib/inline');
+const { renderPage } = require('./lib/render');
 
 const NAME = 'easyhtml-mcp';
 const VERSION = '1.0.0';
@@ -233,6 +236,21 @@ async function handleHttp(req, res) {
     const job = nextJob(client);
     if (!job) return send(res, 204, null, origin);
     return send(res, 200, Object.assign({ id: job.id, kind: job.kind }, job.payload), origin);
+  }
+
+  // The plugin's "Importar por link": open the page in a local headless Chrome.
+  if (req.method === 'GET' && p === '/render') {
+    if (!req.headers[CLIENT_HEADER]) return send(res, 400, { error: 'missing X-EasyHTML-Client header' }, origin);
+    const target = url.searchParams.get('url') || '';
+    if (!/^https?:\/\//i.test(target)) return send(res, 400, { error: 'url must be http(s)' }, origin);
+    log(`render ${target}`);
+    try {
+      const out = await renderPage(target, { width: url.searchParams.get('width') });
+      return send(res, 200, out, origin);
+    } catch (e) {
+      log(`render failed: ${e.message}`);
+      return send(res, e.status && e.status >= 400 ? e.status : 502, { error: e.message }, origin);
+    }
   }
 
   let m;

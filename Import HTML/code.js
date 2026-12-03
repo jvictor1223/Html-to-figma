@@ -24,7 +24,7 @@
 // ============================================================================
 'use strict';
 
-figma.showUI(__html__, { width: 520, height: 640, title: 'easyHTML - by JoCalix' });
+figma.showUI(__html__, { width: 520, height: 640, title: 'easyHTML - by JoCalix', themeColors: true });
 
 // Quick actions: "easyHTML" + a URL typed in the parameter field imports it
 // straight away (html.to.design offers the same from Figma's quick actions).
@@ -659,6 +659,14 @@ function applyStrokes(node, border, outline) {
       node.strokeAlign = 'INSIDE';
     } catch (e) { return; }
 
+    // border-style dashed/dotted → dash pattern (Figma has one per node).
+    var dw = Math.max(t, r, b, l);
+    if (firstSide.style === 'dashed') {
+      try { node.dashPattern = [3 * dw, 2 * dw]; } catch (e) {}
+    } else if (firstSide.style === 'dotted') {
+      try { node.dashPattern = [dw, dw]; node.strokeCap = 'ROUND'; } catch (e) {}
+    }
+
     var isUniform = t > 0 && t === r && r === b && b === l;
     if (isUniform) {
       try { node.strokeWeight = t; } catch (e) {}
@@ -801,8 +809,8 @@ function angleToGradientTransform(angleDeg) {
 
 /**
  * IR gradient → Figma GradientPaint.
- * Supports 'linear' (GRADIENT_LINEAR) and 'radial' (GRADIENT_RADIAL).
- * Conic gradients fall back to linear (Figma has no native conic).
+ * Supports 'linear' (GRADIENT_LINEAR), 'radial' (GRADIENT_RADIAL) and
+ * 'conic' (GRADIENT_ANGULAR).
  * @param {object} gradient - { kind, angle, stops }
  * @returns {object|null}
  */
@@ -856,7 +864,21 @@ function gradientToFill(gradient) {
     };
   }
 
-  // Linear (default + conic fallback).
+  if (gradient.kind === 'conic') {
+    // Node space → gradient space: move the CSS centre to (0.5, 0.5) and turn
+    // so CSS 0deg (12 o'clock, clockwise) lands on Figma's start (3 o'clock).
+    // shortcut: angles are in node units, so a non-square box skews them slightly.
+    var a = (90 - safeNumber(gradient.from, 0)) * Math.PI / 180;
+    var co = Math.cos(a), si = Math.sin(a);
+    var ccx = safeNumber(gradient.cx, 0.5), ccy = safeNumber(gradient.cy, 0.5);
+    return {
+      type: 'GRADIENT_ANGULAR',
+      gradientTransform: [[co, -si, 0.5 - (co * ccx - si * ccy)], [si, co, 0.5 - (si * ccx + co * ccy)]],
+      gradientStops:     stops,
+    };
+  }
+
+  // Linear (default).
   return {
     type: 'GRADIENT_LINEAR',
     gradientTransform: angleToGradientTransform(safeNumber(gradient.angle, 180)),
@@ -1159,11 +1181,9 @@ function applyTextChildSizing(childNode, childIR, fl, isRow, parentNode, crossSh
   // width (common in flex-column containers whose width = max child content width).
   if (childIR.autoWidth || childNode.textAutoResize === 'WIDTH_AND_HEIGHT') {
     try { childNode.layoutGrow = 0; } catch (e) {}
-    if (crossShouldFill) {
-      try { childNode.layoutAlign = 'STRETCH'; } catch (e) {}
-    } else {
-      try { childNode.layoutAlign = 'INHERIT'; } catch (e) {}
-    }
+    // Never STRETCH: it fixes the width to the browser-measured parent and the
+    // substitute font (often wider) then wraps mid-word ("Produt/os").
+    try { childNode.layoutAlign = 'INHERIT'; } catch (e) {}
     return;
   }
 
@@ -1307,6 +1327,11 @@ async function buildRichText(ir) {
     }
   }
 
+  // Simple <ul>/<ol> → native Figma list (one paragraph per item).
+  if (ir.listType) {
+    try { t.setRangeListOptions(0, len, { type: ir.listType }); } catch (err) {}
+  }
+
   // Non-Latin scripts (CJK, Arabic, Hebrew, Thai, Indic) → Noto per script.
   await applyScriptFallbacks(t);
 
@@ -1325,7 +1350,7 @@ async function buildRichText(ir) {
   // 1.3× caused false negatives when line-height > 1.3× fontSize (e.g.
   // line-height:1.8 body text) — a single-line element measured taller than
   // the threshold and was incorrectly treated as multi-line.
-  var isSingleLine  = !ir.autoWidth && !hasNewlines && (ir.height <= lineHeightPx * 1.1);
+  var isSingleLine  = !ir.autoWidth && !hasNewlines && (ir.singleLine || ir.height <= lineHeightPx * 1.1);
 
   if (ir.autoWidth || isSingleLine) {
     // Let Figma compute natural width from the loaded font.
@@ -1357,6 +1382,11 @@ async function buildRichText(ir) {
   }
 
   applyBlendMode(t, ir.mixBlendMode);
+
+  // text-shadow → DROP_SHADOW (CSS text-shadow has no spread).
+  if (ir.textShadows && ir.textShadows.length) {
+    applyEffects(t, { shadows: ir.textShadows.map(function (sh) { return Object.assign({}, sh, { spread: 0 }); }) });
+  }
 
   return t;
 }
@@ -1435,7 +1465,9 @@ async function buildFrame(ir) {
   // Geometry — BEFORE children so Figma knows the container bounds.
   safeResize(f, ir.width, ir.height);
 
-  if (layout.layout === 'flex') {
+  if (layout.layout === 'flex' && layout.grid && setupGridFrame(f, ir, layout, pad)) {
+    await buildGridChildren(f, ir, layout);
+  } else if (layout.layout === 'flex') {
     await buildFlexFrame(f, ir, layout, pad);
   } else {
     await buildBlockFrame(f, ir);
@@ -1518,6 +1550,109 @@ async function buildFlexFrame(f, ir, layout, pad) {
       console.warn('[easyHTML] Failed to apply sizing/position for flex child ' + i + ' in "' + (ir.name || '?') + '":', e);
     }
   }
+}
+
+/**
+ * CSS grid → native Figma grid auto layout. Returns false (frame reset to
+ * NONE) when the API is missing or any write fails, so the caller falls back
+ * to the flex+wrap approximation.
+ * @private
+ */
+function setupGridFrame(f, ir, layout, pad) {
+  var g = layout.grid;
+  if (!('gridRowCount' in f) || !('gridColumnSizes' in f)) return false;
+  if (!g.cols.length || !g.rows.length) return false;
+  try {
+    f.layoutMode = 'GRID';
+    setSizingH(f, 'FIXED');
+    setSizingV(f, 'FIXED');
+    f.paddingTop    = Math.max(0, Math.round(safeNumber(pad[0], 0)));
+    f.paddingRight  = Math.max(0, Math.round(safeNumber(pad[1], 0)));
+    f.paddingBottom = Math.max(0, Math.round(safeNumber(pad[2], 0)));
+    f.paddingLeft   = Math.max(0, Math.round(safeNumber(pad[3], 0)));
+    f.gridRowCount    = g.rows.length;
+    f.gridColumnCount = g.cols.length;
+    f.gridRowGap    = Math.max(0, safeNumber(g.rowGap, 0));
+    f.gridColumnGap = Math.max(0, safeNumber(g.colGap, 0));
+    // Equal columns that fill the content width are 1fr each; anything else
+    // keeps its resolved px. Rows stay FIXED (exact browser geometry).
+    var contentW = safeNumber(ir.width, 0) - safeNumber(pad[1], 0) - safeNumber(pad[3], 0);
+    var used = g.cols.reduce(function (a, c) { return a + c; }, 0) + g.colGap * (g.cols.length - 1);
+    var equal = g.cols.every(function (c) { return Math.abs(c - g.cols[0]) < 0.5; });
+    var flex = equal && Math.abs(used - contentW) < 1.5;
+    f.gridColumnSizes = g.cols.map(function (c) {
+      return flex ? { type: 'FLEX', value: 1 } : { type: 'FIXED', value: Math.max(0, c) };
+    });
+    f.gridRowSizes = g.rows.map(function (r) { return { type: 'FIXED', value: Math.max(0, r) }; });
+    return true;
+  } catch (e) {
+    console.warn('[easyHTML] Native grid failed for "' + (ir.name || '?') + '", using flex fallback:', e);
+    try { f.layoutMode = 'NONE'; } catch (e2) {}
+    return false;
+  }
+}
+
+/**
+ * Places grid children at their CSS cell with spans. Children without a
+ * usable position (or whose placement throws) are appended and auto-placed.
+ * @private
+ */
+async function buildGridChildren(f, ir, layout) {
+  var g = layout.grid;
+  var children = ir.children || [];
+  for (var i = 0; i < children.length; i++) {
+    var childIR = children[i];
+    var childNode = null;
+    try { childNode = await buildFigmaNode(childIR); } catch (e) {
+      console.warn('[easyHTML] Failed to buildFigmaNode for grid child ' + i + ' in "' + (ir.name || '?') + '":', e);
+      continue;
+    }
+    if (!childNode) continue;
+    var fl = childIR._flex || {};
+    var gp = fl._gridPos;
+    var isAbsolute = fl.position === 'absolute' || fl.position === 'fixed';
+    var placed = false;
+    if (gp && !isAbsolute) {
+      try {
+        f.appendChildAt(childNode, gp.row, gp.col);
+        if (gp.rowSpan > 1) childNode.gridRowSpan = gp.rowSpan;
+        if (gp.colSpan > 1) childNode.gridColumnSpan = gp.colSpan;
+        placed = true;
+      } catch (e) {
+        console.warn('[easyHTML] Grid placement failed for child ' + i + ' in "' + (ir.name || '?') + '":', e);
+      }
+    }
+    try {
+      if (!childNode.parent || childNode.parent.id !== f.id) f.appendChild(childNode);
+    } catch (e) {
+      console.warn('[easyHTML] Failed to appendChild for grid child ' + i + ' in "' + (ir.name || '?') + '":', e);
+      continue;
+    }
+    try {
+      if (isAbsolute || !placed) {
+        try { childNode.layoutPositioning = 'ABSOLUTE'; } catch (e) {}
+        childNode.x = Math.round(safeNumber(childIR.x - ir.x, 0));
+        childNode.y = Math.round(safeNumber(childIR.y - ir.y, 0));
+      } else {
+        // Stretched items (rect ≈ cell area) FILL the cell so they follow
+        // the tracks; others keep their measured size.
+        var cellW = sumSpan(g.cols, g.colGap, gp.col, gp.colSpan);
+        var cellH = sumSpan(g.rows, g.rowGap, gp.row, gp.rowSpan);
+        var textual = childIR.type === 'text' || childIR.type === 'rich_text';
+        setSizingH(childNode, !textual && Math.abs(safeNumber(childIR.width, 0) - cellW) < 1.5 ? 'FILL' : 'FIXED');
+        setSizingV(childNode, !textual && Math.abs(safeNumber(childIR.height, 0) - cellH) < 1.5 ? 'FILL' : 'FIXED');
+      }
+      registerStickNode(childNode, childIR);
+    } catch (e) {
+      console.warn('[easyHTML] Failed to size grid child ' + i + ' in "' + (ir.name || '?') + '":', e);
+    }
+  }
+}
+
+function sumSpan(tracks, gap, start, span) {
+  var s = 0;
+  for (var k = start; k < start + span && k < tracks.length; k++) s += tracks[k];
+  return s + gap * Math.max(0, span - 1);
 }
 
 /**
@@ -1720,10 +1855,11 @@ function hasExtraMainSize(childIR, parentIsRow) {
   });
   if (parentIsRow) {
     var naturalW = computeNaturalWidth(childIR, layout, inFlow);
-    return (childIR.width || 0) > naturalW + 2;
+    // Larger: CSS-enforced size. Clearly smaller: shrunk by flex-shrink (HUG would re-grow it).
+    return (childIR.width || 0) > naturalW + 2 || naturalW - (childIR.width || 0) > Math.max(2, naturalW * 0.08);
   }
   var naturalH = computeNaturalHeight(childIR, layout, inFlow);
-  return (childIR.height || 0) > naturalH + 2;
+  return (childIR.height || 0) > naturalH + 2 || naturalH - (childIR.height || 0) > Math.max(2, naturalH * 0.08);
 }
 
 /**
@@ -1775,6 +1911,7 @@ async function buildSvg(ir) {
   try {
     node = figma.createNodeFromSvg(ir.outerHTML);
   } catch (e) {
+    if (ir.src) return buildImg(ir); // <img src=*.svg> the parser refused: keep it as an image
     var r   = figma.createRectangle();
     r.name  = (ir.name || 'svg') + ' [SVG parse error]';
     r.fills = [{ type: 'SOLID', color: { r: 0.88, g: 0.88, b: 0.9 }, opacity: 1 }];
@@ -1860,20 +1997,60 @@ async function buildFigmaNode(ir) {
       if (ir.selector) built.setPluginData('easyhtml-selector', ir.selector);
     } catch (e) {}
   }
+  // CSS aspect-ratio → proportion locked in Figma.
+  if (built && ir.aspectRatio) { try { built.lockAspectRatio(); } catch (e) {} }
   return built;
 }
 
 async function buildFigmaNodeInner(ir) {
-  if (ir.hover && !ir._hoverQueued) return await buildAndQueueHover(ir);
+  if ((ir.hover || ir.states) && !ir._hoverQueued) return await buildAndQueueHover(ir);
   if (ir.type === 'rich_text') return await buildRichText(ir);
   if (ir.type === 'text')      return await buildText(ir);
-  if (ir.type === 'rect')      return buildRect(ir);
   if (ir.type === 'svg')       return await buildSvg(ir);
-  if (ir.type === 'img')       return buildImg(ir);
   if (ir.type === 'pseudo')    return await buildPseudo(ir);
+  if (ir.type === 'rect' || ir.type === 'img') {
+    var leaf = ir.type === 'rect' ? buildRect(ir) : buildImg(ir);
+    await applyImagePosition(leaf, ir.type === 'img' ? ir.objectPosition : (ir.styles || {}).bgPosition, ir.width, ir.height);
+    return leaf;
+  }
   var frame = await buildFrame(ir);
+  await applyImagePosition(frame, (ir.styles || {}).bgPosition, ir.width, ir.height);
   registerForComponents(ir, frame);
   return frame;
+}
+
+/**
+ * object-position / background-position with cover: turns each FILL image
+ * paint into CROP with the offset the browser used (FILL always centres).
+ * @param {SceneNode} node
+ * @param {{x:number,xPx:boolean,y:number,yPx:boolean}|null} pos
+ */
+async function applyImagePosition(node, pos, w, h) {
+  if (!pos || !node || !(w > 0) || !(h > 0)) return;
+  try {
+    var fills = (node.fills || []).slice();
+    var changed = false;
+    for (var i = 0; i < fills.length; i++) {
+      var p = fills[i];
+      if (p.type !== 'IMAGE' || p.scaleMode !== 'FILL' || !p.imageHash) continue;
+      var im = figma.getImageByHash(p.imageHash);
+      var size = im ? await im.getSizeAsync() : null;
+      if (!size || !size.width || !size.height) continue;
+      var sc = Math.max(w / size.width, h / size.height);
+      var rw = size.width * sc, rh = size.height * sc;
+      var ox = pos.xPx ? pos.x : (w - rw) * pos.x;
+      var oy = pos.yPx ? pos.y : (h - rh) * pos.y;
+      ox = Math.min(0, Math.max(w - rw, ox)); // keep the crop inside the image
+      oy = Math.min(0, Math.max(h - rh, oy));
+      var np = { type: 'IMAGE', imageHash: p.imageHash, scaleMode: 'CROP', imageTransform: [[w / rw, 0, -ox / rw], [0, h / rh, -oy / rh]] };
+      if (p.opacity !== undefined) np.opacity = p.opacity;
+      if (p.visible !== undefined) np.visible = p.visible;
+      if (p.blendMode !== undefined) np.blendMode = p.blendMode;
+      fills[i] = np;
+      changed = true;
+    }
+    if (changed) node.fills = fills;
+  } catch (e) {}
 }
 
 
@@ -1891,7 +2068,9 @@ async function buildFigmaNodeInner(ir) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /** IR signature → list of built SceneNodes (filled during buildFigmaNode). */
-var _sigNodes = {};
+var _sigNodes = {}; _variantOf = {};
+/** node id → { key, mod } from irVariantKey / the modifier classes. */
+var _variantOf = {};
 
 function _hashStr(str) {
   var h = 5381;
@@ -1900,33 +2079,71 @@ function _hashStr(str) {
 }
 
 /**
- * Structural signature of an IR subtree. Text content and image sources are
- * deliberately left out (they become overrides); SVG markup is included so
- * two different icons never share a component.
+ * Stable part of the layer key "tag.class#id": ids, digits, generated hashes
+ * and BEM modifiers ("--primary") are per-copy noise, not structure.
  */
-function irSignature(ir) {
+function stableKey(ir) {
+  var k = String(ir.nodeKey || String(ir.name || '').split(' / ')[0]).replace(/#.*$/, '');
+  var dot = k.indexOf('.');
+  if (dot < 0) return k.replace(/\d+/g, '');
+  var tag = k.slice(0, dot), cls = k.slice(dot + 1);
+  if (/^(css|sc|jsx|emotion|e|tw|svelte|astro)-|^_?[a-zA-Z]{1,3}\d|^(?=[a-z0-9]*\d)[a-z0-9]{5,8}$/.test(cls)) return tag;
+  cls = cls.replace(/--.*$/, '').replace(/^(is|has)-.*$/, '').replace(/\d+/g, '').replace(/[-_]+$/, '');
+  return cls ? tag + '.' + cls : tag;
+}
+
+/** Width for the signature: FILL items match any width, others in 8px buckets. */
+function sigWidth(ir) {
+  var f = ir._flex;
+  if (f && (f.wSemantic === 'fill' || f.flexGrow > 0)) return 'F';
+  return String(Math.round(safeNumber(ir.width, 0) / 8));
+}
+
+/**
+ * Structural signature of an IR subtree. Text content, image sources,
+ * background colors and modifier classes are left out (they become
+ * overrides or variants, see irVariantKey); SVG markup is included so two
+ * different icons never share a component. `top` drops the root width:
+ * instances are resized to each copy anyway.
+ * shortcut: 8px buckets can split two widths across a bucket edge; upgrade to clustering if it shows up.
+ */
+function irSignature(ir, top) {
   if (!ir) return '';
+  if (top) return ir.type === 'frame' || ir.type === undefined ? irFrameSig(ir, '') : irSignature(ir);
   if (ir._sig) return ir._sig;
-  var w = Math.round(safeNumber(ir.width, 0));
   var sig;
   if (ir.type === 'rich_text' || ir.type === 'text') {
     var st = (ir.ranges && ir.ranges[0] && ir.ranges[0].styles) || {};
     sig = 't:' + (st.fontFamily || '') + ':' + (st.fontWeight || '') + ':' + Math.round(safeNumber(st.fontSize, 0));
   } else if (ir.type === 'svg') {
-    sig = 's:' + _hashStr(ir.outerHTML || '');
+    // Colors are a variant concern (an icon in a ghost vs primary button).
+    sig = 's:' + _hashStr(String(ir.outerHTML || '').replace(/(fill|stroke|color)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^;"'\s>]+)/gi, '$1'));
   } else if (ir.type === 'img') {
-    sig = 'i:' + w + 'x' + Math.round(safeNumber(ir.height, 0));
+    sig = 'i:' + sigWidth(ir) + 'x' + Math.round(safeNumber(ir.height, 0) / 8);
   } else if (ir.type === 'rect') {
-    sig = 'r:' + w;
+    sig = 'r:' + sigWidth(ir);
   } else {
-    var l = ir.layout || {};
-    var kids = (ir.children || []).map(irSignature).join(',');
-    var s = ir.styles || {};
-    var bg = s.background ? [s.background.r, s.background.g, s.background.b].map(function (v) { return Math.round(v * 255); }).join('.') : '-';
-    sig = 'f:' + (ir.nodeKey || ir.name || '') + ':' + (l.layout || '') + ':' + (l.direction || '') + ':' + w + ':' + bg + '[' + kids + ']';
+    sig = irFrameSig(ir, sigWidth(ir));
   }
   ir._sig = sig;
   return sig;
+}
+function irFrameSig(ir, w) {
+  var l = ir.layout || {};
+  var kids = (ir.children || []).map(function (c) { return irSignature(c); }).join(',');
+  return 'f:' + stableKey(ir) + ':' + (l.layout || '') + ':' + (l.direction || '') + ':' + w + '[' + kids + ']';
+}
+
+/** What tells variants apart: modifier classes and background colors, whole subtree. */
+function irVariantKey(ir) {
+  if (!ir) return '';
+  var s = ir.styles || {};
+  var bg = s.background ? colorKey(s.background) : '-';
+  if (ir.type === 'svg') bg = _hashStr(ir.outerHTML || '');
+  var st = ir.ranges && ir.ranges[0] && ir.ranges[0].styles;
+  if (st && st.color) bg = colorKey(st.color); // single-style text overrides carry characters only
+  var kids = (ir.children || []).map(irVariantKey).join(',');
+  return (ir.variant || '') + ':' + bg + (kids ? '[' + kids + ']' : '');
 }
 
 function irNodeCount(ir) {
@@ -1944,9 +2161,13 @@ function registerForComponents(ir, node) {
   if (!_session || !_session.options || !_session.options.components) return;
   if (!node || node.type !== 'FRAME' || ir.isRoot) return;
   if (ir.type !== 'frame' && ir.type !== undefined) return;
+  // Table rows/cells repeat by nature: as components they are noise, not design system.
+  var lay = ir.layout || {};
+  if (lay._isTable || lay._isTr || lay._isTd || (ir._flex && ir._flex._isTableCell)) return;
   // Only meaningful groups: at least one container + two leaves.
   if (irNodeCount(ir) < 3) return;
-  var sig = irSignature(ir);
+  var sig = irSignature(ir, true);
+  _variantOf[node.id] = { key: irVariantKey(ir), mod: ir.variant || '' };
   (_sigNodes[sig] = _sigNodes[sig] || []).push(node);
 }
 
@@ -1960,7 +2181,7 @@ function nodeDepth(node) {
 function isInsideInstanceOrComponent(node) {
   var p = node.parent;
   while (p && p.type !== 'PAGE') {
-    if (p.type === 'INSTANCE') return true;
+    if (p.type === 'INSTANCE' || p.type === 'COMPONENT') return true;
     p = p.parent;
   }
   return false;
@@ -2044,7 +2265,7 @@ async function replaceWithInstance(node, main) {
   }
   protoCarryOver(srcList, dstList); // SECTION 12: keep prototype link tags
   node.remove();
-  return true;
+  return inst;
 }
 
 /**
@@ -2062,6 +2283,7 @@ function nameComponent(main, copies, firstName) {
     while (_usedComponentNames[nm]) nm = base + ' ' + (n++);
     _usedComponentNames[nm] = true;
     main.name = nm;
+    _lastComponentName = nm;
   }
   try {
     var sel = main.getPluginData('easyhtml-selector');
@@ -2074,36 +2296,146 @@ function nameComponent(main, copies, firstName) {
   } catch (e) {}
 }
 var _usedComponentNames = {};
+var _lastComponentName = '';
+
+function _textsOf(node) {
+  return flattenTree(node).map(function (n) {
+    if (n.type !== 'TEXT') return null;
+    var single = true;
+    try { single = n.getStyledTextSegments(['fontName', 'fontSize', 'fills']).length <= 1; } catch (e) {}
+    return { chars: n.characters, single: single };
+  });
+}
+
+/** "btn--primary is-active" modifiers → "Primary Active" (variant value). */
+function variantLabel(mod) {
+  return String(mod || '').split(/\s+/).filter(Boolean).map(function (m) {
+    return m.replace(/^.*--|^(is|has)-/, '').replace(/[-_]+/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+  }).join(' ');
+}
+
+/**
+ * Texts that change between copies become TEXT component properties on
+ * `owner` (main or component set), bound in every main and set per instance.
+ * Only single-style texts: a property would flatten mixed styling.
+ */
+function addTextProperties(owner, mains, insts, texts) {
+  var ref = texts[0];
+  var n = 0;
+  for (var i = 1; i < ref.length; i++) {
+    if (!ref[i]) continue;
+    var vary = false, ok = true;
+    for (var c = 0; c < texts.length; c++) {
+      var t = texts[c][i];
+      if (!t || !t.single) { ok = false; break; }
+      if (t.chars !== ref[i].chars) vary = true;
+    }
+    if (!ok || !vary) continue;
+    var key;
+    try { key = owner.addComponentProperty(n ? 'Text ' + (n + 1) : 'Text', 'TEXT', ref[i].chars); }
+    catch (e) { console.warn('[easyHTML] addComponentProperty failed:', e); return; }
+    n++;
+    mains.forEach(function (m) {
+      var d = flattenTree(m)[i];
+      try { if (d && d.type === 'TEXT') d.componentPropertyReferences = { characters: key }; } catch (e) {}
+    });
+    insts.forEach(function (it) {
+      var props = {};
+      props[key] = it.texts[i] ? it.texts[i].chars : ref[i].chars;
+      try { it.inst.setProperties(props); } catch (e) {}
+    });
+  }
+}
+
+/** Puts the component set to the right of everything on the page. */
+function placeBeside(set) {
+  var maxX = 0;
+  figma.currentPage.children.forEach(function (c) { if (c !== set) maxX = Math.max(maxX, c.x + c.width); });
+  try { set.x = maxX + 200; set.y = 0; } catch (e) {}
+}
 
 async function componentizeRepeated() {
   _usedComponentNames = {};
   var groups = [];
   Object.keys(_sigNodes).forEach(function (sig) {
-    var nodes = _sigNodes[sig];
+    // Earlier passes (hover variants) may have replaced some of these nodes.
+    var nodes = _sigNodes[sig].filter(function (n) { return !n.removed; });
     if (nodes.length >= 2) groups.push(nodes);
   });
   // Outer containers first: once a card becomes an instance, its inner
   // repeated pieces are already covered and are skipped below.
   groups.sort(function (a, b) { return nodeDepth(a[0]) - nodeDepth(b[0]); });
 
-  var made = 0, instances = 0;
+  var made = 0, instances = 0, sets = 0;
   for (var g = 0; g < groups.length; g++) {
+    // Nodes in hover component sets stay out (isInsideComponentSet).
     var alive = groups[g].filter(function (n) {
       return !n.removed && n.type === 'FRAME' && !isInsideInstanceOrComponent(n) && !isInsideComponentSet(n);
     });
     if (alive.length < 2) continue;
-    var main;
+    var texts = alive.map(_textsOf);
     var instName = alive[0].name;
-    try { main = figma.createComponentFromNode(alive[0]); }
-    catch (e) { console.warn('[easyHTML] createComponentFromNode failed:', e); continue; }
-    made++;
-    nameComponent(main, alive, instName);
-    for (var k = 1; k < alive.length; k++) {
-      try { if (await replaceWithInstance(alive[k], main)) instances++; }
-      catch (e) { console.warn('[easyHTML] instance swap failed:', e); }
+    // Same structure, different modifiers/colors → one variant per style.
+    var subs = [], byKey = {};
+    alive.forEach(function (n, i) {
+      var v = _variantOf[n.id] || { key: '', mod: '' };
+      if (!byKey[v.key]) { byKey[v.key] = { mod: v.mod, items: [] }; subs.push(byKey[v.key]); }
+      byKey[v.key].items.push(i);
+    });
+    var mains = [], insts = [], mainTexts = [];
+    for (var si = 0; si < subs.length; si++) {
+      var first = alive[subs[si].items[0]];
+      var main;
+      try { main = figma.createComponentFromNode(first); }
+      catch (e) { console.warn('[easyHTML] createComponentFromNode failed:', e); continue; }
+      mains.push(main);
+      mainTexts.push(texts[subs[si].items[0]]);
+      subs[si].main = main;
+      if (subs.length > 1) {
+        // The main moves into the set: an instance takes its place on the page.
+        try {
+          var fi = main.createInstance();
+          main.parent.insertChild(main.parent.children.indexOf(main), fi);
+          copyLayoutChildProps(main, fi);
+          fi.name = main.name;
+          insts.push({ inst: fi, texts: texts[subs[si].items[0]] });
+          instances++;
+        } catch (e) { console.warn('[easyHTML] variant instance failed:', e); }
+      }
+      for (var k = 1; k < subs[si].items.length; k++) {
+        var idx = subs[si].items[k];
+        try {
+          var inst = await replaceWithInstance(alive[idx], main);
+          if (inst) { instances++; insts.push({ inst: inst, texts: texts[idx] }); }
+        } catch (e) { console.warn('[easyHTML] instance swap failed:', e); }
+      }
     }
+    if (!mains.length) continue;
+    made += mains.length;
+    _lastComponentName = '';
+    nameComponent(mains[0], alive, instName);
+    var owner = mains[0];
+    if (mains.length > 1) {
+      var used = {};
+      mains.forEach(function (m, i) {
+        var v = variantLabel(subs[i].mod) || (i === 0 ? 'Default' : 'Style ' + (i + 1));
+        while (used[v]) v += ' ' + (i + 1);
+        used[v] = true;
+        resetVariantChildProps(m);
+        m.name = 'Variant=' + v;
+      });
+      try {
+        var set = figma.combineAsVariants(mains, figma.currentPage);
+        set.name = _lastComponentName || instName;
+        styleComponentSet(set);
+        placeBeside(set);
+        owner = set;
+        sets++;
+      } catch (e) { console.warn('[easyHTML] combineAsVariants failed:', e); }
+    }
+    addTextProperties(owner, mains, insts, mainTexts.concat(insts.map(function (it) { return it.texts; })));
   }
-  return { components: made, instances: instances };
+  return { components: made, instances: instances, componentSets: sets };
 }
 
 // ── Tokens ────────────────────────────────────────────────────────────────
@@ -2396,6 +2728,59 @@ async function applyTokens(roots, cssTokens, extra) {
     }
   }
 
+  // ── 1a. Length tokens → FLOAT variables bound to padding, gap, radius, font size ──
+  // shortcut: matched by px value (first token with that value wins), not by the
+  // var() the property really used; upgrade if the UI starts recording var() sources.
+  var tokByPx = {};
+  (cssTokens || []).forEach(function (t) {
+    if (t && t.px > 0 && !tokByPx[Math.round(t.px * 100)]) tokByPx[Math.round(t.px * 100)] = t.name;
+  });
+  if (Object.keys(tokByPx).length) {
+    var floatVarByName = {};
+    var floatLocals = await figma.variables.getLocalVariablesAsync('FLOAT');
+    var floatVarFor = function (px) {
+      if (typeof px !== 'number' || px <= 0) return null;
+      var tn = tokByPx[Math.round(px * 100)];
+      if (!tn) return null;
+      var vname = cssTokenToVarName(tn);
+      if (floatVarByName[vname] !== undefined) return floatVarByName[vname];
+      floatVarByName[vname] = null;
+      try {
+        if (!targetColl) {
+          targetColl = collections.filter(function (c) { return c.name === 'HTML Import'; })[0]
+            || figma.variables.createVariableCollection('HTML Import');
+        }
+        var fv = floatLocals.filter(function (x) { return x.variableCollectionId === targetColl.id && x.name === vname; })[0]
+          || figma.variables.createVariable(vname, targetColl, 'FLOAT');
+        fv.setValueForMode(targetColl.defaultModeId, Math.round(px * 100) / 100);
+        floatVarByName[vname] = fv;
+        created.variables++;
+      } catch (e) { console.warn('[easyHTML] FLOAT variable failed for', vname, e); }
+      return floatVarByName[vname];
+    };
+    var NUM_FIELDS = ['paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom', 'itemSpacing',
+      'topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius'];
+    for (var ni = 0; ni < all.length; ni++) {
+      var nn = all[ni];
+      if (nn.type === 'TEXT') {
+        var tfs = nn.fontSize;
+        var tv = tfs !== figma.mixed && nn.characters.length ? floatVarFor(tfs) : null;
+        if (tv) { try { nn.setRangeBoundVariable(0, nn.characters.length, 'fontSize', tv); } catch (e) {} }
+        continue;
+      }
+      for (var nf2 = 0; nf2 < NUM_FIELDS.length; nf2++) {
+        var fld = NUM_FIELDS[nf2];
+        if (!(fld in nn)) continue;
+        if (fld === 'itemSpacing' && (!nn.layoutMode || nn.layoutMode === 'NONE')) continue;
+        if (fld.indexOf('padding') === 0 && (!nn.layoutMode || nn.layoutMode === 'NONE')) continue;
+        var fval = nn[fld];
+        if (typeof fval !== 'number' && /Radius$/.test(fld) && typeof nn.cornerRadius === 'number') fval = nn.cornerRadius;
+        var fvv = floatVarFor(fval);
+        if (fvv) { try { nn.setBoundVariable(fld, fvv); } catch (e) {} }
+      }
+    }
+  }
+
   // ── 1b. Color styles: reuse local ones, optionally create from variables ──
   var styleByKey = {}, styleByVar = {};
   var localPaint = await figma.getLocalPaintStylesAsync();
@@ -2679,6 +3064,7 @@ function isInside(node, root) {
 // SECTION 12 — HOVER COMPONENTS (protótipo)
 //
 // O walker (ui.html) anexa `ir.hover = { ir, transition, key }` aos elementos
+// (e `ir.states.focus/disabled`, no mesmo formato, para :focus e :disabled)
 // que têm regra CSS :hover que muda algo visível. Aqui, depois do build e
 // antes de componentizeRepeated:
 //   1. o nó Default vira componente (no lugar) e é trocado por uma instância,
@@ -2933,13 +3319,23 @@ async function makeHoverComponentSet(node, ir, section) {
   var parent = node.parent;
   if (!parent) return null;
 
-  // Estado Hover: construído do IR capturado pelo walker. Os frames dele não
-  // entram no pass de componentes repetidos (filtro isInsideComponentSet).
-  var hoverNode = await buildFigmaNode(ir.hover.ir);
-  if (!hoverNode) return null;
-  section.appendChild(hoverNode);
-  // Mesmo nome de camada nos dois estados (Smart Animate casa por nome).
-  hoverNode.name = node.name;
+  // Estados extras (Hover, Focus, Disabled): construídos do IR capturado pelo
+  // walker. Os frames deles não entram no pass de componentes repetidos
+  // (filtro isInsideComponentSet).
+  var extra = [];
+  var st = ir.states || {};
+  var defs = [['Hover', ir.hover], ['Focus', st.focus], ['Disabled', st.disabled]];
+  try {
+    for (var d = 0; d < defs.length; d++) {
+      if (!defs[d][1] || !defs[d][1].ir) continue;
+      var sn = await buildFigmaNode(defs[d][1].ir);
+      if (!sn) continue;
+      section.appendChild(sn);
+      sn.name = node.name; // mesmo nome de camada (Smart Animate casa por nome)
+      extra.push({ label: defs[d][0], node: sn });
+    }
+  } catch (e) { extra.forEach(function (x) { x.node.remove(); }); throw e; }
+  if (!extra.length) return null;
 
   var defComp;
   try {
@@ -2952,7 +3348,7 @@ async function makeHoverComponentSet(node, ir, section) {
       return m;
     });
     defComp = figma.createComponentFromNode(node);   // fica no lugar de `node`
-  } catch (e) { hoverNode.remove(); throw e; }
+  } catch (e) { extra.forEach(function (x) { x.node.remove(); }); throw e; }
   var inst = defComp.createInstance();
   flattenTree(inst).forEach(function (n, i) {
     var m = protoMarks[i] || {};
@@ -2962,28 +3358,38 @@ async function makeHoverComponentSet(node, ir, section) {
   copyLayoutChildProps(defComp, inst);
   inst.name = defComp.name;
 
-  var hovComp = figma.createComponentFromNode(hoverNode);
   section.appendChild(defComp);
   resetVariantChildProps(defComp);
-  resetVariantChildProps(hovComp);
   defComp.name = 'State=Default';
-  hovComp.name = 'State=Hover';
+  var comps = [defComp];
+  var hovComp = null;
+  extra.forEach(function (x) {
+    var c = figma.createComponentFromNode(x.node);
+    resetVariantChildProps(c);
+    c.name = 'State=' + x.label;
+    if (x.label === 'Hover') hovComp = c;
+    comps.push(c);
+  });
 
-  var set = figma.combineAsVariants([defComp, hovComp], section);
+  var set = figma.combineAsVariants(comps, section);
   var hrole = '';
   try { hrole = defComp.getPluginData('easyhtml-role'); } catch (e) {}
   set.name = hrole || inst.name;
   styleComponentSet(set);
 
-  await defComp.setReactionsAsync([{
-    trigger: { type: 'ON_HOVER' },
-    actions: [{
-      type: 'NODE',
-      destinationId: hovComp.id,
-      navigation: 'CHANGE_TO',
-      transition: hoverTransition(ir.hover.transition),
-    }],
-  }]);
+  if (hovComp) {
+    try {
+      await defComp.setReactionsAsync([{
+        trigger: { type: 'ON_HOVER' },
+        actions: [{
+          type: 'NODE',
+          destinationId: hovComp.id,
+          navigation: 'CHANGE_TO',
+          transition: hoverTransition(ir.hover.transition),
+        }],
+      }]);
+    } catch (e) { console.warn('[easyHTML] hover reaction failed:', e); }
+  }
   return { set: set, main: defComp };
 }
 
@@ -3007,7 +3413,9 @@ async function buildHoverComponents(target) {
     var q = queue[i];
     if (q.node.removed || !q.node.parent || isInsideComponentSet(q.node)) continue;
     var h = q.ir.hover || {};
-    var key = (h.key || '') + '|' + irSignature(q.ir) + '|' + irSignature(h.ir) + '|' + JSON.stringify(h.transition || null);
+    var key = (h.key || '') + '|' + irSignature(q.ir) + '|' + (h.ir ? irSignature(h.ir) : '') + '|' + JSON.stringify(h.transition || null);
+    var qs = q.ir.states || {};
+    ['focus', 'disabled'].forEach(function (k) { if (qs[k]) key += '|' + k + ':' + (qs[k].key || '') + ':' + irSignature(qs[k].ir); });
     try {
       // Mesmo seletor + mesma estrutura → reaproveita o component set.
       if (byKey[key] && await replaceWithInstance(q.node, byKey[key].main)) { instances++; continue; }
@@ -3166,7 +3574,7 @@ function protoCarryOver(srcList, dstList) {
 function protoIsInInstance(node) {
   var p = node.parent;
   while (p && p.type !== 'PAGE' && p.type !== 'DOCUMENT') {
-    if (p.type === 'INSTANCE') return true;
+    if (p.type === 'INSTANCE' || p.type === 'COMPONENT') return true;
     p = p.parent;
   }
   return false;
@@ -3500,7 +3908,7 @@ async function handleUiMessage(msg) {
   if (msg.type === 'import-start') {
     _session = { chunks: [], receivedImages: 0, options: {} };
     _imageMapSession = {};
-    _sigNodes = {};
+    _sigNodes = {}; _variantOf = {};
     _hoverQueue = [];
     _stickQueue = [];
     return;
@@ -3764,7 +4172,7 @@ async function handleUiMessage(msg) {
       summary.fontSubstitutions = _fontSubstitutions;
       figma.ui.postMessage({ type: 'done', count: created.length, summary: summary, nodeId: target.id, replaced: replaced });
       // Free per-import state (IR references can be large).
-      _sigNodes = {}; _hoverQueue = []; _stickQueue = [];
+      _sigNodes = {}; _variantOf = {}; _hoverQueue = []; _stickQueue = [];
 
     } catch (err) {
       figma.ui.postMessage({

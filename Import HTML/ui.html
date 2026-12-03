@@ -5,109 +5,85 @@
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* Figma UI3 tokens. Use Figma's theme variables when present (themeColors),
+   otherwise Figma's own light/dark values. Names kept: rules below rely on them. */
 :root {
-  /* AppKit Light Mode Palette (Default) */
-  --window-bg: #ececec;
-  --control-bg: linear-gradient(180deg, #ffffff 0%, #f0f0f0 100%);
-  --control-bg-hover: linear-gradient(180deg, #ffffff 0%, #e8e8e8 100%);
-  --control-bg-active: #e8e8e8;
-  --control-border: 0.5px solid rgba(0, 0, 0, 0.1);
-  --control-border-bottom: 0.5px solid rgba(0, 0, 0, 0.2);
-  --control-shadow: 0 1px 1px rgba(0, 0, 0, 0.05), 0 0 0 0.5px rgba(0,0,0,0.1);
-  
-  --primary-bg: linear-gradient(180deg, #4da4ff 0%, #007aff 100%);
-  --primary-bg-active: #0058b3;
-  --primary-border: 0.5px solid rgba(0, 0, 0, 0.1);
-  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 1px 1px rgba(0, 0, 0, 0.1), 0 0 0 0.5px rgba(0,0,0,0.15);
-  
-  --text-primary: #000000;
-  --text-secondary: rgba(0, 0, 0, 0.55);
-  --text-tertiary: rgba(0, 0, 0, 0.3);
-  
-  --focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.3);
-  
-  --track-bg: rgba(0, 0, 0, 0.08);
-  --track-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 0 rgba(255, 255, 255, 0.5);
-  --thumb-bg: #ffffff;
-  --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
-  
-  --input-bg: #ffffff;
-  --input-border: 0.5px solid rgba(0, 0, 0, 0.15);
-  --input-border-top: 0.5px solid rgba(0, 0, 0, 0.3);
-  --input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 0 rgba(255, 255, 255, 0.5);
-  
-  --glass-bg: rgba(236, 236, 236, 0.98);
-  --glass-border: 0.5px solid rgba(0, 0, 0, 0.1);
+  --window-bg: var(--figma-color-bg, #ffffff);
+  --control-bg: var(--figma-color-bg, #ffffff);
+  --control-bg-hover: var(--figma-color-bg-hover, #f5f5f5);
+  --control-bg-active: var(--figma-color-bg-pressed, #e6e6e6);
+  --control-border: 1px solid var(--figma-color-border, #e6e6e6);
+  --control-border-bottom: 1px solid var(--figma-color-border, #e6e6e6);
+  --control-shadow: none;
+
+  --brand: var(--figma-color-bg-brand, #0d99ff);
+  --brand-hover: var(--figma-color-bg-brand-hover, #007be5);
+  --primary-bg: var(--brand);
+  --primary-bg-active: var(--figma-color-bg-brand-pressed, #0768cf);
+  --primary-border: 1px solid transparent;
+  --primary-shadow: none;
+
+  --text-primary: var(--figma-color-text, rgba(0, 0, 0, 0.9));
+  --text-secondary: var(--figma-color-text-secondary, rgba(0, 0, 0, 0.55));
+  --text-tertiary: var(--figma-color-text-tertiary, rgba(0, 0, 0, 0.4));
+
+  --focus-ring: 0 0 0 2px var(--figma-color-border-selected, #0d99ff);
+
+  --track-bg: var(--figma-color-bg-secondary, #f5f5f5);
+  --track-shadow: none;
+  --thumb-bg: var(--figma-color-bg, #ffffff);
+  --thumb-shadow: 0 0 0 1px var(--figma-color-border, #e6e6e6);
+
+  --input-bg: var(--figma-color-bg-secondary, #f5f5f5);
+  --input-border: 1px solid transparent;
+  --input-border-top: 1px solid transparent;
+  --input-shadow: none;
+
+  --glass-bg: var(--figma-color-bg, #ffffff);
+  --glass-border: 1px solid var(--figma-color-border, #e6e6e6);
+
+  /* progress bar tokens (were undefined) */
+  --s2: var(--track-bg);
+  --ac: var(--brand);
+  --gn: var(--figma-color-bg-success, #14ae5c);
+  --re: var(--figma-color-bg-danger, #f24822);
+  --t3: var(--text-secondary);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --window-bg: #1e1e1e;
-    --control-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 100%);
-    --control-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.08) 100%);
-    --control-bg-active: rgba(255, 255, 255, 0.1);
-    --control-border: 0.5px solid rgba(255, 255, 255, 0.15);
-    --control-border-bottom: 0.5px solid rgba(255, 255, 255, 0.05);
-    --control-shadow: 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.3);
-    
-    --primary-bg: linear-gradient(180deg, #409cff 0%, #0066cc 100%);
-    --primary-bg-active: #0058b3;
-    --primary-border: 0.5px solid rgba(0, 0, 0, 0.2);
-    --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.4);
-    
-    --text-primary: #ffffff;
-    --text-secondary: rgba(255, 255, 255, 0.55);
-    --text-tertiary: rgba(255, 255, 255, 0.3);
-    
-    --focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.5);
-    
-    --track-bg: rgba(0, 0, 0, 0.25);
-    --track-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.05);
-    --thumb-bg: #4a4a4b;
-    --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(255, 255, 255, 0.15);
-    
-    --input-bg: rgba(0, 0, 0, 0.2);
-    --input-border: 0.5px solid rgba(255, 255, 255, 0.1);
-    --input-border-top: 0.5px solid rgba(0, 0, 0, 0.4);
-    --input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2), 0 1px 0 rgba(255, 255, 255, 0.05);
-    
-    --glass-bg: rgba(40, 40, 40, 0.98);
-    --glass-border: 0.5px solid rgba(255, 255, 255, 0.15);
+    --window-bg: var(--figma-color-bg, #2c2c2c);
+    --control-bg: var(--figma-color-bg, #2c2c2c);
+    --control-bg-hover: var(--figma-color-bg-hover, #383838);
+    --control-bg-active: var(--figma-color-bg-pressed, #444444);
+    --control-border: 1px solid var(--figma-color-border, #444444);
+    --control-border-bottom: 1px solid var(--figma-color-border, #444444);
+    --text-primary: var(--figma-color-text, #ffffff);
+    --text-secondary: var(--figma-color-text-secondary, rgba(255, 255, 255, 0.7));
+    --text-tertiary: var(--figma-color-text-tertiary, rgba(255, 255, 255, 0.45));
+    --track-bg: var(--figma-color-bg-secondary, #383838);
+    --thumb-bg: var(--figma-color-bg-hover, #4a4a4a);
+    --thumb-shadow: none;
+    --input-bg: var(--figma-color-bg-secondary, #383838);
+    --glass-bg: var(--figma-color-bg, #2c2c2c);
+    --glass-border: 1px solid var(--figma-color-border, #444444);
   }
 }
 
+/* Manual theme choice wins over Figma's theme, so use literal values. */
+:root[data-theme="light"] {
+  --window-bg: #ffffff; --control-bg: #ffffff; --control-bg-hover: #f5f5f5; --control-bg-active: #e6e6e6;
+  --control-border: 1px solid #e6e6e6; --control-border-bottom: 1px solid #e6e6e6;
+  --text-primary: rgba(0, 0, 0, 0.9); --text-secondary: rgba(0, 0, 0, 0.55); --text-tertiary: rgba(0, 0, 0, 0.4);
+  --track-bg: #f5f5f5; --thumb-bg: #ffffff; --thumb-shadow: 0 0 0 1px #e6e6e6;
+  --input-bg: #f5f5f5; --glass-bg: #ffffff; --glass-border: 1px solid #e6e6e6;
+}
 :root[data-theme="dark"] {
-  --window-bg: #1e1e1e;
-  --control-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 100%);
-  --control-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.08) 100%);
-  --control-bg-active: rgba(255, 255, 255, 0.1);
-  --control-border: 0.5px solid rgba(255, 255, 255, 0.15);
-  --control-border-bottom: 0.5px solid rgba(255, 255, 255, 0.05);
-  --control-shadow: 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.3);
-  
-  --primary-bg: linear-gradient(180deg, #409cff 0%, #0066cc 100%);
-  --primary-bg-active: #0058b3;
-  --primary-border: 0.5px solid rgba(0, 0, 0, 0.2);
-  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 1px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0,0,0,0.4);
-  
-  --text-primary: #ffffff;
-  --text-secondary: rgba(255, 255, 255, 0.55);
-  --text-tertiary: rgba(255, 255, 255, 0.3);
-  
-  --focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.5);
-  
-  --track-bg: rgba(0, 0, 0, 0.25);
-  --track-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.05);
-  --thumb-bg: #4a4a4b;
-  --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(255, 255, 255, 0.15);
-  
-  --input-bg: rgba(0, 0, 0, 0.2);
-  --input-border: 0.5px solid rgba(255, 255, 255, 0.1);
-  --input-border-top: 0.5px solid rgba(0, 0, 0, 0.4);
-  --input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2), 0 1px 0 rgba(255, 255, 255, 0.05);
-  
-  --glass-bg: rgba(40, 40, 40, 0.98);
-  --glass-border: 0.5px solid rgba(255, 255, 255, 0.15);
+  --window-bg: #2c2c2c; --control-bg: #2c2c2c; --control-bg-hover: #383838; --control-bg-active: #444444;
+  --control-border: 1px solid #444444; --control-border-bottom: 1px solid #444444;
+  --text-primary: #ffffff; --text-secondary: rgba(255, 255, 255, 0.7); --text-tertiary: rgba(255, 255, 255, 0.45);
+  --track-bg: #383838; --thumb-bg: #4a4a4a; --thumb-shadow: none;
+  --input-bg: #383838; --glass-bg: #2c2c2c; --glass-border: 1px solid #444444;
 }
 
 html, body {
@@ -117,8 +93,9 @@ html, body {
 body {
   background: var(--window-bg);
   color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
-  font-size: 13px;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 11px;
+  line-height: 16px;
   font-weight: 400;
   -webkit-font-smoothing: antialiased;
   position: relative;
@@ -133,23 +110,20 @@ body {
   position: absolute;
   inset: 0;
   overflow-y: auto;
-  padding: 64px 16px 80px 16px;
+  padding: 56px 16px 72px 16px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 .scroll-content::-webkit-scrollbar { width: 4px; }
-.scroll-content::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 4px; }
+.scroll-content::-webkit-scrollbar-thumb { background: var(--control-bg-active); border-radius: 4px; }
 
 .glass-topbar {
   position: absolute;
   top: 0; left: 0; right: 0;
-  height: 48px;
+  height: 44px;
   background: var(--glass-bg);
-  backdrop-filter: blur(30px) saturate(200%);
-  -webkit-backdrop-filter: blur(30px) saturate(200%);
   border-bottom: var(--glass-border);
-  box-shadow: 0 1px 4px rgba(0,0,0,0.1);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -162,13 +136,10 @@ body {
   bottom: 0; left: 0; right: 0;
   padding: 12px 16px;
   background: var(--glass-bg);
-  backdrop-filter: blur(30px) saturate(200%);
-  -webkit-backdrop-filter: blur(30px) saturate(200%);
   border-top: var(--glass-border);
-  box-shadow: 0 -1px 4px rgba(0,0,0,0.1);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   z-index: 10;
 }
 
@@ -176,22 +147,25 @@ body {
 .action-cards {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
-  gap: 12px;
+  gap: 8px;
   flex-shrink: 0;
 }
 .action-card {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 12px 12px;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 10px 6px 8px;
+  font-family: inherit;
+  text-align: left;
   background: var(--control-bg);
   border: var(--control-border);
   border-bottom: var(--control-border-bottom);
-  border-radius: 6px;
+  border-radius: 5px;
   cursor: pointer;
-  transition: all 0.1s ease-out;
+  transition: background-color .1s ease-out;
   box-shadow: var(--control-shadow);
   user-select: none;
   text-decoration: none;
@@ -200,17 +174,17 @@ body {
 .action-card:hover {
   background: var(--control-bg-hover);
 }
-.action-card:active { 
-  background: var(--control-bg-active);
-  box-shadow: inset 0 1px 2px rgba(0,0,0,0.2);
-  border-top-color: rgba(0,0,0,0.4);
-}
+.action-card:active { background: var(--control-bg-active); }
+.action-card:focus-visible, .action-card:focus-within { outline: none; box-shadow: var(--focus-ring); }
 .action-card.active {
-  background: var(--control-bg-active);
-  box-shadow: var(--focus-ring);
+  background: var(--control-bg-hover);
+  border-color: var(--brand);
+  box-shadow: inset 0 0 0 1px var(--brand);
 }
+.action-card.active .ac-icon { color: var(--brand); }
 .ac-icon {
-  width: 28px; height: 28px;
+  width: 24px; height: 24px;
+  flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
   color: var(--text-secondary);
 }
@@ -218,11 +192,12 @@ body {
 .ac-label {
   font-size: 11px;
   font-weight: 500;
+  line-height: 14px;
   color: var(--text-primary);
-  text-align: center;
-  letter-spacing: .01em;
+  text-align: left;
 }
 
+.ac-sub { font-weight: 400; color: var(--text-secondary); }
 #file-input { display: none; }
 
 /* ── Re-import bar (shown when the selection came from an import) ── */
@@ -251,7 +226,6 @@ body {
 .capture-hint {
   font-size: 11px;
   color: var(--text-secondary);
-  text-align: center;
   margin-top: -4px;
 }
 .capture-info {
@@ -259,7 +233,7 @@ body {
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: 5px;
   font-size: 11px;
   color: var(--text-primary);
   background: var(--control-bg);
@@ -271,7 +245,7 @@ body {
   font: inherit; font-size: 11px; cursor: pointer; background: none; border: none;
   color: var(--text-secondary); text-decoration: underline; padding: 0;
 }
-body.drop-active .scroll-content { outline: 2px dashed var(--text-secondary); outline-offset: -6px; }
+body.drop-active .scroll-content { outline: 2px dashed var(--brand); outline-offset: -6px; }
 
 /* ── URL panel ── */
 .url-panel {
@@ -283,55 +257,59 @@ body.drop-active .scroll-content { outline: 2px dashed var(--text-secondary); ou
 .url-panel input, .modal-text-input {
   flex: 1;
   min-width: 0;
-  height: 28px;
+  height: 32px;
   padding: 0 8px;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-primary);
   background: var(--input-bg);
   border: var(--input-border);
   border-top: var(--input-border-top);
-  border-radius: 6px;
-  box-shadow: var(--input-shadow);
+  border-radius: 5px;
   outline: none;
 }
-.url-panel input:focus, .modal-text-input:focus { box-shadow: var(--focus-ring), var(--input-shadow); }
+.url-panel input:hover, .modal-text-input:hover { border-color: var(--figma-color-border, rgba(128,128,128,.35)); }
+.url-panel input:focus, .modal-text-input:focus { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); background: var(--window-bg); }
+.url-panel input::placeholder, .modal-text-input::placeholder { color: var(--text-tertiary); }
 .url-go {
-  height: 28px;
+  height: 32px;
   padding: 0 12px;
-  border-radius: 6px;
-  border: none;
-  background: #0d99ff;
-  color: #fff;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: var(--brand);
+  color: var(--figma-color-text-onbrand, #fff);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
 }
-.url-go:disabled { opacity: .5; cursor: default; }
+.url-go:hover:not(:disabled) { background: var(--brand-hover); }
+.url-go:disabled { opacity: .4; cursor: default; }
 /* ── Bulk import: several links / files ── */
 .bulk-panel { display: none; flex-direction: column; gap: 6px; }
 .bulk-panel.open { display: flex; }
 .bulk-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 500; color: var(--text-secondary); }
-.bulk-link { background: none; border: none; padding: 0; font-family: inherit; font-size: 11px; color: #0d99ff; cursor: pointer; }
+.bulk-link { background: none; border: none; padding: 0; font-family: inherit; font-size: 11px; color: var(--figma-color-text-brand, #007be5); cursor: pointer; }
 .bulk-link:disabled { opacity: .5; cursor: default; }
 .bulk-list { max-height: 132px; }
 .bulk-list .preview-item { min-width: 0; }
 .bulk-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; font-size: 11px; }
 .bulk-x { flex-shrink: 0; width: 18px; height: 18px; border: none; border-radius: 4px; background: none; color: var(--text-tertiary); font-size: 14px; line-height: 18px; cursor: pointer; padding: 0; }
 .bulk-x:hover { color: var(--text-primary); background: var(--control-bg-active); }
-.bulk-item.running .preview-dot { background: #0d99ff; }
-.bulk-item.failed .preview-dot { background: #ff3b30; }
+.bulk-item.running .preview-dot { background: var(--brand); }
+.bulk-item.failed .preview-dot { background: var(--re); }
 .bulk-item.pending .preview-dot { background: var(--text-tertiary); }
 .bulk-actions { display: flex; gap: 8px; }
 .bulk-actions .url-go { flex: 1; }
 .bulk-cancel { background: var(--control-bg); color: var(--text-primary); border: var(--control-border); }
+.bulk-cancel:hover:not(:disabled) { background: var(--control-bg-hover); }
 .modal-sub { white-space: pre-line; max-width: 280px; max-height: 160px; overflow-y: auto; }
 .vp-chips { display: flex; gap: 6px; margin-bottom: 12px; }
 .vp-chip {
   flex: 1;
-  height: 26px;
-  border-radius: 6px;
+  height: 24px;
+  border-radius: 5px;
   font-family: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -339,8 +317,9 @@ body.drop-active .scroll-content { outline: 2px dashed var(--text-secondary); ou
   background: var(--control-bg);
   border: var(--control-border);
 }
-.vp-chip.on { background: #0d99ff; color: #fff; border-color: #0d99ff; }
-.modal-hint { font-size: 10px; color: var(--text-secondary); margin: -6px 0 12px; line-height: 1.35; }
+.vp-chip:hover { background: var(--control-bg-hover); }
+.vp-chip.on { background: var(--figma-color-bg-selected, #e5f4ff); color: var(--figma-color-text-brand, #007be5); border-color: var(--brand); }
+.modal-hint { font-size: 11px; color: var(--text-secondary); margin: -6px 0 12px; line-height: 16px; }
 
 /* ── Textarea panel (AppKit Text Field) ── */
 .textarea-panel {
@@ -366,18 +345,16 @@ textarea {
   border-top: var(--input-border-top);
   border-radius: 5px;
   color: var(--text-primary);
-  font-family: 'SF Mono', 'Menlo', monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  padding: 10px 12px;
+  font-family: 'Roboto Mono', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 8px;
   resize: none;
   outline: none;
   transition: box-shadow .1s;
   box-shadow: var(--input-shadow);
 }
-textarea:focus {
-  box-shadow: var(--focus-ring), var(--input-shadow);
-}
+textarea:focus { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); background: var(--window-bg); }
 textarea::placeholder { color: var(--text-tertiary); }
 
 /* ── Layout mode toggle (AppKit Segmented Control) ── */
@@ -394,9 +371,9 @@ textarea::placeholder { color: var(--text-tertiary); }
 .mode-seg {
   display: flex;
   background: var(--track-bg);
-  border-radius: 6px;
+  border-radius: 5px;
   padding: 2px;
-  box-shadow: var(--track-shadow);
+  height: 32px;
 }
 .mode-pill {
   flex: 1;
@@ -404,15 +381,16 @@ textarea::placeholder { color: var(--text-tertiary); }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 4px 8px;
-  border-radius: 5px;
+  padding: 0 8px;
+  border-radius: 4px;
   background: transparent;
   border: none;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-family: inherit;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  transition: all .1s;
+  transition: background-color .1s, color .1s;
 }
 .mode-pill:hover { color: var(--text-primary); }
 .mode-pill.active {
@@ -421,6 +399,7 @@ textarea::placeholder { color: var(--text-tertiary); }
   box-shadow: var(--thumb-shadow);
 }
 .mode-pill svg { flex-shrink: 0; }
+.mode-pill:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* ── Theme Menu ── */
 .theme-menu-btn {
@@ -431,16 +410,17 @@ textarea::placeholder { color: var(--text-tertiary); }
   background: transparent;
   border: none;
   color: var(--text-secondary);
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition: all .1s;
 }
-.theme-menu-btn:hover { background: var(--control-bg-active); color: var(--text-primary); }
+.theme-menu-btn:hover { background: var(--control-bg-hover); color: var(--text-primary); }
+.theme-menu-btn:focus-visible, .settings-btn:focus-visible, .btn-tertiary:focus-visible, .url-go:focus-visible, .vp-chip:focus-visible, .theme-option:focus-visible, .bulk-link:focus-visible, .bulk-x:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 .settings-btn {
   position: absolute;
@@ -452,75 +432,78 @@ textarea::placeholder { color: var(--text-tertiary); }
   color: var(--text-primary);
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: 5px;
   display: flex; align-items: center; justify-content: center;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color .1s;
 }
-.settings-btn:hover { background: var(--control-bg-active); }
+.settings-btn:hover { background: var(--control-bg-hover); }
 
 /* Toggle */
 .toggle-switch {
   position: relative;
-  width: 32px;
-  height: 18px;
-  background: var(--control-bg);
-  border-radius: 10px;
-  border: 1px solid rgba(128,128,128,0.3);
+  width: 28px;
+  height: 16px;
+  background: var(--control-bg-active);
+  border-radius: 8px;
+  border: 1px solid transparent;
   cursor: pointer;
   transition: background 0.2s;
   flex-shrink: 0;
 }
-.toggle-switch.on { background: #0d99ff; border-color: transparent; }
+.toggle-switch.on { background: var(--brand); }
 .toggle-switch::after {
   content: '';
   position: absolute;
   top: 1px; left: 1px;
-  width: 14px; height: 14px;
-  background: white;
+  width: 12px; height: 12px;
+  background: #fff;
   border-radius: 50%;
-  transition: transform 0.2s;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+  transition: transform .15s;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.25);
 }
-.toggle-switch.on::after { transform: translateX(14px); }
+.toggle-switch.on::after { transform: translateX(12px); }
 
 .modal-option-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
-  font-size: 13px;
+  gap: 8px;
+  min-height: 24px;
+  margin-bottom: 8px;
+  font-size: 11px;
   color: var(--text-primary);
 }
 .modal-section-title {
   font-size: 11px;
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   margin-bottom: 8px;
   margin-top: 16px;
 }
 .btn-tertiary {
   background: transparent;
   border: none;
-  color: var(--text-secondary);
-  font-size: 13px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
-  padding: 6px 12px;
-  border-radius: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 5px;
 }
-.btn-tertiary:hover { color: var(--text-primary); background: var(--control-bg-active); }
+.btn-tertiary:hover { background: var(--control-bg-hover); }
 
 .theme-dropdown {
   position: absolute;
-  top: 42px;
+  top: 40px;
   right: 12px;
-  background: var(--window-bg);
-  border: var(--control-border);
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  background: #1e1e1e;
+  border-radius: 13px;
+  box-shadow: 0 5px 17px rgba(0,0,0,0.2), 0 2px 7px rgba(0,0,0,0.15);
+  padding: 8px;
   display: flex;
   flex-direction: column;
-  padding: 4px;
   z-index: 100;
   opacity: 0;
   pointer-events: none;
@@ -535,10 +518,12 @@ textarea::placeholder { color: var(--text-tertiary); }
 .theme-option {
   background: transparent;
   border: none;
-  color: var(--text-primary);
+  color: #fff;
   font-family: inherit;
-  font-size: 12px;
-  padding: 6px 24px 6px 12px;
+  font-size: 11px;
+  height: 24px;
+  padding: 0 16px 0 8px;
+  white-space: nowrap;
   text-align: left;
   border-radius: 4px;
   cursor: pointer;
@@ -546,7 +531,7 @@ textarea::placeholder { color: var(--text-tertiary); }
   align-items: center;
   gap: 6px;
 }
-.theme-option:hover { background: var(--primary-bg); color: #fff; }
+.theme-option:hover { background: #0d99ff; color: #fff; }
 .theme-option svg { width: 12px; height: 12px; opacity: 0; }
 .theme-option.selected svg { opacity: 1; }
 
@@ -559,8 +544,8 @@ textarea::placeholder { color: var(--text-tertiary); }
 .font-row select { flex: 1; min-width: 0; height: 24px; font-family: inherit; font-size: 11px; color: var(--text-primary); background: var(--input-bg); border: var(--input-border); border-radius: 6px; }
 .preview-label {
   font-size: 11px;
-  font-weight: 500;
-  color: var(--text-secondary);
+  font-weight: 600;
+  color: var(--text-primary);
   margin-bottom: 6px;
 }
 .preview-box {
@@ -568,10 +553,10 @@ textarea::placeholder { color: var(--text-tertiary); }
   border: var(--input-border);
   border-top: var(--input-border-top);
   border-radius: 5px;
-  padding: 8px 12px;
-  font-size: 12px;
+  padding: 8px;
+  font-size: 11px;
   color: var(--text-secondary);
-  min-height: 34px;
+  min-height: 32px;
   max-height: 84px;
   overflow-y: auto;
   display: flex;
@@ -581,12 +566,12 @@ textarea::placeholder { color: var(--text-tertiary); }
 }
 .preview-box::-webkit-scrollbar { width: 4px; }
 .preview-box::-webkit-scrollbar-track { background: transparent; }
-.preview-box::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 4px; }
+.preview-box::-webkit-scrollbar-thumb { background: var(--control-bg-active); border-radius: 4px; }
 .preview-item { display: flex; align-items: center; gap: 8px; color: var(--text-primary); }
 .preview-dot {
   width: 6px; height: 6px;
   border-radius: 50%;
-  background: #34c759;
+  background: var(--gn);
   flex-shrink: 0;
 }
 .preview-empty { color: var(--text-tertiary); }
@@ -598,7 +583,7 @@ textarea::placeholder { color: var(--text-tertiary); }
 .linked-all { font-size: 11px; padding: 2px 6px; }
 .linked-list { max-height: 140px; }
 .linked-item { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-primary); cursor: pointer; }
-.linked-item input { margin: 0; flex-shrink: 0; accent-color: #0d99ff; }
+.linked-item input { margin: 0; flex-shrink: 0; accent-color: var(--brand); }
 .linked-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .linked-path { margin-left: auto; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: monospace; font-size: 11px; color: var(--text-tertiary); }
 .linked-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
@@ -638,7 +623,7 @@ textarea::placeholder { color: var(--text-tertiary); }
   100% { transform: translateX(330%);  }
 }
 .progress-label {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--t3);
   text-align: center;
   white-space: nowrap;
@@ -651,28 +636,29 @@ textarea::placeholder { color: var(--text-tertiary); }
   width: 100%;
   background: var(--primary-bg);
   border: var(--primary-border);
-  border-radius: 6px;
-  color: white;
+  border-radius: 5px;
+  color: var(--figma-color-text-onbrand, #fff);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
-  box-shadow: var(--primary-shadow);
-  height: 28px; /* AppKit standard button height */
+  height: 32px; /* Figma UI3 control height */
   outline: none;
 }
+.import-btn:hover:not(:disabled) { background: var(--brand-hover); }
+#preview-btn:hover:not(:disabled) { background: var(--control-bg-hover) !important; }
 .import-btn:active { background: var(--primary-bg-active); }
 .import-btn:focus-visible {
   box-shadow: var(--focus-ring), var(--primary-shadow);
 }
 .import-btn:disabled {
-  opacity: 0.5;
-  background: var(--control-bg);
-  border: var(--control-border);
+  opacity: 1;
+  background: var(--control-bg-active);
+  border: 1px solid transparent;
   color: var(--text-tertiary);
   cursor: not-allowed;
-  box-shadow: var(--control-shadow);
+  box-shadow: none;
 }
 
 /* ── Success modal (AppKit Alert style) ── */
@@ -689,24 +675,22 @@ textarea::placeholder { color: var(--text-tertiary); }
 .modal-overlay[hidden] { display: none; }
 
 .modal-card {
-  background: rgba(30, 30, 30, 0.95);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255,255,255,0.15);
-  border-radius: 10px;
+  background: var(--window-bg);
+  border: var(--control-border);
+  border-radius: 13px;
   padding: 16px 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.1) inset;
+  box-shadow: 0 5px 17px rgba(0,0,0,0.2), 0 2px 7px rgba(0,0,0,0.15);
   min-width: 220px;
 }
 .modal-check {
   width: 40px; height: 40px;
   border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  color: #34c759;
+  color: var(--gn);
 }
 .modal-check svg { width: 24px; height: 24px; }
 .modal-title { font-size: 13px; font-weight: 600; color: var(--text-primary); margin-top: -4px; }
@@ -715,15 +699,16 @@ textarea::placeholder { color: var(--text-tertiary); }
   width: 100%;
   background: var(--primary-bg);
   border: var(--primary-border);
-  border-radius: 6px;
-  color: white;
+  border-radius: 5px;
+  color: var(--figma-color-text-onbrand, #fff);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  box-shadow: var(--primary-shadow);
-  height: 28px;
+  height: 32px;
 }
+.modal-ok:hover { background: var(--brand-hover) !important; }
+.modal-ok:focus-visible, .import-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .modal-ok:active { background: var(--primary-bg-active); }
 </style>
 </head>
@@ -732,7 +717,7 @@ textarea::placeholder { color: var(--text-tertiary); }
 <!-- Options Modal -->
 <div id="options-modal" class="modal-overlay" hidden>
   <div class="modal-card" style="width: 300px; max-height: 92vh; overflow-y: auto; align-items: stretch; background: var(--window-bg);">
-    <div style="font-weight: 600; font-size: 14px; margin-bottom: 4px; color: var(--text-primary);">Import options</div>
+    <div style="font-weight: 600; font-size: 13px; margin-bottom: 4px; color: var(--text-primary);">Import options</div>
 
     <div class="modal-section-title" style="margin-top: 8px;">Viewports</div>
     <div class="vp-chips" id="vp-chips">
@@ -823,7 +808,7 @@ textarea::placeholder { color: var(--text-tertiary); }
     
     <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
       <button class="btn-tertiary" id="opt-cancel">Cancel</button>
-      <button class="modal-ok" id="opt-proceed" style="width: auto; padding: 0 16px; background: #0d99ff; border: none;">Proceed</button>
+      <button class="modal-ok" id="opt-proceed" style="width: auto; padding: 0 16px; background: var(--brand); border: none;">Proceed</button>
     </div>
   </div>
 </div>
@@ -852,7 +837,7 @@ textarea::placeholder { color: var(--text-tertiary); }
 
 <!-- Fixed Top Glass Bar -->
 <div class="glass-topbar">
-  <button class="settings-btn" id="settings-btn" title="Opções de Importação">
+  <button class="settings-btn" id="settings-btn" title="Opções de importação" aria-label="Opções de importação">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
   </button>
   <div class="mode-section" style="width: 100%; max-width: 280px; margin-bottom: 0;">
@@ -868,7 +853,7 @@ textarea::placeholder { color: var(--text-tertiary); }
     </div>
   </div>
   
-  <button class="theme-menu-btn" id="theme-btn" title="Aparência">
+  <button class="theme-menu-btn" id="theme-btn" title="Aparência" aria-label="Aparência">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
   </button>
 </div>
@@ -906,7 +891,7 @@ textarea::placeholder { color: var(--text-tertiary); }
           <line x1="12" y1="3" x2="12" y2="15"/>
         </svg>
       </div>
-      <span class="ac-label">Carregar<br>HTML ou PDF</span>
+      <span class="ac-label">Carregar arquivo<br><span class="ac-sub">HTML, ZIP ou PDF</span></span>
     </label>
     <button class="action-card" id="card-paste">
       <div class="ac-icon">
@@ -915,7 +900,7 @@ textarea::placeholder { color: var(--text-tertiary); }
           <polyline points="8 6 2 12 8 18"/>
         </svg>
       </div>
-      <span class="ac-label">Colar<br>código HTML</span>
+      <span class="ac-label">Colar código<br><span class="ac-sub">HTML e CSS</span></span>
     </button>
     <button class="action-card" id="card-url">
       <div class="ac-icon">
@@ -924,7 +909,7 @@ textarea::placeholder { color: var(--text-tertiary); }
           <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
         </svg>
       </div>
-      <span class="ac-label">Importar<br>por link</span>
+      <span class="ac-label">Importar link<br><span class="ac-sub">URL de uma página</span></span>
     </button>
     <input type="file" id="file-input" accept=".html,.htm,.zip,.mhtml,.mht,.eml,.emlx,.msg,.pdf,application/pdf,.json,.easyhtml.json,application/json" multiple>
   </div>
@@ -934,7 +919,7 @@ textarea::placeholder { color: var(--text-tertiary); }
 
   <!-- URL input (collapsed by default) -->
   <div class="url-panel" id="url-panel">
-    <input type="url" id="url-input" placeholder="https://exemplo.com" spellcheck="false">
+    <input type="url" id="url-input" aria-label="Link da página" placeholder="https://exemplo.com" spellcheck="false">
     <button type="button" class="url-go" id="url-go">Buscar</button>
   </div>
 
@@ -953,9 +938,9 @@ textarea::placeholder { color: var(--text-tertiary); }
 
   <!-- Textarea (collapsed by default) -->
   <div class="textarea-panel" id="textarea-panel">
-    <div style="font-size: 11px; font-weight: 500; color: rgba(0,0,0,0.5); margin-bottom: 4px;">HTML</div>
+    <div style="font-size: 11px; font-weight: 500; color: var(--text-secondary); margin-bottom: 4px;">HTML</div>
     <textarea id="html-input" placeholder="Cole o HTML aqui." spellcheck="false"></textarea>
-    <div style="font-size: 11px; font-weight: 500; color: rgba(0,0,0,0.5); margin: 8px 0 4px;">CSS (opcional)</div>
+    <div style="font-size: 11px; font-weight: 500; color: var(--text-secondary); margin: 8px 0 4px;">CSS (opcional)</div>
     <textarea id="css-input" placeholder="Cole aqui o CSS que acompanha o HTML." spellcheck="false" style="min-height: 64px;"></textarea>
   </div>
 
@@ -1246,7 +1231,15 @@ function collectCssColorTokens(iDoc, iWin) {
     const raw = rootCs.getPropertyValue(name).trim();
     if (!raw || raw.length > 60 || /var\(/.test(raw)) continue;
     const color = parseColor(raw);
-    if (!color) continue;
+    if (!color) {
+      // Length token (--space-4: 16px / 1rem) → FLOAT variable in code.js.
+      const lm = !darkPass && !seen.has(name) && raw.match(/^(\d*\.?\d+)(px|rem)$/);
+      if (lm) {
+        const px = parseFloat(lm[1]) * (lm[2] === 'rem' ? (parseFloat(rootCs.fontSize) || 16) : 1);
+        if (px > 0) { _cssTokens.push({ name, px }); seen.add(name); }
+      }
+      continue;
+    }
     if (darkPass) {
       const tok = _cssTokens.find(t => t.name === name);
       if (tok) tok.dark = color;
@@ -1539,6 +1532,12 @@ function parseGap(cs) {
 
 /** Four corner radii in pixels. */
 function parseBorderRadius(cs) {
+  // clip-path circle()/ellipse() centred at 50% (avatars) or inset(0 round R)
+  // becomes a corner radius; other shapes keep the box radius.
+  const cp = cs.clipPath || '';
+  if (/^(circle\(50%|ellipse\(50% 50%)( at 50% 50%)?\)$/.test(cp)) return { tl: 9999, tr: 9999, br: 9999, bl: 9999 };
+  const ins = /^inset\(0px round ([\d.]+)px\)$/.exec(cp);
+  if (ins) { const r = +ins[1]; return { tl: r, tr: r, br: r, bl: r }; }
   return {
     tl: parsePx(cs.borderTopLeftRadius),
     tr: parsePx(cs.borderTopRightRadius),
@@ -1564,7 +1563,8 @@ function parseBorder(cs) {
     const w = parsePx(widthStr);
     if (w < 0.5 || styleStr === 'none') return null;
     const color = parseColor(colorStr);
-    return color ? { width: w, color } : null;
+    if (!color) return null;
+    return (styleStr === 'dashed' || styleStr === 'dotted') ? { width: w, color, style: styleStr } : { width: w, color };
   }
   const b = {
     top:    side(cs.borderTopWidth,    cs.borderTopColor,    cs.borderTopStyle),
@@ -1973,7 +1973,7 @@ function parseRadialGradient(inner) {
  * Extracts gradient data from a single backgroundImage layer string.
  * Linear → { kind:'linear', angle, stops }
  * Radial → { kind:'radial', stops }
- * Conic  → fallback to linear using the color stops (Figma has no conic)
+ * Conic  → { kind:'conic', from (deg), cx, cy, stops } (Figma GRADIENT_ANGULAR)
  * Non-gradient / url() / none → null
  * @param {string} layer - a single background layer (NOT the full composite)
  * @returns {object|null}
@@ -2016,7 +2016,11 @@ function extractGradientFromLayer(layer) {
       const color = parseColor(colorStr, true);
       return color ? { position: Math.max(0, Math.min(1, pos)), color } : null;
     }).filter(Boolean);
-    if (stops.length >= 2) return { kind: 'linear', angle: 0, stops };
+    if (stops.length < 2) return null;
+    const from = /^from\s+(-?[\d.]+)(deg|turn|rad)/i.exec(inner);
+    const at = /\bat\s+(-?[\d.]+)%\s+(-?[\d.]+)%/i.exec(inner);
+    const fromDeg = !from ? 0 : from[2] === 'turn' ? +from[1] * 360 : from[2] === 'rad' ? +from[1] * 180 / Math.PI : +from[1];
+    return { kind: 'conic', from: fromDeg, cx: at ? +at[1] / 100 : 0.5, cy: at ? +at[2] / 100 : 0.5, stops };
     return null;
   }
 
@@ -2183,6 +2187,7 @@ function extractFrameStyles(cs) {
     backgroundImageUrls: extractBgImageUrls(cs.backgroundImage),
     backgroundLayers,
     bgScaleMode:        mapBackgroundSizeToScaleMode(cs.backgroundSize, cs.backgroundRepeat),
+    bgPosition:         cs.backgroundSize === 'cover' ? parseImagePosition(cs.backgroundPosition) : null,
     borderRadius:       parseBorderRadius(cs),
     border:             parseBorder(cs),
     outline,
@@ -2204,6 +2209,17 @@ function extractFrameStyles(cs) {
  * Maps CSS `background-size` + `background-repeat` to Figma scaleMode.
  * cover → FILL, contain → FIT, repeat → TILE, otherwise FILL.
  */
+function parseImagePosition(v) {
+  // background-position / object-position (first layer) → per-axis fraction or px;
+  // null when centred (FILL already centres). 3/4-value forms are left as FILL.
+  const parts = String(v || '').split(',')[0].trim().split(/\s+/);
+  if (parts.length !== 2) return null;
+  const ax = parts.map(p => { const m = /^(-?[\d.]+)(%|px)$/.exec(p); return m ? { v: m[2] === '%' ? +m[1] / 100 : +m[1], px: m[2] === 'px' } : null; });
+  if (!ax[0] || !ax[1]) return null;
+  if (!ax[0].px && !ax[1].px && ax[0].v === 0.5 && ax[1].v === 0.5) return null;
+  return { x: ax[0].v, xPx: ax[0].px, y: ax[1].v, yPx: ax[1].px };
+}
+
 function mapBackgroundSizeToScaleMode(size, repeat) {
   if (repeat && repeat !== 'no-repeat' && repeat !== 'repeat-x' && repeat !== 'repeat-y') {
     if (repeat === 'repeat') return 'TILE';
@@ -2235,7 +2251,8 @@ function mapBackgroundSizeToScaleMode(size, repeat) {
  */
 function extractLayout(cs, el) {
   const isFlex = cs.display === 'flex' || cs.display === 'inline-flex';
-  const pad    = parsePadding(cs);
+  // Figma strokes take no layout space, so the CSS border joins the padding.
+  const pad    = parsePadding(cs).map((v, i) => v + parsePx(cs[['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth'][i]]));
   const minW   = parseDimConstraint(cs.minWidth,  false);
   const maxW   = parseDimConstraint(cs.maxWidth,  true);
   const minH   = parseDimConstraint(cs.minHeight, false);
@@ -2289,7 +2306,9 @@ function extractLayout(cs, el) {
     return {
       layout: 'flex', direction: 'column',
       gap: 0, gapCross: 0,
-      justify: 'flex-start', align: 'flex-start',
+      // vertical-align of the cell (td defaults to middle).
+      justify: cs.verticalAlign === 'middle' ? 'center' : cs.verticalAlign === 'bottom' ? 'flex-end' : 'flex-start',
+      align: 'flex-start',
       wrap: false, padding: pad,
       minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH,
       _isTd: true,
@@ -2302,10 +2321,60 @@ function extractLayout(cs, el) {
   // overflow children into new auto-rows, and Figma layoutWrap reproduces that.
   if (d === 'grid' || d === 'inline-grid') {
     const flexGrid = extractSimpleGrid(cs, pad, minW, maxW, minH, maxH, el);
+    // Resolved px tracks let code.js build a native Figma grid; the flex
+    // fields stay as the fallback when the grid API is missing.
+    const tracks = parseGridTracks(cs);
+    if (flexGrid && tracks) flexGrid.grid = tracks;
     if (flexGrid) return flexGrid;
   }
 
   return { layout: 'block', padding: pad, minWidth: minW, maxWidth: maxW, minHeight: minH, maxHeight: maxH };
+}
+
+/**
+ * Resolved grid tracks in px ({cols, rows, colGap, rowGap}) or null when the
+ * computed template is not a plain px list (e.g. subgrid, named lines).
+ * @private
+ */
+function parseGridTracks(cs) {
+  const list = v => {
+    if (!v || v === 'none') return null;
+    const parts = v.trim().split(/\s+/);
+    if (!parts.every(t => /^-?[\d.]+px$/.test(t))) return null;
+    return parts.map(t => parseFloat(t));
+  };
+  const cols = list(cs.gridTemplateColumns);
+  const rows = list(cs.gridTemplateRows);
+  if (!cols || !rows) return null;
+  const gap = parseGap(cs);
+  return { cols, rows, colGap: gap.col, rowGap: gap.row };
+}
+
+/**
+ * Grid item placement (0-based start + span) from its rect against the
+ * parent's resolved tracks. Explicit "span N" / numeric lines win for span.
+ * @private
+ */
+function gridItemPosition(cs, rect, parentCs, parentRect) {
+  const t = parseGridTracks(parentCs);
+  if (!t || !parentRect) return null;
+  const axis = (tracks, gap, start, end, cssStart, cssEnd) => {
+    let pos = start, idx = 0, acc = 0;
+    const starts = tracks.map(sz => { const s0 = acc; acc += sz + gap; return s0; });
+    for (let i = 0; i < starts.length; i++) if (starts[i] <= pos + 0.5) idx = i;
+    let span = 0;
+    const m = /span\s+(\d+)/.exec(cssEnd) || /span\s+(\d+)/.exec(cssStart);
+    const a = parseInt(cssStart, 10), b = parseInt(cssEnd, 10);
+    if (m) span = parseInt(m[1], 10);
+    else if (!isNaN(a) && !isNaN(b) && b > a) span = b - a;
+    else for (let i = idx; i < starts.length; i++) if (starts[i] < end - 0.5) span++;
+    return [idx, Math.max(1, Math.min(span, tracks.length - idx))];
+  };
+  const ox = parentRect.left + parsePx(parentCs.borderLeftWidth) + parsePx(parentCs.paddingLeft);
+  const oy = parentRect.top  + parsePx(parentCs.borderTopWidth)  + parsePx(parentCs.paddingTop);
+  const c = axis(t.cols, t.colGap, rect.left - ox, rect.right - ox, cs.gridColumnStart, cs.gridColumnEnd);
+  const r = axis(t.rows, t.rowGap, rect.top - oy, rect.bottom - oy, cs.gridRowStart, cs.gridRowEnd);
+  return { col: c[0], colSpan: c[1], row: r[0], rowSpan: r[1] };
 }
 
 /**
@@ -2588,10 +2657,12 @@ function extractFlexChild(cs, el, rect, parentCs, parentRect) {
   return {
     flexGrow:   parseFloat(cs.flexGrow) || 0,
     flexShrink: isNaN(fs) ? 1 : fs,
+    flexBasis:  cs.flexBasis,
     alignSelf,
     position:   cs.position,
     _gridItem:  isGridItem,
     _gridRowSpan: gridRowSpan,
+    _gridPos:   isGridItem ? gridItemPosition(cs, rect, parentCs, parentRect) : null,
     wSemantic,
     hSemantic,
   };
@@ -3013,6 +3084,7 @@ async function postProcessImageNodes(nodes) {
     for (const child of (node.children || [])) collect(child);
     // Hover variants carry their own IR (with its own images).
     if (node.hover && node.hover.ir) collect(node.hover.ir);
+    for (const k in (node.states || {})) collect(node.states[k].ir);
   }
 
   for (const root of nodes) collect(root);
@@ -3053,6 +3125,39 @@ async function postProcessImageNodes(nodes) {
  *   none       → CROP
  *   scale-down → FIT
  */
+const ICON_FONT_RE = /font ?awesome|material (icons|symbols)|icomoon|ionicons|bootstrap-icons|glyphicons|remixicon|feather|fontello|dashicons|tabler|phosphor|boxicons|line ?awesome|simple-line-icons|themify|lucide|icofont/i;
+
+/**
+ * Figma does not have icon fonts, so the glyph would become a wrong letter.
+ * Draws it (element text or ::before content) on a canvas of the page's
+ * document, where the web font is loaded, and returns a PNG data URL.
+ * shortcut: bitmap, not vector; a glyph→path conversion would need a font parser.
+ */
+function iconFontDataUrl(el, cs, w, h) {
+  if (!w || !h || w > 256 || h > 256 || el.children.length) return null;
+  let src = cs, text = (el.textContent || '').trim();
+  try {
+    const b = _GCS(el, '::before');
+    const m = /^"([\s\S]*)"$/.exec(b.content || '');
+    if (m && m[1].trim()) { src = b; text = m[1].trim(); }
+  } catch (e) {}
+  if (!text || text.length > 40) return null;
+  if (!ICON_FONT_RE.test(src.fontFamily || '') && !/^[\uE000-\uF8FF]/.test(text)) return null;
+  try {
+    const S = 2, c = _CDOC.createElement('canvas');
+    c.width = Math.round(w * S); c.height = Math.round(h * S);
+    const g = c.getContext('2d');
+    g.scale(S, S);
+    g.font = (src.fontStyle || 'normal') + ' ' + (src.fontWeight || '400') + ' ' + (src.fontSize || '16px') + ' ' + src.fontFamily;
+    g.fillStyle = src.color || cs.color || '#000';
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    const mt = g.measureText(text);
+    const asc = mt.actualBoundingBoxAscent || 0, desc = mt.actualBoundingBoxDescent || 0;
+    g.fillText(text, w / 2, h / 2 + (asc - desc) / 2);
+    return c.toDataURL('image/png');
+  } catch (e) { return null; }
+}
+
 function objectFitToScaleMode(objectFit) {
   switch (objectFit) {
     case 'fill':       return 'FILL';
@@ -3574,6 +3679,13 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
       }
     }
 
+    // Figma's SVG parser doesn't know CSS custom properties (fill="var(--x)" → black).
+    if (/var\(\s*--/.test(svgMarkup)) {
+      const svgCs = _GCS(el);
+      svgMarkup = svgMarkup.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/g, (m, prop, fb) =>
+        (svgCs.getPropertyValue(prop) || '').trim() || (fb || '').trim() || 'none');
+    }
+
     if (!/<svg\b[^>]*\sxmlns\s*=/i.test(svgMarkup)) {
       svgMarkup = svgMarkup.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
     }
@@ -3636,10 +3748,63 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     // so "Melhorar importação" can upgrade later; fetched only with OPT_HIRES.
     let hiResSrc = null;
     try { hiResSrc = pickImgHiResSrc(el, src); } catch (e) {}
+    // SVG file → editable vector (fill/contain keep the SVG's own aspect
+    // handling). On any failure the <img> stays a bitmap.
+    const fit = cs.objectFit || 'fill';
+    if ((fit === 'fill' || fit === 'contain') && /^data:image\/svg\+xml|\.svg([?#]|$)/i.test(src)) {
+      try {
+        const txt = src.startsWith('data:') ? await (await fetch(src)).text() : await fetchText(src);
+        const at = txt ? txt.search(/<svg\b/i) : -1;
+        if (at >= 0 && txt.length < 2 * 1024 * 1024) {
+          let svg = txt.slice(at).replace(/^<svg\b([^>]*)>/i, (m, a) => '<svg' + a.replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*')/gi, '') + ' width="' + w + '" height="' + h + '">');
+          if (!/^<svg\b[^>]*\sxmlns\s*=/i.test(svg)) svg = svg.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+          return { type: 'svg', name, x, y, width: w, height: h, outerHTML: svg, opacity: op, src, _flex: { ...fc, zIndex } };
+        }
+      } catch (e) {}
+    }
     return {
       type: 'img', name, x, y, width: w, height: h, src, hiResSrc, opacity: op,
       scaleMode:    objectFitToScaleMode(cs.objectFit),
+      objectPosition: cs.objectFit === 'cover' ? parseImagePosition(cs.objectPosition) : null,
       borderRadius: parseBorderRadius(cs),
+      _flex: { ...fc, zIndex },
+    };
+  }
+
+  // ── Simple <ul>/<ol>: every item is plain text → one native Figma list ──
+  if (depth > 0 && (el.tagName === 'UL' || el.tagName === 'OL') && !hasContainerStyling(el, cs)) {
+    const LIST_TYPES = { disc: 'UNORDERED', circle: 'UNORDERED', square: 'UNORDERED', decimal: 'ORDERED' };
+    const listType = LIST_TYPES[cs.listStyleType];
+    const items = Array.from(el.children).filter(li => _GCS(li).display !== 'none');
+    const simple = listType && items.length > 0 && items.every(li => {
+      const lcs = _GCS(li);
+      return li.tagName === 'LI' && lcs.display === 'list-item' && isTextLeaf(li, lcs) && !li.querySelector('ul,ol,img,svg');
+    });
+    if (simple) {
+      let fullText = '';
+      const ranges = [];
+      items.forEach((li, i) => {
+        const rt = buildRichText(li);
+        if (i) fullText += '\n';
+        const off = fullText.length;
+        fullText += rt.fullText.replace(/\n/g, ' ');
+        rt.ranges.forEach(r => ranges.push({ ...r, start: r.start + off, end: r.end + off }));
+      });
+      return {
+        type: 'rich_text', name, x, y, width: w, height: h, opacity: op, autoWidth: false,
+        fullText, ranges, maxLines: null, listType,
+        textShadows: parseBoxShadows(cs.textShadow),
+        mixBlendMode: cs.mixBlendMode || 'normal',
+        _flex: { ...fc, zIndex },
+      };
+    }
+  }
+  // ── Icon font glyph (Font Awesome, Material Icons…) → bitmap at 2x ───────
+  const iconSrc = iconFontDataUrl(el, cs, w, h);
+  if (iconSrc) {
+    return {
+      type: 'img', name: name || 'icon', x, y, width: w, height: h, src: iconSrc, opacity: op,
+      scaleMode: 'FILL', borderRadius: parseBorderRadius(cs),
       _flex: { ...fc, zIndex },
     };
   }
@@ -3674,7 +3839,18 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     // Threshold 1.1× matches code.js. Was 1.3×, which caused false negatives for
     // elements with tall line-height (e.g. line-height:1.8 at 14px → 25.2px height,
     // above the old 1.3×14×1.2=21.8 threshold → wrongly treated as multi-line).
-    const isSingleLine   = h <= lineH * 1.1;
+    // Real line count from the rendered line boxes: line-height "normal" makes the
+    // height heuristic miss single-line labels (they then wrap with a wider font).
+    let measuredSingle = false;
+    try {
+      const rg = el.ownerDocument.createRange(); rg.selectNodeContents(el);
+      const rects = Array.from(rg.getClientRects()).filter(q => q.width > 0 && q.height > 0);
+      if (rects.length) {
+        const top0 = Math.min(...rects.map(q => q.top));
+        measuredSingle = rects.every(q => q.top < top0 + lineH * 0.6);
+      }
+    } catch (e) {}
+    const isSingleLine   = measuredSingle || h <= lineH * 1.1;
 
     // Determine autoWidth by CSS intent, not by arbitrary geometric thresholds.
     //
@@ -3718,9 +3894,11 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
 
     return {
       type: 'rich_text', name, x, y, width: w, height: h, opacity: op, autoWidth,
+      singleLine:   isSingleLine,
       fullText:     rt.fullText,
       ranges:       rt.ranges,
       maxLines:     rt.maxLines,
+      textShadows:  parseBoxShadows(cs.textShadow),
       mixBlendMode: cs.mixBlendMode || 'normal',
       _flex: { ...fc, zIndex },
     };
@@ -3730,33 +3908,96 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
   // Inputs have no child nodes and no textContent, but may have typed value or
   // placeholder text that the designer needs to see. We create a text child
   // inside the input's bounding rect so the label is visible in Figma.
-  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
-    const inputFxs   = extractFrameStyles(cs);
-    const inputText  = (el.value || el.placeholder || '').trim();
-    const inputChildren = [];
-    if (inputText) {
-      const tSt = extractTextStyles(cs);
-      // Show value in solid color; show placeholder in reduced opacity.
-      if (!el.value && el.placeholder) {
-        tSt.color = tSt.color
-          ? { ...tSt.color, a: (tSt.color.a || 1) * 0.5 }
-          : { r: 0, g: 0, b: 0, a: 0.4 };
+  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') {
+    const itype = el.tagName === 'INPUT' ? (el.type || 'text').toLowerCase() : '';
+    const native = cs.appearance !== 'none' && cs.webkitAppearance !== 'none';
+    const svgOf = (body) => ({
+      type: 'svg', name, x, y, width: w, height: h, opacity: op,
+      outerHTML: '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' + body + '</svg>',
+      _flex: { ...fc, zIndex },
+    });
+    const accent = (cs.accentColor && cs.accentColor !== 'auto') ? cs.accentColor : '#0075ff'; // azul padrão do Chromium
+
+    // Checkbox / radio nativos: desenho marcado/desmarcado (toggles role=switch ficam no CSS).
+    if ((itype === 'checkbox' || itype === 'radio') && native && el.getAttribute('role') !== 'switch') {
+      const on = el.checked, dim = el.disabled ? ' opacity="0.5"' : '';
+      if (itype === 'radio') {
+        const r = Math.min(w, h) / 2;
+        return svgOf('<g' + dim + '><circle cx="' + w / 2 + '" cy="' + h / 2 + '" r="' + (r - 0.5) + '" fill="#fff" stroke="' + (on ? accent : '#767676') + '"/>' +
+          (on ? '<circle cx="' + w / 2 + '" cy="' + h / 2 + '" r="' + (r * 0.5) + '" fill="' + accent + '"/>' : '') + '</g>');
       }
-      const padL = Math.round(parsePx(cs.paddingLeft));
-      const padT = Math.round(parsePx(cs.paddingTop));
-      inputChildren.push({
-        type: 'rich_text',
-        name: inputText.substring(0, 25),
-        x: padL, y: padT,
-        width:  Math.max(1, w - padL - Math.round(parsePx(cs.paddingRight))),
-        height: Math.max(1, h - padT - Math.round(parsePx(cs.paddingBottom))),
-        opacity: 1,
-        autoWidth: false,
-        fullText: inputText,
-        ranges: [{ start: 0, end: inputText.length, styles: tSt }],
-        _flex: { flexGrow: 0, flexShrink: 1, alignSelf: 'auto', position: 'static' },
-        _marginTop: 0, _marginBottom: 0,
-      });
+      return svgOf('<g' + dim + '><rect x="0.5" y="0.5" width="' + (w - 1) + '" height="' + (h - 1) + '" rx="2" fill="' + (on ? accent : '#fff') + '" stroke="' + (on ? accent : '#767676') + '"/>' +
+        (on ? '<path d="M' + w * 0.22 + ' ' + h * 0.52 + ' L' + w * 0.42 + ' ' + h * 0.72 + ' L' + w * 0.78 + ' ' + h * 0.3 + '" fill="none" stroke="#fff" stroke-width="' + Math.max(1.5, w / 8) + '" stroke-linecap="round" stroke-linejoin="round"/>' : '') + '</g>');
+    }
+    // Range nativo: trilho + preenchido + thumb na posição do valor.
+    if (itype === 'range' && native) {
+      const min = parseFloat(el.min) || 0, max = isNaN(parseFloat(el.max)) ? 100 : parseFloat(el.max);
+      const t = max > min ? Math.max(0, Math.min(1, ((parseFloat(el.value) || 0) - min) / (max - min))) : 0;
+      const tr = Math.min(8, h / 2), cy = h / 2, cx = tr + t * (w - 2 * tr);
+      return svgOf('<rect x="0" y="' + (cy - 2) + '" width="' + w + '" height="4" rx="2" fill="#efefef" stroke="#b2b2b2" stroke-width="0.5"/>' +
+        '<rect x="0" y="' + (cy - 2) + '" width="' + cx + '" height="4" rx="2" fill="' + accent + '"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="' + tr + '" fill="' + accent + '"/>');
+    }
+
+    const inputFxs   = extractFrameStyles(cs);
+    const padL = Math.round(parsePx(cs.paddingLeft)), padR = Math.round(parsePx(cs.paddingRight));
+    const padT = Math.round(parsePx(cs.paddingTop)),  padB = Math.round(parsePx(cs.paddingBottom));
+    const inputChildren = [];
+    const textChild = (text, tSt, tx, tw) => inputChildren.push({
+      type: 'rich_text',
+      name: text.substring(0, 25),
+      x: tx, y: padT,
+      width:  Math.max(1, tw),
+      height: Math.max(1, h - padT - padB),
+      opacity: 1,
+      autoWidth: false,
+      fullText: text,
+      ranges: [{ start: 0, end: text.length, styles: tSt }],
+      _flex: { flexGrow: 0, flexShrink: 1, alignSelf: 'auto', position: 'static' },
+      _marginTop: 0, _marginBottom: 0,
+    });
+    const textW = w - padL - padR;
+    const svgChild = (cname, cx, cy, cw, ch, body) => inputChildren.push({
+      type: 'svg', name: cname, x: cx, y: cy, width: cw, height: ch, opacity: 1,
+      outerHTML: '<svg xmlns="http://www.w3.org/2000/svg" width="' + cw + '" height="' + ch + '" viewBox="0 0 ' + cw + ' ' + ch + '">' + body + '</svg>',
+      _flex: { flexGrow: 0, flexShrink: 0, alignSelf: 'auto', position: 'absolute' },
+    });
+
+    if (el.tagName === 'SELECT') {
+      const opt = el.options && el.options[el.selectedIndex];
+      const label = opt ? (opt.label || opt.text || '').trim() : '';
+      if (label) textChild(label, extractTextStyles(cs), padL, textW - (native ? 16 : 0));
+      if (native) { // seta; com appearance:none a seta (se houver) vem do background do CSS
+        svgChild('chevron', w - padR - 12, Math.round(h / 2 - 3), 10, 6,
+          '<path d="M1 1 L5 5 L9 1" fill="none" stroke="' + cs.color + '" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>');
+      }
+    } else if (itype === 'color') {
+      const sw = Math.max(1, textW), sh = Math.max(1, h - padT - padB);
+      svgChild('swatch', padL, padT, sw, sh, '<rect width="' + sw + '" height="' + sh + '" fill="' + (/^#[0-9a-f]{6}$/i.test(el.value) ? el.value : '#000000') + '"/>');
+    } else if (itype === 'file') {
+      const f = el.files && el.files.length ? (el.files.length > 1 ? el.files.length + ' arquivos' : el.files[0].name) : 'Nenhum arquivo escolhido';
+      const tSt = extractTextStyles(cs);
+      const bw = Math.min(textW, Math.round(parsePx(cs.fontSize) * 7.5));
+      const bh = Math.max(2, h - padT - padB);
+      svgChild('button', padL, padT, Math.max(2, bw), bh, '<rect x="0.5" y="0.5" width="' + (Math.max(2, bw) - 1) + '" height="' + (bh - 1) + '" rx="2" fill="#efefef" stroke="#767676"/>');
+      textChild('Escolher arquivo', tSt, padL + 6, bw - 6);
+      textChild(f, tSt, padL + bw + 6, textW - bw - 6);
+    } else {
+      const ph = !el.value && el.placeholder;
+      let inputText = (el.value || el.placeholder || '').trim();
+      if (!inputText && /^(date|time|datetime-local|month|week)$/.test(itype)) {
+        inputText = { date: 'dd/mm/aaaa', time: '--:--', 'datetime-local': 'dd/mm/aaaa --:--', month: '---------- de ----', week: 'Semana --, ----' }[itype];
+      }
+      if (inputText) {
+        let tSt = extractTextStyles(cs);
+        if (ph) { // ::placeholder do CSS (cor, estilo); fallback: cor do texto a 50%
+          let pcs = null;
+          try { pcs = _GCS(el, '::placeholder'); } catch (e) {}
+          if (pcs && pcs.color) tSt = extractTextStyles(pcs);
+          else tSt.color = tSt.color ? { ...tSt.color, a: (tSt.color.a || 1) * 0.5 } : { r: 0, g: 0, b: 0, a: 0.4 };
+        }
+        textChild(inputText, tSt, padL, textW);
+      }
     }
     return {
       type: 'frame', name, x, y, width: w, height: h,
@@ -3810,10 +4051,6 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
   // Skip margin spacer injection for table elements — tables have no CSS margins
   // between rows, and the polyfilled flex layout handles row spacing via Auto Layout.
   // Running spacers on table frames would misinterpret cell borders/padding as gaps.
-  if (!PIXEL_PERFECT && !isTableDisplay) {
-    injectAutoMarginSpacers(children, el, cs, rect, rootRect, w, layout);
-  }
-
   // Pseudo-elements as synthetic children at the start/end.
   const before = extractPseudo(el, '::before', rect, rootRect);
   const after  = extractPseudo(el, '::after',  rect, rootRect);
@@ -3828,9 +4065,16 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     children.reverse();
   }
 
+  // Margins → padding / itemSpacing / spacers / wrappers (needs visual order).
+  let finalLayout = layout;
+  if (!PIXEL_PERFECT && !isTableDisplay) {
+    finalLayout = inlineRunLayout(children, cs, layout) || layout;
+    applyFlexMargins(children, rect, rootRect, finalLayout);
+  }
+
   // Z-Index sorting: block layouts sort all children; Auto Layout only sorts
   // absolute-positioned children (flow children must stay in DOM order).
-  if (layout.layout === 'block') {
+  if (finalLayout.layout === 'block') {
     sortChildrenByZIndex(children);
   } else {
     const flow = children.filter(c => !c._flex || c._flex.position !== 'absolute');
@@ -3844,7 +4088,7 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     type:   'frame',
     name, x, y, width: w, height: h,
     styles:   extractFrameStyles(cs),
-    layout,
+    layout: finalLayout,
     children,
     _flex:    { ...fc, zIndex },
   };
@@ -4098,6 +4342,9 @@ function applySemanticName(ir, el) {
     ir.nodeKey = ir.nodeKey || ir.name;
     ir.role = info.kind;
     ir.name = info.name;
+    // Modifier/state classes tell variants apart (code.js SECTION 11).
+    const mods = Array.from(el.classList || []).filter(c => /^[a-z][\w-]*--[\w-]+$|^(is|has)-[\w-]+$|^(active|selected|current|disabled|open)$/i.test(c));
+    if (mods.length) ir.variant = mods.sort().join(' ');
   } catch (e) { /* naming is cosmetic */ }
 }
 
@@ -4134,6 +4381,13 @@ async function collectChildren(el, rootRect, depth, parentCs, parentOpacity, par
           } else {
             ir._marginTop    = Math.round(parsePx(nodeCs.marginTop));
             ir._marginBottom = Math.round(parsePx(nodeCs.marginBottom));
+            ir._margin  = [nodeCs.marginTop, nodeCs.marginRight, nodeCs.marginBottom, nodeCs.marginLeft].map(parsePx);
+            ir._display = nodeCs.display;
+            // getComputedStyle resolves margin:auto to px; the typed OM keeps the keyword.
+            if (/flex/.test(parentCs && parentCs.display || '')) {
+              try { const m = node.computedStyleMap(); ir._marginAuto = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'].map(k => String(m.get(k)) === 'auto'); } catch (e) {}
+            }
+            if (nodeCs.aspectRatio && nodeCs.aspectRatio !== 'auto') ir.aspectRatio = nodeCs.aspectRatio;
             if (OPT_NAMES) applySemanticName(ir, node);
             else if (!ir.name || ir.name === 'Frame') ir.name = inferContextualName(node, nodeCs);
             if (_HOVER_TARGETS && _HOVER_TARGETS.has(node)) await captureHoverState(node, ir, rootRect, depth + 1, parentRect, parentCs);
@@ -4180,11 +4434,14 @@ function extractDirectTextNode(textNode, parentCs, rootRect, parentOpacity) {
     : rawText.trim();
   if (!text) return null;
 
-  let tRect;
+  let tRect, singleLine = false;
   try {
     const range = _CDOC.createRange();
     range.selectNode(textNode);
     tRect = range.getBoundingClientRect();
+    // One line box → Figma sizes it to the loaded font instead of wrapping it.
+    const rs = Array.from(range.getClientRects()).filter(q => q.width > 0 && q.height > 0);
+    singleLine = rs.length > 0 && rs.every(q => q.top < rs[0].top + q.height * 0.6);
   } catch (e) {
     return null;
   }
@@ -4200,6 +4457,7 @@ function extractDirectTextNode(textNode, parentCs, rootRect, parentOpacity) {
     width:    tRect.width,
     height:   tRect.height,
     opacity:  parentOpacity,
+    singleLine,
     fullText: displayText,
     ranges:   [linkHrefFor(textNode.parentElement)
                  ? { start: 0, end: displayText.length, styles: st, href: linkHrefFor(textNode.parentElement) }
@@ -4221,118 +4479,170 @@ function sortChildrenByZIndex(children) {
   children.sort((a, b) => ((a._flex && a._flex.zIndex) || 0) - ((b._flex && b._flex.zIndex) || 0));
 }
 
+const _inFlowIR = c => !(c._flex && (c._flex.position === 'absolute' || c._flex.position === 'fixed'));
+const _alignKey = a => a === 'center' ? 'center' : (a === 'flex-end' || a === 'end') ? 'end'
+  : (!a || a === 'stretch' || a === 'normal' || a === 'auto') ? 'stretch' : 'start';
+const _flexBox = (kind) => ({
+  layout: 'flex', direction: kind.direction, gap: 0, gapCross: 0, justify: kind.justify || 'flex-start',
+  align: kind.align || 'flex-start', wrap: false, padding: kind.padding || [0, 0, 0, 0],
+  minWidth: 0, maxWidth: 1e9, minHeight: 0, maxHeight: 1e9,
+});
+
 /**
- * Reifies per-child margins and `margin:auto` spacers as fixed/grow spacer
- * frames in flex-column parents. Figma's Auto Layout exposes a single
- * `itemSpacing` for every gap between siblings — there is no per-child margin.
- * To preserve HTML's per-child margin-top / margin-bottom and flex-grow
- * spacers (e.g. `margin-top: auto`), we measure each inter-child gap from
- * the actual layout and insert spacer frames that encode the true gap, then
- * zero the parent's `layout.gap` so the spacers own the spacing.
- *
- * A spacer is grow-1 when the observed gap exceeds the declared margins by
- * a meaningful amount (margin:auto case); otherwise it is a fixed-height
- * rectangle matching the observed gap.
- *
- * Only runs for flex-column parents with justify-content: flex-start —
- * other justify modes already distribute free space themselves.
+ * Block container whose in-flow children are inline-level boxes on ONE line
+ * (inline-block / inline-flex next to text) → horizontal Auto Layout, so the
+ * run stays editable instead of frozen at absolute x/y. The cross alignment
+ * is the one that reproduces most rendered offsets; a constant offset (the
+ * line's descent under a baseline-aligned run) goes to the padding.
+ * shortcut: runs that break across lines keep the block layout (exact x/y); add layoutWrap if needed.
  * @private
  */
-function injectAutoMarginSpacers(children, el, cs, rect, rootRect, w, layout) {
-  const isFlex    = cs.display === 'flex' || cs.display === 'inline-flex';
-  const isFlexCol = isFlex && (cs.flexDirection === 'column' || cs.flexDirection === 'column-reverse');
-  if (!isFlexCol || children.length <= 1) return;
+function inlineRunLayout(children, cs, layout) {
+  if (!layout || layout.layout !== 'block' || children.length < 2) return null;
+  const INLINE = /^(inline|inline-block|inline-flex|inline-grid)$/;
+  if (!children.every(c => _inFlowIR(c) && (c.type === 'text' || c.type === 'rich_text' || INLINE.test(c._display || '')))) return null;
+  if (!children.some(c => INLINE.test(c._display || ''))) return null;
+  const top = Math.max.apply(null, children.map(c => c.y)), bottom = Math.min.apply(null, children.map(c => c.y + c.height));
+  if (top >= bottom) return null;                                     // more than one line
+  for (let i = 1; i < children.length; i++) if (children[i].x < children[i - 1].x + children[i - 1].width - 1) return null;
+  const ta = cs.textAlign;
+  const justify = ta === 'center' ? 'center' : (ta === 'right' || ta === 'end') ? 'flex-end' : (ta === 'left' || ta === 'start' || !ta) ? 'flex-start' : null;
+  if (!justify) return null;
+  return Object.assign({}, layout, _flexBox({ direction: 'row', justify, align: 'auto-pick', padding: layout.padding.slice() }), { _inlineRun: true });
+}
 
-  const jc = cs.justifyContent;
-  const isFlexStart = jc === 'flex-start' || jc === 'start' || jc === 'normal' || !jc;
-  if (!isFlexStart) return;
+/**
+ * Turns child margins into what Figma Auto Layout can express:
+ *   - leading offset of the first child / trailing margin of the last → padding
+ *   - uniform gaps between siblings → itemSpacing
+ *   - uneven gaps → fixed spacer frames; `margin:auto` gaps → grow spacers
+ *   - cross-axis margins (incl. `margin: 0 auto`) → a transparent wrapper
+ *     frame per child whose padding/alignment reproduces the offset
+ * Also: flex-grow children whose rendered sizes Figma's FILL (equal shares of
+ * free space) would not reproduce, and non-auto flex-basis → FIXED.
+ * Runs only for non-wrapping flex parents (incl. inline runs).
+ * @private
+ */
+function applyFlexMargins(children, rect, rootRect, layout) {
+  if (!layout || layout.layout !== 'flex' || layout.wrap || layout._isTable || layout._isTr || layout._isTd) return;
+  if (!children.some(_inFlowIR)) return;
+  const row = layout.direction === 'row';
+  const pad = layout.padding = (layout.padding || [0, 0, 0, 0]).slice();
+  const ox = rect.left - rootRect.left, oy = rect.top - rootRect.top;
+  const mS = c => row ? c.x : c.y, mE = c => row ? c.x + c.width : c.y + c.height;
+  const cS = c => row ? c.y : c.x, cE = c => row ? c.y + c.height : c.x + c.width;
+  const MS = row ? 3 : 0, ME = row ? 1 : 2, CS = row ? 0 : 3, CE = row ? 2 : 1;   // [t,r,b,l] indices
+  const auto = (c, k) => !!(c._marginAuto && c._marginAuto[k]);
+  const mg = (c, k) => (c._margin && c._margin[k]) || 0;
+  const cStart = row ? oy + pad[0] : ox + pad[3];
+  const cEnd = row ? oy + rect.height - pad[2] : ox + rect.width - pad[1];
 
-  const padTop     = parsePx(cs.paddingTop);
-  const padLeft    = parsePx(cs.paddingLeft);
-  const padRight   = parsePx(cs.paddingRight);
-  const rowGap     = parsePx(cs.rowGap);
-  const parentRelX = rect.left - rootRect.left;
-  const parentRelY = rect.top  - rootRect.top;
-  const innerW     = Math.max(1, w - padLeft - padRight);
-
-  // In-flow children only — absolute/fixed stay untouched.
-  const isInFlow = (c) => !(c._flex && (c._flex.position === 'absolute' || c._flex.position === 'fixed'));
-
-  // Pass 1: measure the real gap between each consecutive in-flow pair.
-  // Decide up-front whether spacers are needed at all.
-  const pairs = [];
-  let prev = null;
-  let hasNonUniformGap = false;
-
-  for (const child of children) {
-    if (!isInFlow(child)) continue;
-    if (prev) {
-      const prevBottom = (prev.y - parentRelY) + prev.height;
-      const thisTop    = child.y - parentRelY;
-      const observed   = Math.max(0, Math.round(thisTop - prevBottom));
-      const declared   = (prev._marginBottom || 0) + (child._marginTop || 0) + rowGap;
-      const grow       = observed > declared + 4;
-      if (observed !== rowGap) hasNonUniformGap = true;
-      pairs.push({ prev, child, observed, declared, grow });
+  // ── Inline run: pick the cross alignment that fits most children ────────
+  if (layout.align === 'auto-pick') {
+    let best = null;
+    for (const key of ['flex-start', 'center', 'flex-end']) {
+      const offs = children.map(c => key === 'flex-start' ? cS(c) - cStart : key === 'flex-end' ? cEnd - cE(c) : (cS(c) - cStart) - (cEnd - cE(c)));
+      const k = key === 'center' ? 0 : Math.min.apply(null, offs);
+      const misses = offs.filter(o => Math.abs(o - k) > 1).length;
+      if (!best || misses < best.misses) best = { key, k, misses };
     }
-    prev = child;
+    layout.align = best.key;
+    if (best.k > 0.5) pad[best.key === 'flex-start' ? CS : CE] += Math.round(best.k);
+    return applyFlexMargins(children, rect, rootRect, layout);
   }
 
-  if (!hasNonUniformGap) return;
-
-  // Pass 2: rebuild the children list with spacers for every observed gap.
-  const withSpacers = [];
-  let pairIdx = 0;
-
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i];
-    withSpacers.push(child);
-    if (!isInFlow(child)) continue;
-
-    // Locate the pair whose "prev" is this child. If none (last in-flow child),
-    // no trailing spacer is needed.
-    const pair = pairs[pairIdx];
-    if (!pair || pair.prev !== child) continue;
-    pairIdx++;
-
-    const gap = pair.observed;
-    if (gap <= 0 && !pair.grow) continue;
-
-    const spacerH = Math.max(0, gap);
-    const spacerY = (child.y - parentRelY) + child.height;
-
-    withSpacers.push({
-      type:    'frame',
-      name:    'spacer',
-      x:       parentRelX + padLeft,
-      y:       parentRelY + spacerY,
-      width:   innerW,
-      height:  spacerH,
-      styles:  {},
-      layout:  {
-        layout: 'flex', direction: 'column', gap: 0, gapCross: 0,
-        justify: 'flex-start', align: 'flex-start',
-        wrap: false, padding: [0, 0, 0, 0],
-        minWidth: 0, maxWidth: 1e9, minHeight: 0, maxHeight: 1e9,
-      },
-      children: [],
-      _flex:   {
-        flexGrow:   pair.grow ? 1 : 0,
-        flexShrink: pair.grow ? 1 : 0,
-        alignSelf:  'stretch',
-        position:   'static',
-      },
-      _marginTop: 0, _marginBottom: 0,
-      isSpacer: true,
-    });
+  // ── Cross axis: wrap children whose margins Figma can't place ────────────
+  if (!/baseline/.test(layout.align || '')) {
+    const parentKey = _alignKey(layout.align);
+    const span = cEnd - cStart;
+    for (let i = 0; i < children.length; i++) {
+      const c = children[i];
+      if (!_inFlowIR(c) || c.isSpacer) continue;
+      const self = c._flex && c._flex.alignSelf;
+      if (/baseline/.test(self || '')) continue;
+      if (!(mg(c, CS) || mg(c, CE) || auto(c, CS) || auto(c, CE) || layout._inlineRun)) continue;
+      const isText = c.type === 'text' || c.type === 'rich_text';
+      const own = _alignKey(self && self !== 'auto' && self !== 'normal' ? self : layout.align);
+      const fills = own === 'stretch' && !(isText && (row || c.autoWidth));
+      const key = fills ? 'stretch' : (parentKey === 'stretch' ? 'start' : parentKey);
+      const size = cE(c) - cS(c);
+      const pStart = fills ? cStart : key === 'center' ? cStart + (span - size) / 2 : key === 'end' ? cEnd - size : cStart;
+      if (Math.abs(pStart - cS(c)) <= 1 && Math.abs((fills ? span : size) - size) <= 1) continue;
+      const aS = auto(c, CS), aE = auto(c, CE);
+      const wp = [0, 0, 0, 0];
+      let align = fills ? 'stretch' : 'flex-start';
+      if (aS && aE) align = 'center';
+      else if (aS) { align = 'flex-end'; wp[CE] = Math.max(0, cEnd - cE(c)); }
+      else { wp[CS] = Math.max(0, cS(c) - cStart); if (fills) wp[CE] = Math.max(0, cEnd - cE(c)); }
+      c._flex = Object.assign({}, c._flex, { alignSelf: align === 'center' ? 'auto' : align });
+      children[i] = {
+        type: 'frame', name: 'margin', isMarginWrapper: true,
+        x: row ? c.x : cStart, y: row ? cStart : c.y,
+        width: row ? c.width : span, height: row ? span : c.height,
+        styles: {}, layout: _flexBox({ direction: row ? 'row' : 'column', align, padding: wp }),
+        children: [c],
+        _flex: { flexGrow: (c._flex && c._flex.flexGrow) || 0, flexShrink: 0, alignSelf: 'stretch', position: 'static',
+                 wSemantic: row ? c._flex.wSemantic : 'fill', hSemantic: row ? 'fill' : c._flex.hSemantic, flexBasis: c._flex.flexBasis },
+        _margin: c._margin, _marginAuto: c._marginAuto,
+      };
+    }
   }
 
-  if (withSpacers.length !== children.length) {
-    children.length = 0;
-    withSpacers.forEach(c => children.push(c));
-    // Spacers now own the spacing — the parent must not add its own gap on top.
-    if (layout && layout.layout === 'flex') layout.gap = 0;
+  // ── Main axis: leading/trailing → padding, gaps → itemSpacing or spacers ─
+  const jc = layout.justify;
+  if (!jc || /^(normal|flex-start|start|left)$/.test(jc)) {
+    const kids = children.filter(_inFlowIR);
+    const lead = mS(kids[0]) - (row ? ox + pad[3] : oy + pad[0]);
+    if (lead > 0.5) pad[MS] += Math.round(lead);
+    const last = kids[kids.length - 1];
+    if (mg(last, ME) > 0 && !auto(last, ME)) pad[ME] += Math.round(mg(last, ME));
+    const gaps = [], grows = [];
+    for (let i = 1; i < kids.length; i++) {
+      gaps.push(mS(kids[i]) - mE(kids[i - 1]));
+      grows.push(auto(kids[i - 1], ME) || auto(kids[i], MS));
+    }
+    const uniform = gaps.every(g => Math.abs(g - gaps[0]) <= 0.5) && !grows.some(Boolean);
+    if (gaps.length && uniform && gaps[0] >= 0) layout.gap = Math.round(gaps[0]);
+    else if (gaps.length) {
+      const out = [];
+      for (const c of children) {
+        const k = kids.indexOf(c);
+        if (k > 0 && (gaps[k - 1] > 0.5 || grows[k - 1])) {
+          const g = Math.max(0, gaps[k - 1]);
+          out.push({
+            type: 'frame', name: 'spacer', isSpacer: true,
+            x: row ? mE(kids[k - 1]) : cStart, y: row ? cStart : mE(kids[k - 1]),
+            width: row ? g : 1, height: row ? 1 : g,
+            styles: {}, layout: _flexBox({ direction: row ? 'row' : 'column' }), children: [],
+            _flex: { flexGrow: grows[k - 1] ? 1 : 0, flexShrink: 0, alignSelf: 'flex-start', position: 'static',
+                     wSemantic: 'fixed', hSemantic: 'fixed' },
+            _marginTop: 0, _marginBottom: 0,
+          });
+        }
+        out.push(c);
+      }
+      children.length = 0;
+      out.forEach(c => children.push(c));
+      layout.gap = 0;
+    }
   }
+
+  // ── flex-grow / flex-basis → FILL only when FILL reproduces the sizes ────
+  // Figma splits free space equally between FILL children (flex: 1 1 0); CSS
+  // adds it on top of each flex-basis. Unequal grown sizes → FIXED.
+  const semKey = row ? 'wSemantic' : 'hSemantic';
+  const freeze = c => {
+    c._flex = Object.assign({}, c._flex, { flexGrow: 0 });
+    c._flex[semKey] = 'fixed';
+    if (c.isMarginWrapper) freeze(c.children[0]);
+  };
+  const growing = children.filter(c => _inFlowIR(c) && c._flex && c._flex.flexGrow > 0);
+  const sizes = growing.map(c => mE(c) - mS(c));
+  if (growing.length > 1 && sizes.some(v => Math.abs(v - sizes[0]) > 1)) growing.forEach(freeze);
+  children.forEach(c => {
+    const b = c._flex && c._flex.flexBasis;
+    if (b && b !== 'auto' && b !== 'content' && _inFlowIR(c) && !c.isSpacer && !(c._flex.flexGrow > 0)) freeze(c);
+  });
 }
 
 
@@ -5014,14 +5324,23 @@ async function renderAndExtract(htmlStr, viewport, theme) {
 const HOVER_FORCE_CLASS   = '__h2f-hover';
 const HOVER_MAX_TARGETS   = 50;
 const HOVER_MAX_SUBTREE   = 300;
-/** Map<Element, string> alvo → chave (seletores :hover que o atingem). Null = desligado. */
+// Estados forçados por classe. focus/disabled seguem o mesmo caminho do hover
+// e viram variantes extras (ir.states) no mesmo component set.
+const STATE_DEFS = [
+  { state: 'hover',    re: /^:hover(?![\w-])/i,               cls: HOVER_FORCE_CLASS },
+  { state: 'focus',    re: /^:focus(-visible)?(?![\w-])/i,    cls: '__h2f-focus' },
+  { state: 'disabled', re: /^:disabled(?![\w-])/i,            cls: '__h2f-disabled' },
+];
+const STATE_ANY_RE = /:(hover|focus|focus-visible|disabled)(?![\w-])/i;
+/** Map<Element, {estado: chave}> alvo → chave (seletores que o atingem). Null = desligado. */
 let _HOVER_TARGETS = null;
 /** WeakMap<Element, {'': info, '::before': info, '::after': info}> transitions pré-congelamento. */
 let _HOVER_TRANS   = new WeakMap();
 let _HOVER_BUSY    = false;
 
 /** Índices de ':hover' de nível superior (fora de parênteses/colchetes/aspas). */
-function hoverTopLevelIndexes(sel) {
+function hoverTopLevelIndexes(sel, def) {
+  const re = (def || STATE_DEFS[0]).re;
   const out = [];
   let depth = 0, quote = null;
   for (let i = 0; i < sel.length; i++) {
@@ -5031,9 +5350,9 @@ function hoverTopLevelIndexes(sel) {
     if (ch === '"' || ch === "'") { quote = ch; continue; }
     if (ch === '(' || ch === '[') depth++;
     else if (ch === ')' || ch === ']') depth--;
-    else if (depth === 0 && ch === ':' && sel[i + 1] !== ':' && sel[i - 1] !== ':' &&
-             sel.substr(i, 6).toLowerCase() === ':hover' && !/[\w-]/.test(sel[i + 6] || '')) {
-      out.push(i);
+    else if (depth === 0 && ch === ':' && sel[i + 1] !== ':' && sel[i - 1] !== ':') {
+      const m = re.exec(sel.slice(i));
+      if (m) out.push({ i, len: m[0].length });
     }
   }
   return out;
@@ -5050,12 +5369,12 @@ function hoverIsCombinatorAt(sel, i) {
  * `.card:hover .title` → `.card`; `.nav li:hover > a` → `.nav li`.
  * Retorna null quando o composto fica vazio/universal (`:hover`, `* :hover`).
  */
-function hoverTargetSelector(sel) {
-  const idx = hoverTopLevelIndexes(sel);
+function hoverTargetSelector(sel, def) {
+  const idx = hoverTopLevelIndexes(sel, def);
   if (!idx.length) return null;
-  const last = idx[idx.length - 1];
+  const last = idx[idx.length - 1].i;
   // fim do composto: próximo combinador de nível superior
-  let end = last + 6, depth = 0;
+  let end = last + idx[idx.length - 1].len, depth = 0;
   while (end < sel.length) {
     const ch = sel[end];
     if (ch === '(' || ch === '[') depth++;
@@ -5072,7 +5391,7 @@ function hoverTargetSelector(sel) {
     else if (depth === 0 && hoverIsCombinatorAt(sel, start - 1)) break;
     start--;
   }
-  const strip = s => s.replace(/:hover(?![\w-])/gi, '')
+  const strip = s => s.replace(/:(hover|focus|focus-visible|focus-within|active|disabled)(?![\w-])/gi, '')
     .replace(/::?(before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b(\([^)]*\))?/gi, '');
   const compound = strip(sel.slice(start, end)).trim();
   if (!compound || compound === '*') return null;
@@ -5081,12 +5400,13 @@ function hoverTargetSelector(sel) {
 
 /** Reescreve um seletor: último :hover → classe de força, os anteriores somem
  *  (passar o mouse no filho também deixa os ancestrais em :hover). */
-function hoverRewriteSelector(sel) {
-  const idx = hoverTopLevelIndexes(sel);
+function hoverRewriteSelector(sel, def) {
+  const idx = hoverTopLevelIndexes(sel, def);
+  const cls = (def || STATE_DEFS[0]).cls;
   let out = sel;
   for (let k = idx.length - 1; k >= 0; k--) {
-    const rep = k === idx.length - 1 ? '.' + HOVER_FORCE_CLASS : '';
-    out = out.slice(0, idx[k]) + rep + out.slice(idx[k] + 6);
+    const rep = k === idx.length - 1 ? '.' + cls : '';
+    out = out.slice(0, idx[k].i) + rep + out.slice(idx[k].i + idx[k].len);
   }
   return out;
 }
@@ -5104,7 +5424,7 @@ function hoverCollectRules(iWin, rules, out) {
   for (const r of Array.from(rules || [])) {
     const kind = r.constructor && r.constructor.name;
     if (kind === 'CSSStyleRule') {
-      if (r.selectorText && r.selectorText.indexOf(':hover') !== -1 && r.style && r.style.length) out.push(r);
+      if (r.selectorText && STATE_ANY_RE.test(r.selectorText) && r.style && r.style.length) out.push(r);
     } else if (kind === 'CSSMediaRule') {
       if (hoverMediaMatches(iWin, r.conditionText || (r.media && r.media.mediaText))) hoverCollectRules(iWin, r.cssRules, out);
     } else if (kind === 'CSSSupportsRule') {
@@ -5153,19 +5473,20 @@ function prepareHoverCapture(iDoc, iWin) {
   if (!rules.length) return;
 
   const css = [];
-  const targets = new Map();
-  for (const r of rules) {
-    const sels = splitTopLevelCommas(r.selectorText).filter(s => hoverTopLevelIndexes(s).length);
+  const targets = new Map(); // el → { estado: Set<seletor> }
+  for (const def of STATE_DEFS) for (const r of rules) {
+    const sels = splitTopLevelCommas(r.selectorText).filter(s => hoverTopLevelIndexes(s, def).length);
     if (!sels.length) continue;
-    css.push(sels.map(hoverRewriteSelector).join(', ') + ' { ' + r.style.cssText + ' }');
+    css.push(sels.map(s => hoverRewriteSelector(s, def)).join(', ') + ' { ' + r.style.cssText + ' }');
     for (const s of sels) {
-      const tSel = hoverTargetSelector(s);
+      const tSel = hoverTargetSelector(s, def);
       if (!tSel) continue;
       let found;
       try { found = iDoc.querySelectorAll(tSel); } catch (e) { continue; }
       for (const el of found) {
-        if (!targets.has(el)) targets.set(el, new Set());
-        targets.get(el).add(s);
+        if (!targets.has(el)) targets.set(el, {});
+        const t = targets.get(el);
+        (t[def.state] = t[def.state] || new Set()).add(s);
       }
     }
   }
@@ -5188,7 +5509,9 @@ function prepareHoverCapture(iDoc, iWin) {
     if (cs.display === 'none' || cs.visibility === 'hidden') continue;
     const rc = el.getBoundingClientRect();
     if (rc.width < 1 || rc.height < 1) continue;
-    chosen.set(el, Array.from(targets.get(el)).sort().join(' , '));
+    const keys = {};
+    for (const st in targets.get(el)) keys[st] = Array.from(targets.get(el)[st]).sort().join(' , ');
+    chosen.set(el, keys);
     for (const n of hoverSubtree(el)) {
       if (_HOVER_TRANS.has(n)) continue;
       const rec = {};
@@ -5308,42 +5631,53 @@ function hoverTransitionFor(changes) {
 
 function hoverStripForceClass(ir) {
   if (!ir) return;
-  if (typeof ir.name === 'string' && ir.name.indexOf(HOVER_FORCE_CLASS) !== -1) {
-    ir.name = ir.name.replace('.' + HOVER_FORCE_CLASS, '');
-  }
+  if (typeof ir.name === 'string') for (const d of STATE_DEFS) ir.name = ir.name.replace('.' + d.cls, '');
   if (Array.isArray(ir.children)) ir.children.forEach(hoverStripForceClass);
 }
 
 /** Chamado por collectChildren para cada alvo: anexa ir.hover se houver mudança. */
 async function captureHoverState(el, ir, rootRect, depth, parentRect, parentCs) {
   if (_HOVER_BUSY || !_HOVER_TARGETS || !ir || ir.type === 'contents') return;
-  const key = _HOVER_TARGETS.get(el);
-  if (key === undefined) return;
+  const keys = _HOVER_TARGETS.get(el);
+  if (!keys) return;
+  for (const def of STATE_DEFS) {
+    if (keys[def.state] === undefined) continue;
+    const res = await captureOneState(el, ir, def, rootRect, depth, parentRect, parentCs);
+    if (!res) continue;
+    res.key = keys[def.state];
+    if (def.state === 'hover') ir.hover = res;
+    else (ir.states = ir.states || {})[def.state] = res;
+  }
+}
+
+/** Força a classe do estado, re-caminha e devolve { ir, transition } ou null. */
+async function captureOneState(el, ir, def, rootRect, depth, parentRect, parentCs) {
   _HOVER_BUSY = true;
   try {
     const nodes  = hoverSubtree(el);
     const before = hoverSnapshot(nodes);
-    el.classList.add(HOVER_FORCE_CLASS);
-    let hoverIR = null, changes = [];
+    el.classList.add(def.cls);
+    let stIR = null, changes = [];
     try {
       void el.offsetHeight;
       changes = hoverDiff(nodes, before, hoverSnapshot(nodes));
-      if (changes.length) hoverIR = await walkElement(el, rootRect, depth, parentRect, parentCs);
+      if (changes.length) stIR = await walkElement(el, rootRect, depth, parentRect, parentCs);
     } finally {
-      el.classList.remove(HOVER_FORCE_CLASS);
+      el.classList.remove(def.cls);
       void el.offsetHeight;
     }
-    if (!hoverIR || hoverIR.type === 'contents') return;
-    hoverStripForceClass(hoverIR);
-    hoverIR.name = ir.name;
-    if ('_marginTop' in ir)    hoverIR._marginTop    = ir._marginTop;
-    if ('_marginBottom' in ir) hoverIR._marginBottom = ir._marginBottom;
-    // Compara sem os `hover` de alvos internos (já anexados ao IR Default).
-    const noHover = (k, v) => (k === 'hover' ? undefined : v);
-    if (JSON.stringify(hoverIR, noHover) === JSON.stringify(ir, noHover)) return; // hover sem efeito visível
-    ir.hover = { ir: hoverIR, transition: hoverTransitionFor(changes), key };
+    if (!stIR || stIR.type === 'contents') return null;
+    hoverStripForceClass(stIR);
+    stIR.name = ir.name;
+    if ('_marginTop' in ir)    stIR._marginTop    = ir._marginTop;
+    if ('_marginBottom' in ir) stIR._marginBottom = ir._marginBottom;
+    // Compara sem os estados de alvos internos (já anexados ao IR Default).
+    const noStates = (k, v) => (k === 'hover' || k === 'states' ? undefined : v);
+    if (JSON.stringify(stIR, noStates) === JSON.stringify(ir, noStates)) return null; // sem efeito visível
+    return { ir: stIR, transition: hoverTransitionFor(changes) };
   } catch (e) {
-    console.warn('[easyHTML] hover capture failed:', e);
+    console.warn('[easyHTML] ' + def.state + ' capture failed:', e);
+    return null;
   } finally {
     _HOVER_BUSY = false;
   }
@@ -5613,6 +5947,10 @@ async function parseHTML(htmlStr, viewport, theme) {
         ir.x = 0; ir.y = 0;
         ir.isRoot = true;
         ir.name = host.contentDocument.title || 'Root';
+        // Pages with html/body {height:100%} and an inner scroller measure one
+        // viewport tall; grow the root to its content so nothing is cut off.
+        const contentBottom = (ir.children || []).reduce((m, c) => Math.max(m, (c.y || 0) + (c.height || 0)), 0);
+        if (contentBottom > (ir.height || 0)) ir.height = Math.ceil(contentBottom);
         _annotateScrollStick(ir, el);
         if (el.hasAttribute('data-easyhtml-root')) ir._captureLabel = captureRootLabel(el);
         if (el === host.contentDocument.documentElement && ir.styles && !ir.styles.background
@@ -6914,6 +7252,12 @@ async function fetchPageHtml(url) {
   } catch (e) {
     attempts.push('direto: bloqueado por CORS');
   }
+  // Local helper (mcp/server.js): opens the page in this computer's Chrome,
+  // runs its JavaScript and returns the whole page, like SingleFile.
+  const helper = await fetchViaLocalHelper(url);
+  if (helper.html) return { html: helper.html, finalUrl: helper.finalUrl || url };
+  if (helper.httpStatus) attempts.unshift('direto: HTTP ' + helper.httpStatus);
+  attempts.push(helper.error);
   // Some public proxies answer 200 with an error page or JSON: only accept
   // something that looks like HTML.
   const looksLikeHtml = async (r) => {
@@ -6931,9 +7275,34 @@ async function fetchPageHtml(url) {
   const httpErr = /^direto: HTTP (\d+)/.exec(attempts[0] || '');
   const err = new Error(httpErr
     ? 'A página respondeu HTTP ' + httpErr[1] + (httpErr[1] === '404' ? ' (não encontrada). Confira o link.' : '. Tente de novo mais tarde.')
-    : 'Este site não deixou o plugin baixar a página. Capture pela extensão easyHTML no navegador e cole aqui (Ctrl/Cmd+V), ou informe seu proxy em Opções → Proxy.');
+    : helper.offline
+      ? 'Não consegui baixar a página. Ligue o ajudante local (na pasta mcp: npm install e depois npm start) e tente de novo, ou capture pela extensão easyHTML e cole aqui (Ctrl/Cmd+V).'
+      : 'Não consegui baixar a página (' + helper.error + '). Capture pela extensão easyHTML e cole aqui (Ctrl/Cmd+V).');
   err.details = attempts;
   throw err;
+}
+
+/** Returns { html, finalUrl } or { error, offline, httpStatus }. */
+async function fetchViaLocalHelper(url) {
+  // Quick health check first, so a helper that is off doesn't stall the import.
+  const ping = new AbortController();
+  const pt = setTimeout(() => ping.abort(), 1500);
+  try { if (!(await fetch(mcpBaseUrl() + '/health', { signal: ping.signal })).ok) throw new Error('off'); }
+  catch (e) { return { error: 'ajudante local desligado', offline: true }; }
+  finally { clearTimeout(pt); }
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 120000);
+  try {
+    setProgress('indeterminate', 'Abrindo a página no Chrome pelo ajudante local…');
+    const res = await fetch(mcpBaseUrl() + '/render?url=' + encodeURIComponent(url) + '&width=1440',
+      { headers: { 'X-EasyHTML-Client': 'figma-plugin' }, signal: ctrl.signal });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body.html) return body;
+    const st = /HTTP (\d{3})/.exec(body.error || '');
+    return { error: 'ajudante: ' + (body.error || 'HTTP ' + res.status), httpStatus: st ? st[1] : null };
+  } catch (e) {
+    return { error: ctrl.signal.aborted ? 'ajudante: demorou demais' : 'ajudante local desligado', offline: !ctrl.signal.aborted };
+  } finally { clearTimeout(t); }
 }
 
 async function importFromUrl() {
@@ -7340,6 +7709,7 @@ function requestFontCheck(nodes) {
     }
     (n.children || []).forEach(walk);
     if (n.hover && n.hover.ir) walk(n.hover.ir);
+    for (const k in (n.states || {})) walk(n.states[k].ir);
   })({ children: nodes });
   parent.postMessage({ pluginMessage: { type: 'check-fonts', families: Array.from(families), stacks } }, '*');
 }

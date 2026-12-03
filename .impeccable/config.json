@@ -1,0 +1,224 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/components.html"
+        ],
+        "createdAt": "2026-12-03T13:23:51.497Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "overused-font",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/components.html"
+        ],
+        "createdAt": "2026-12-03T13:23:51.677Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/components.html"
+        ],
+        "createdAt": "2026-12-03T13:23:51.814Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/basic.html"
+        ],
+        "createdAt": "2026-12-03T13:23:51.965Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "overused-font",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/basic.html"
+        ],
+        "createdAt": "2026-12-03T13:23:52.095Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/basic.html"
+        ],
+        "createdAt": "2026-12-03T13:23:52.229Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/fonts.html"
+        ],
+        "createdAt": "2026-12-03T13:23:52.363Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "overused-font",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/fonts.html"
+        ],
+        "createdAt": "2026-12-03T13:23:52.534Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/fonts.html"
+        ],
+        "createdAt": "2026-12-03T13:23:52.663Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/gradients.html"
+        ],
+        "createdAt": "2026-12-03T13:23:52.825Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "overused-font",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/gradients.html"
+        ],
+        "createdAt": "2026-12-03T13:23:53.068Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/gradients.html"
+        ],
+        "createdAt": "2026-12-03T13:23:53.246Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/heavy.html"
+        ],
+        "createdAt": "2026-12-03T13:23:53.440Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "overused-font",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/heavy.html"
+        ],
+        "createdAt": "2026-12-03T13:23:53.679Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/heavy.html"
+        ],
+        "createdAt": "2026-12-03T13:23:53.846Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/layout.html"
+        ],
+        "createdAt": "2026-12-03T13:23:53.984Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "overused-font",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/layout.html"
+        ],
+        "createdAt": "2026-12-03T13:23:54.131Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/layout.html"
+        ],
+        "createdAt": "2026-12-03T13:23:54.296Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/text.html"
+        ],
+        "createdAt": "2026-12-03T13:23:54.395Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "overused-font",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/text.html"
+        ],
+        "createdAt": "2026-12-03T13:23:54.588Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures/text.html"
+        ],
+        "createdAt": "2026-12-03T13:23:54.763Z",
+        "reason": "Claude: test fixture for the HTML-to-Figma simulator, content is test input not shipped UI"
+      },
+      {
+        "rule": "overused-font",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures.js"
+        ],
+        "createdAt": "2026-12-03T13:31:06.303Z",
+        "reason": "Claude: fixture generator for the Figma simulator; fonts/colors are test inputs"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures.js"
+        ],
+        "createdAt": "2026-12-03T13:31:06.442Z",
+        "reason": "Claude: fixture generator for the Figma simulator; fonts/colors are test inputs"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "Import HTML/test/figma-sim/fixtures.js"
+        ],
+        "createdAt": "2026-12-03T13:31:06.601Z",
+        "reason": "Claude: fixture generator for the Figma simulator; fonts/colors are test inputs"
+      }
+    ]
+  }
+}

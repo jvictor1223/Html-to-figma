@@ -3,13 +3,20 @@
   "version": "1.0.0",
   "description": "Servidor MCP do easyHTML: agentes de código (Claude Code, Cursor, Codex, VS Code) enviam HTML ou links direto para o Figma.",
   "main": "server.js",
-  "bin": { "easyhtml-mcp": "server.js" },
-  "engines": { "node": ">=18" },
+  "bin": {
+    "easyhtml-mcp": "server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "start": "node server.js",
     "test": "node test/run.js",
     "test:ui": "node test/ui.test.js"
   },
   "license": "MIT",
-  "private": true
+  "private": true,
+  "dependencies": {
+    "puppeteer-core": "^26.0.0"
+  }
 }
