@@ -6075,9 +6075,10 @@ async function parseHTML(htmlStr, viewport, theme) {
         // Any page root without paint: the browser canvas shows (white by default).
         if ((el === host.contentDocument.documentElement || el === host.contentDocument.body) && ir.styles && !ir.styles.background
             && !(ir.styles.backgroundLayers || []).length) {
-          // CSS canvas: <body>'s background paints the whole viewport.
+          // CSS canvas: <html>'s background paints the viewport, else <body>'s.
           const bodyCs = _GCS(host.contentDocument.body);
-          ir.styles.background = parseColor(bodyCs.backgroundColor)
+          ir.styles.background = parseColor(_GCS(host.contentDocument.documentElement).backgroundColor)
+            || parseColor(bodyCs.backgroundColor)
             || (/dark/.test(_GCS(el).colorScheme || '') && !/light/.test(_GCS(el).colorScheme || '')
               ? { r: 0.07, g: 0.07, b: 0.07, a: 1 } : { r: 1, g: 1, b: 1, a: 1 });
         }
