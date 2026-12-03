@@ -3633,6 +3633,13 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     el.style.removeProperty('content-visibility');
   }
 
+  // Screen-reader-only text (.visuallyhidden / .sr-only: 1px box, clipped) is
+  // invisible in the browser; as a Figma text it overlapped logos.
+  if (depth > 0 && w <= 2 && h <= 2 && (cs.position === 'absolute' || cs.position === 'fixed')
+      && ((cs.overflow && cs.overflow !== 'visible') || (cs.clip && cs.clip !== 'auto') || (cs.clipPath && cs.clipPath !== 'none'))) {
+    return null;
+  }
+
   if (w < 1 && h < 1 && depth > 0) {
     // A 0×0 box can still paint descendants: <picture> or <a> wrapping an
     // absolutely positioned <img>, empty positioned anchors with absolute
@@ -4160,8 +4167,10 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
   const zOf = c => (c._flex && c._flex.zIndex) || 0;
   for (const c of children) {
     if (c._flex && c._flex.zAuto && !zOf(c) && c.children) {
-      const zMax = Math.max(0, ...c.children.map(zOf));
-      if (zMax > 0) c._flex.zIndex = zMax;
+      // Lowest positive z: the bulk content, not a small control (play button z:4
+      // inside a video wrapper must not lift the whole video over the headline).
+      const pos = c.children.map(zOf).filter(z => z > 0);
+      if (pos.length) c._flex.zIndex = Math.min(...pos);
     }
   }
   // Z-Index sorting: block layouts sort all children; Auto Layout only sorts

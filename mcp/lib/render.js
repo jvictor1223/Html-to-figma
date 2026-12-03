@@ -163,6 +163,25 @@ async function renderPage(url, opts = {}) {
       scrollTo(0, 0); await new Promise(r => setTimeout(r, 300));
     });
     try { await page.waitForNetworkIdle({ idleTime: 500, timeout: 8000 }); } catch (e) {}
+    // Videos without a poster import empty: their current frame becomes the poster.
+    // (--disable-web-security keeps the canvas readable for cross-origin video.)
+    await page.evaluate(async () => {
+      const vids = Array.from(document.querySelectorAll('video')).filter(v => !v.getAttribute('poster')).slice(0, 30);
+      await Promise.all(vids.map(async v => {
+        try {
+          if (v.readyState < 2) {
+            v.muted = true; v.preload = 'auto';
+            if (!v.currentSrc) v.load();
+            await new Promise(r => { v.addEventListener('loadeddata', r, { once: true }); setTimeout(r, 4000); });
+          }
+          if (v.readyState < 2 || !v.videoWidth) return;
+          const c = document.createElement('canvas');
+          c.width = v.videoWidth; c.height = v.videoHeight;
+          c.getContext('2d').drawImage(v, 0, 0);
+          v.setAttribute('poster', c.toDataURL('image/jpeg', 0.85));
+        } catch (e) { /* unreadable video: keep it as is */ }
+      }));
+    });
     return await page.evaluate(serializePage, { maxAsset: 8 * 1024 * 1024, maxTotal: 45 * 1024 * 1024 });
   } finally {
     if (browser) await browser.close().catch(() => {});
