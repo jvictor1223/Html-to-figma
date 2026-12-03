@@ -7028,6 +7028,12 @@ async function fetchPageHtml(url) {
 
 /** Returns { html, finalUrl } or { error, offline, httpStatus }. */
 async function fetchViaLocalHelper(url) {
+  // Quick health check first, so a helper that is off doesn't stall the import.
+  const ping = new AbortController();
+  const pt = setTimeout(() => ping.abort(), 1500);
+  try { if (!(await fetch(mcpBaseUrl() + '/health', { signal: ping.signal })).ok) throw new Error('off'); }
+  catch (e) { return { error: 'ajudante local desligado', offline: true }; }
+  finally { clearTimeout(pt); }
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 120000);
   try {

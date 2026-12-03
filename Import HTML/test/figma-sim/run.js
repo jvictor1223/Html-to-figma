@@ -92,7 +92,7 @@ add({ name: 'link-com-cors', group: 'Entradas', title: 'Link de site com CORS li
   check(sim, res, ctx) { ctx.expect(hasText(sim, /Título/), 'texto ausente'); ctx.expect(imagePaints(sim) >= 1, 'imagem ausente'); } });
 add({ name: 'link-sem-cors-sem-proxy', group: 'Entradas', title: 'Link de site sem CORS e sem proxy (maioria dos sites)', expectError: true,
   async run(s, b) { await s.url(b.base + '/nocors/basic.html'); },
-  check(sim, res, ctx, s) { ctx.expect(/proxy/i.test(ctx.label), 'mensagem de erro não orienta a configurar o proxy: ' + ctx.label); } });
+  check(sim, res, ctx, s) { ctx.expect(/ajudante|proxy/i.test(ctx.label), 'mensagem de erro não orienta a ligar o ajudante local: ' + ctx.label); } });
 add({ name: 'link-sem-cors-com-proxy', group: 'Entradas', title: 'Link sem CORS com proxy configurado', settings: b => ({ proxy: b.base + '/proxy?url=' }),
   async run(s, b) { await s.url(b.base + '/nocors/images.html'); },
   check(sim, res, ctx) { ctx.expect(imagePaints(sim) >= 5, 'poucas imagens via proxy: ' + imagePaints(sim)); } });
