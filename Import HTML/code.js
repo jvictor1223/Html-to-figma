@@ -1857,10 +1857,11 @@ function hasExtraMainSize(childIR, parentIsRow) {
   });
   if (parentIsRow) {
     var naturalW = computeNaturalWidth(childIR, layout, inFlow);
-    return (childIR.width || 0) > naturalW + 2;
+    // Larger: CSS-enforced size. Clearly smaller: shrunk by flex-shrink (HUG would re-grow it).
+    return (childIR.width || 0) > naturalW + 2 || naturalW - (childIR.width || 0) > Math.max(2, naturalW * 0.08);
   }
   var naturalH = computeNaturalHeight(childIR, layout, inFlow);
-  return (childIR.height || 0) > naturalH + 2;
+  return (childIR.height || 0) > naturalH + 2 || naturalH - (childIR.height || 0) > Math.max(2, naturalH * 0.08);
 }
 
 /**
@@ -1998,6 +1999,8 @@ async function buildFigmaNode(ir) {
       if (ir.selector) built.setPluginData('easyhtml-selector', ir.selector);
     } catch (e) {}
   }
+  // CSS aspect-ratio → proportion locked in Figma.
+  if (built && ir.aspectRatio) { try { built.lockAspectRatio(); } catch (e) {} }
   return built;
 }
 

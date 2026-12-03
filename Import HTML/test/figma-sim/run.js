@@ -295,6 +295,122 @@ pageCase('ancoras-links', 'Âncoras (#id) e links entre páginas viram protótip
   ctx.expect(reacts.length >= 1, 'nenhuma interação de protótipo criada');
 });
 
+// ── 3. Geometria do auto layout ────────────────────────────────────────────
+// Recalcula o auto layout como o Figma faria (padding, itemSpacing, alinhamentos,
+// FIXED/HUG/FILL, wrap) e devolve a caixa absoluta de cada nó. Texto mantém o
+// tamanho do navegador (o simulador não mede fontes).
+function figmaLayout(sim) {
+  const box = new Map();
+  const P = n => n._p;
+  const isAL = n => n && n._children && P(n).layoutMode && P(n).layoutMode !== 'NONE';
+  const flow = n => (n._children || []).filter(c => P(c).layoutPositioning !== 'ABSOLUTE' && P(c).visible !== false);
+  function sizing(c, axis, parent) { // axis 'H'|'V'
+    const v = P(c)['layoutSizing' + (axis === 'H' ? 'Horizontal' : 'Vertical')];
+    if (v) return v;
+    if (isAL(parent)) {
+      const prim = (P(parent).layoutMode === 'HORIZONTAL') === (axis === 'H');
+      if (prim && P(c).layoutGrow > 0) return 'FILL';
+      if (!prim && P(c).layoutAlign === 'STRETCH') return 'FILL';
+    }
+    if (isAL(c)) { const prim = (P(c).layoutMode === 'HORIZONTAL') === (axis === 'H'); return (prim ? P(c).primaryAxisSizingMode : P(c).counterAxisSizingMode) === 'AUTO' ? 'HUG' : 'FIXED'; }
+    return 'FIXED';
+  }
+  // natural (HUG) size of an AL frame given a fixed size on the other axis when known
+  function hug(n, axis) {
+    const row = P(n).layoutMode === 'HORIZONTAL', prim = row === (axis === 'H');
+    const kids = flow(n).map(c => sizeOf(c, axis, n, null));
+    const pad = axis === 'H' ? P(n).paddingLeft + P(n).paddingRight : P(n).paddingTop + P(n).paddingBottom;
+    if (!kids.length) return pad;
+    if (prim && P(n).layoutWrap !== 'WRAP') return pad + kids.reduce((a, b) => a + b, 0) + (P(n).itemSpacing || 0) * (kids.length - 1);
+    return pad + Math.max.apply(null, kids);
+  }
+  function sizeOf(c, axis, parent, avail) {
+    const s = sizing(c, axis, parent);
+    if (s === 'FILL' && avail != null) return avail;
+    if (s === 'HUG' && isAL(c)) return hug(c, axis);
+    return axis === 'H' ? P(c).width : P(c).height;
+  }
+  function place(n, x, y, w, h) {
+    box.set(n, { x, y, w, h });
+    const kids = n._children || [];
+    if (!isAL(n)) { kids.forEach(c => place(c, x + P(c).x, y + P(c).y, sizeOf(c, 'H', n), sizeOf(c, 'V', n))); return; }
+    const row = P(n).layoutMode === 'HORIZONTAL';
+    const pl = P(n).paddingLeft || 0, pt = P(n).paddingTop || 0, pr = P(n).paddingRight || 0, pb = P(n).paddingBottom || 0;
+    const innerW = w - pl - pr, innerH = h - pt - pb;
+    const mainAvail = row ? innerW : innerH, crossAvail = row ? innerH : innerW;
+    const gap = P(n).itemSpacing || 0;
+    const fl = flow(n);
+    // lines (wrap)
+    const mainSize = c => sizeOf(c, row ? 'H' : 'V', n, null);
+    const lines = [[]]; let used = 0;
+    for (const c of fl) {
+      const m = mainSize(c);
+      const cur = lines[lines.length - 1];
+      if (P(n).layoutWrap === 'WRAP' && cur.length && used + gap + m > mainAvail + 0.5) { lines.push([c]); used = m; } else { used += (cur.length ? gap : 0) + m; cur.push(c); }
+    }
+    let crossPos = row ? pt : pl;
+    for (const line of lines) {
+      const fixedSum = line.filter(c => sizing(c, row ? 'H' : 'V', n) !== 'FILL').reduce((a, c) => a + mainSize(c), 0);
+      const nFill = line.filter(c => sizing(c, row ? 'H' : 'V', n) === 'FILL').length;
+      const free = mainAvail - fixedSum - gap * Math.max(0, line.length - 1);
+      const mains = line.map(c => sizing(c, row ? 'H' : 'V', n) === 'FILL' ? Math.max(0, free / nFill) : mainSize(c));
+      const crossOf = c => sizeOf(c, row ? 'V' : 'H', n, lines.length > 1 ? null : crossAvail);
+      const lineCross = lines.length > 1 ? Math.max.apply(null, line.map(crossOf)) : crossAvail;
+      const total = mains.reduce((a, b) => a + b, 0) + gap * Math.max(0, line.length - 1);
+      const pa = P(n).primaryAxisAlignItems || 'MIN';
+      let pos = (row ? pl : pt) + (nFill ? 0 : pa === 'CENTER' ? (mainAvail - total) / 2 : pa === 'MAX' ? mainAvail - total : 0);
+      const g = !nFill && pa === 'SPACE_BETWEEN' && line.length > 1 ? (mainAvail - total + gap * (line.length - 1)) / (line.length - 1) : gap;
+      line.forEach((c, i) => {
+        const cr = crossOf(c);
+        const ca = P(n).counterAxisAlignItems || 'MIN';
+        const off = sizing(c, row ? 'V' : 'H', n) === 'FILL' ? 0 : ca === 'CENTER' ? (lineCross - cr) / 2 : ca === 'MAX' ? lineCross - cr : 0;
+        const cx = row ? pos : crossPos + off, cy = row ? crossPos + off : pos;
+        place(c, x + cx, y + cy, row ? mains[i] : cr, row ? cr : mains[i]);
+        pos += mains[i] + g;
+      });
+      crossPos += lineCross + (P(n).counterAxisSpacing || 0);
+    }
+    kids.filter(c => P(c).layoutPositioning === 'ABSOLUTE').forEach(c => place(c, x + P(c).x, y + P(c).y, P(c).width, P(c).height));
+  }
+  for (const top of sim.page._children) place(top, P(top).x, P(top).y, P(top).width, P(top).height);
+  return box;
+}
+// Maior desvio (px) entre a caixa recalculada e o retângulo do navegador, por id.
+function geometryDeviation(sim, rects) {
+  const box = figmaLayout(sim);
+  const roots = sim.page._children.filter(n => n.type !== 'SECTION');
+  const root = roots[0], rb = box.get(root);
+  const out = [];
+  for (const [id, r] of Object.entries(rects)) {
+    const n = all({ page: root }).find(m => m._plugin && m._plugin['easyhtml-selector'] === '#' + id) || null;
+    if (!n) { out.push({ id, d: Infinity, why: 'nó não achado' }); continue; }
+    const g = box.get(n);
+    const d = Math.max(Math.abs(g.x - rb.x - r.x), Math.abs(g.y - rb.y - r.y), Math.abs(g.w - r.w), Math.abs(g.h - r.h));
+    out.push({ id, d: Math.round(d * 10) / 10, got: [g.x - rb.x, g.y - rb.y, g.w, g.h].map(Math.round).join(','), want: [r.x, r.y, r.w, r.h].map(Math.round).join(',') });
+  }
+  return out;
+}
+async function browserRects(page, url) {
+  const p = await page.context().browser().newPage({ viewport: { width: 1440, height: 1024 } });
+  await p.goto(url);
+  const r = await p.evaluate(() => { const o = {}; document.querySelectorAll('[id]').forEach(e => { const b = e.getBoundingClientRect(); o[e.id] = { x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height }; }); return o; });
+  await p.close();
+  return r;
+}
+add({ name: 'geometria-auto-layout', group: 'Layout', title: 'Auto layout: margens, flex-basis/shrink, aspect-ratio, inline-block, tabela (desvio < 2px)',
+  settings: () => ({ pixelPerfect: false }),
+  async run(s, b) { s.sim._rects = await browserRects(s.page, b.base + '/cors/autolayout.html'); await s.url(b.base + '/cors/autolayout.html'); },
+  check(sim, res, ctx) {
+    const dev = geometryDeviation(sim, sim._rects);
+    const bad = dev.filter(d => !(d.d < 2));
+    ctx.info('desvio máximo: ' + Math.max.apply(null, dev.map(d => d.d)) + 'px em ' + dev.length + ' nós');
+    bad.forEach(d => ctx.expect(false, '#' + d.id + ' desvia ' + d.d + 'px ' + (d.why || '(figma ' + d.got + ' vs navegador ' + d.want + ')')));
+    const ar = all(sim).find(n => n._plugin && n._plugin['easyhtml-selector'] === '#ar');
+    ctx.expect(ar && ar._p.targetAspectRatio, 'aspect-ratio não travou a proporção');
+    const inl = all(sim).find(n => n._plugin && n._plugin['easyhtml-selector'] === '#inl');
+    ctx.expect(inl && inl._p.layoutMode === 'HORIZONTAL', 'linha com inline-block e texto não virou auto layout horizontal');
+  } });
+
 // ── runner ─────────────────────────────────────────────────────────────────
 const EXPECTED_REJECTIONS = [
   // Figma recusa e o plugin já trata como esperado (fallbacks documentados):

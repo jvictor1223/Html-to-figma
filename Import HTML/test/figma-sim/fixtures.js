@@ -225,6 +225,20 @@ input,select{display:block;margin:6px;width:200px}input[type=checkbox],input[typ
   pages.empty = `<!DOCTYPE html><html><head><title>Vazia</title></head><body></body></html>`;
   pages.darkmode = `<!DOCTYPE html><html><head><title>Tema</title><style>:root{--bg:#ffffff;--fg:#111111;color-scheme:light dark}
 @media (prefers-color-scheme: dark){:root{--bg:#121212;--fg:#eeeeee}}body{background:var(--bg);color:var(--fg)}div{background:var(--fg);width:50px;height:20px}</style></head><body><p>Texto</p><div></div><div></div></body></html>`;
+  // Geometria do auto layout: margens, flex-basis/shrink, aspect-ratio, inline-block e tabela.
+  pages.autolayout = `<!DOCTYPE html><html><head><title>Auto layout</title><style>body{margin:0;font-family:Inter;font-size:14px}
+.c{display:flex;flex-direction:column;width:400px;padding:10px;background:#eee;margin-bottom:20px}.c>div{height:30px;background:#f44}
+.r{display:flex;width:600px;height:50px;background:#ddd;margin-bottom:20px}.r>div{background:#2196f3}
+</style></head><body>
+<div id="col" class="c"><div id="c1" style="margin-top:12px"></div><div id="c2" style="margin:20px 40px 0 16px"></div><div id="c3" style="width:200px;margin:8px auto"></div><div id="c4" style="margin-bottom:6px"></div></div>
+<div id="uni" class="c"><div id="u1" style="margin-bottom:10px"></div><div id="u2" style="margin-bottom:10px"></div><div id="u3"></div></div>
+<div id="row" class="r"><div id="r1" style="width:60px;margin-right:10px"></div><div id="r2" style="width:60px;margin-top:8px"></div><div id="r3" style="width:60px;margin-left:auto"></div></div>
+<div id="basis" class="r"><div id="b1" style="flex:1 1 auto"><div style="width:120px;height:10px;background:#000"></div></div><div id="b2" style="flex:1 1 auto"><div style="width:20px;height:10px;background:#000"></div></div><div id="b3" style="flex:0 0 150px"></div><div id="b4" style="flex:0 1 400px"></div></div>
+<div id="ar" style="width:200px;aspect-ratio:16/9;background:#09f;margin-bottom:20px"></div>
+<div id="inl" style="width:500px;margin-bottom:20px">Texto <span style="display:inline-block;width:40px;height:20px;background:#e91e63"></span> no meio <span style="display:inline-flex;width:60px;height:24px;background:#4caf50"></span> fim</div>
+<div id="inl2" style="width:500px;margin-bottom:20px"><span id="i1" style="display:inline-block;width:40px;height:20px;background:#e91e63"></span> <span id="i2" style="display:inline-flex;width:60px;height:34px;background:#4caf50"></span> <span id="i3" style="display:inline-block;width:30px;height:10px;margin-left:12px;background:#000"></span></div>
+<table id="tb" style="border-collapse:collapse"><tr><td id="t1" style="border:1px solid #999;padding:6px">A</td><td id="t2" style="border:1px solid #999;padding:6px">coluna larga</td></tr><tr><td id="t3" style="border:1px solid #999;padding:6px;height:40px">texto maior</td><td id="t4" style="border:1px solid #999;padding:6px">x</td></tr></table>
+</body></html>`;
   pages.anchors = `<!DOCTYPE html><html><head><title>Âncoras</title></head><body><a href="#fim">Ir ao fim</a><a href="${base}/cors/basic.html">Outra página</a><div style="height:1500px"></div><h2 id="fim">Fim</h2></body></html>`;
 
   pages.grid = `<!DOCTYPE html><html><head><title>Grid</title><style>.g{display:grid;grid-template-columns:repeat(3,1fr);gap:16px 24px;width:600px;padding:10px}.g>div{background:#cde;height:60px}.wide{grid-column:span 2}</style></head><body><div class="g" id="grade"><div>A</div><div class="wide">B largo</div><div>C</div><div>D</div><div>E</div></div></body></html>`;

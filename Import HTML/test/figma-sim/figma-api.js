@@ -322,6 +322,8 @@ function createFigmaSim(opts = {}) {
     if (n.type === 'SECTION') reject(op, 'use resizeWithoutConstraints on sections', n);
     n._p.width = Math.max(w, 0.0001); n._p.height = Math.max(h, 0.0001);
   };
+  M.lockAspectRatio = (n) => { n._p.targetAspectRatio = { x: n._p.width, y: n._p.height }; };
+  M.unlockAspectRatio = (n) => { n._p.targetAspectRatio = null; };
   M.resizeWithoutConstraints = (n, w, h) => { num('resizeWithoutConstraints', w, { min: 0 }, n); num('resizeWithoutConstraints', h, { min: 0 }, n); n._p.width = w; n._p.height = h; };
   function isAncestor(a, b) { for (let p = b; p; p = p._parent) if (p === a) return true; return false; }
   function insideInstance(n) { for (let p = n; p; p = p._parent) if (p.type === 'INSTANCE') return true; return false; }

@@ -148,8 +148,8 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 2.3 | `justify-content`, `align-items`, `align-self` | Alinhamento do auto layout | ✅ | P1 |
 | 2.4 | `gap`, `row-gap`, `column-gap` | Spacing e counter-axis spacing | ✅ | P1 |
 | 2.5 | `padding` | Padding do frame | ✅ | P1 |
-| 2.6 | `margin` (incl. `auto`) | Converter em spacing/padding do pai | 🟡 | P1 |
-| 2.7 | `flex-grow`, `flex-shrink`, `flex-basis` | Fill / Hug / Fixed | 🟡 sem `flex-basis` | P1 |
+| 2.6 | `margin` (incl. `auto`) | Converter em spacing/padding do pai | ✅ (em flex sem wrap; justify ≠ start só no eixo cruzado) | P1 |
+| 2.7 | `flex-grow`, `flex-shrink`, `flex-basis` | Fill / Hug / Fixed | ✅ (FILL só quando reproduz as larguras; senão FIXED medido) | P1 |
 | 2.8 | `width/height`, `min-*`, `max-*` | Tamanho fixo e limites min/max | ✅ | P1 |
 | 2.9 | `display: grid` | Auto layout em grid do Figma (`layoutMode: GRID`) | 🟡 lê grid, mas não gera grid nativo | P1 |
 | 2.10 | `grid-template-*`, `grid-column/row` (span) | Colunas, linhas e span no grid nativo | ⬜ | P2 |
@@ -157,10 +157,10 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 2.12 | `position: fixed` / `sticky` | Fixed ao rolar / sticky no protótipo | 🟡 sem sticky | P2 |
 | 2.13 | `z-index` | Ordem das camadas | ✅ | P1 |
 | 2.14 | `overflow: hidden` / `scroll` | Clip content / overflow scroll no protótipo | 🟡 sem scroll | P2 |
-| 2.15 | `aspect-ratio` | Travar proporção | ⬜ | P3 |
-| 2.16 | `display: inline` / `inline-block` / `inline-flex` | Itens em linha sem quebrar o auto layout | 🟡 | P1 |
+| 2.15 | `aspect-ratio` | Travar proporção | ✅ (`lockAspectRatio`) | P3 |
+| 2.16 | `display: inline` / `inline-block` / `inline-flex` | Itens em linha sem quebrar o auto layout | 🟡 linha única vira auto layout horizontal; várias linhas ficam com x/y | P1 |
 | 2.17 | `display: none`, `visibility: hidden`, `content-visibility` | Ignorar ou criar camada oculta | ✅ | P1 |
-| 2.18 | `<table>` | Frames em linhas/colunas com larguras corretas | 🟡 | P2 |
+| 2.18 | `<table>` | Frames em linhas/colunas com larguras corretas | ✅ (larguras e alturas medidas, padding + borda) | P2 |
 | 2.19 | `box-sizing` | Medidas corretas de borda e padding | ✅ | P1 |
 | 2.20 | Media queries (`@media`) | Um frame por viewport (desktop, tablet, mobile) | ✅ | P1 |
 | 2.21 | Container queries (`@container`) | Respeitar o tamanho do container | ⬜ | P3 |
@@ -176,7 +176,7 @@ A extensão resolve o que o servidor não alcança: páginas com login, localhos
 | 3.4 | `font-size`, `font-weight`, `font-style` | Tamanho, peso, itálico | ✅ | P1 |
 | 3.5 | `line-height`, `letter-spacing` | Line height e tracking | ✅ | P1 |
 | 3.6 | `text-align` | Alinhamento horizontal | ✅ | P1 |
-| 3.7 | `vertical-align` | Alinhamento vertical em linha/célula | ⬜ | P3 |
+| 3.7 | `vertical-align` | Alinhamento vertical em linha/célula | 🟡 célula (top/middle/bottom); em linha: alinhamento escolhido pela geometria | P3 |
 | 3.8 | `text-transform` | Text case (upper, lower, title) | ✅ | P2 |
 | 3.9 | `text-decoration` (underline, line-through) | Decoração de texto | ✅ | P2 |
 | 3.10 | `text-decoration` estilo, cor e espessura | Decoração com cor/estilo | ⬜ | P3 |
