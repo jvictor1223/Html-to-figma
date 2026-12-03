@@ -45,7 +45,7 @@ const DEFAULT_WAIT_S = 60;
 const MAX_WAIT_S = 600;
 const MAX_BODY = 60 * 1024 * 1024;
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const VIEWPORTS = ['desktop', 'tablet', 'mobile'];
+const VIEWPORTS = ['wide', 'desktop', 'tablet', 'mobile'];
 const THEMES = ['auto', 'light', 'dark', 'both'];
 
 function log(...args) { process.stderr.write('[easyhtml-mcp] ' + args.join(' ') + '\n'); }
@@ -419,7 +419,7 @@ async function jobInfo(id) {
 const OPTION_PROPS = {
   viewports: {
     type: 'array', items: { type: 'string', enum: VIEWPORTS }, uniqueItems: true,
-    description: 'Viewports to render: desktop (1440), tablet (768), mobile (375). One Figma frame per viewport. Default: the plugin\'s current selection.',
+    description: 'Viewports to render: wide (1920), desktop (1440), tablet (768), mobile (375). One Figma frame per viewport. Default: the plugin\'s current selection.',
   },
   theme: {
     type: 'string', enum: THEMES,
