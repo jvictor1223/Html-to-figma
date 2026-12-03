@@ -5613,6 +5613,10 @@ async function parseHTML(htmlStr, viewport, theme) {
         ir.x = 0; ir.y = 0;
         ir.isRoot = true;
         ir.name = host.contentDocument.title || 'Root';
+        // Pages with html/body {height:100%} and an inner scroller measure one
+        // viewport tall; grow the root to its content so nothing is cut off.
+        const contentBottom = (ir.children || []).reduce((m, c) => Math.max(m, (c.y || 0) + (c.height || 0)), 0);
+        if (contentBottom > (ir.height || 0)) ir.height = Math.ceil(contentBottom);
         _annotateScrollStick(ir, el);
         if (el.hasAttribute('data-easyhtml-root')) ir._captureLabel = captureRootLabel(el);
         if (el === host.contentDocument.documentElement && ir.styles && !ir.styles.background

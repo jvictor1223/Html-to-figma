@@ -2079,7 +2079,8 @@ async function componentizeRepeated() {
   _usedComponentNames = {};
   var groups = [];
   Object.keys(_sigNodes).forEach(function (sig) {
-    var nodes = _sigNodes[sig];
+    // Earlier passes (hover variants) may have replaced some of these nodes.
+    var nodes = _sigNodes[sig].filter(function (n) { return !n.removed; });
     if (nodes.length >= 2) groups.push(nodes);
   });
   // Outer containers first: once a card becomes an instance, its inner
