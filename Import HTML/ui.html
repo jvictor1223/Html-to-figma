@@ -1231,7 +1231,15 @@ function collectCssColorTokens(iDoc, iWin) {
     const raw = rootCs.getPropertyValue(name).trim();
     if (!raw || raw.length > 60 || /var\(/.test(raw)) continue;
     const color = parseColor(raw);
-    if (!color) continue;
+    if (!color) {
+      // Length token (--space-4: 16px / 1rem) → FLOAT variable in code.js.
+      const lm = !darkPass && !seen.has(name) && raw.match(/^(\d*\.?\d+)(px|rem)$/);
+      if (lm) {
+        const px = parseFloat(lm[1]) * (lm[2] === 'rem' ? (parseFloat(rootCs.fontSize) || 16) : 1);
+        if (px > 0) { _cssTokens.push({ name, px }); seen.add(name); }
+      }
+      continue;
+    }
     if (darkPass) {
       const tok = _cssTokens.find(t => t.name === name);
       if (tok) tok.dark = color;
@@ -1549,7 +1557,8 @@ function parseBorder(cs) {
     const w = parsePx(widthStr);
     if (w < 0.5 || styleStr === 'none') return null;
     const color = parseColor(colorStr);
-    return color ? { width: w, color } : null;
+    if (!color) return null;
+    return (styleStr === 'dashed' || styleStr === 'dotted') ? { width: w, color, style: styleStr } : { width: w, color };
   }
   const b = {
     top:    side(cs.borderTopWidth,    cs.borderTopColor,    cs.borderTopStyle),
@@ -3680,6 +3689,35 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
     };
   }
 
+  // ── Simple <ul>/<ol>: every item is plain text → one native Figma list ──
+  if (depth > 0 && (el.tagName === 'UL' || el.tagName === 'OL') && !hasContainerStyling(el, cs)) {
+    const LIST_TYPES = { disc: 'UNORDERED', circle: 'UNORDERED', square: 'UNORDERED', decimal: 'ORDERED' };
+    const listType = LIST_TYPES[cs.listStyleType];
+    const items = Array.from(el.children).filter(li => _GCS(li).display !== 'none');
+    const simple = listType && items.length > 0 && items.every(li => {
+      const lcs = _GCS(li);
+      return li.tagName === 'LI' && lcs.display === 'list-item' && isTextLeaf(li, lcs) && !li.querySelector('ul,ol,img,svg');
+    });
+    if (simple) {
+      let fullText = '';
+      const ranges = [];
+      items.forEach((li, i) => {
+        const rt = buildRichText(li);
+        if (i) fullText += '\n';
+        const off = fullText.length;
+        fullText += rt.fullText.replace(/\n/g, ' ');
+        rt.ranges.forEach(r => ranges.push({ ...r, start: r.start + off, end: r.end + off }));
+      });
+      return {
+        type: 'rich_text', name, x, y, width: w, height: h, opacity: op, autoWidth: false,
+        fullText, ranges, maxLines: null, listType,
+        textShadows: parseBoxShadows(cs.textShadow),
+        mixBlendMode: cs.mixBlendMode || 'normal',
+        _flex: { ...fc, zIndex },
+      };
+    }
+  }
+
   // ── Rich text leaf ────────────────────────────────────────────────────────
   const leafPseudo = (depth > 0 && !hasShadowContent && isTextLeaf(el, cs)) ? textLeafPseudos(el) : null;
   if (leafPseudo) {
@@ -3757,6 +3795,7 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
       fullText:     rt.fullText,
       ranges:       rt.ranges,
       maxLines:     rt.maxLines,
+      textShadows:  parseBoxShadows(cs.textShadow),
       mixBlendMode: cs.mixBlendMode || 'normal',
       _flex: { ...fc, zIndex },
     };

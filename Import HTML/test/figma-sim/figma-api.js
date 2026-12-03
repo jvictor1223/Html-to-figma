@@ -177,6 +177,7 @@ function createFigmaSim(opts = {}) {
   simple('strokeAlign', (n, v, op) => enumv(op, v, ['INSIDE', 'OUTSIDE', 'CENTER'], n));
   simple('dashPattern', (n, v, op) => { (v || []).forEach(x => num(op, x, { min: 0 }, n)); return v.slice(); });
   simple('effects', (n, v, op) => effects(op, v, n));
+  simple('strokeCap', (n, v, op) => { if (n.type === 'TEXT') reject(op, 'no such property', n); return enumv(op, v, ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'], n); });
   simple('cornerRadius', (n, v, op) => { if (n.type === 'TEXT') reject(op, 'no such property', n); return num(op, v, { min: 0 }, n); }); // [real]
   for (const c of ['topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius']) simple(c, (n, v, op) => num(op, v, { min: 0 }, n));
   simple('clipsContent', (n, v, op) => { if (!FRAMEISH.includes(n.type)) reject(op, 'no such property', n); return !!v; });
@@ -489,6 +490,26 @@ function createFigmaSim(opts = {}) {
   });
   M.setRangeTextStyleIdAsync = async (n, s, e, id) => { range('setRangeTextStyleIdAsync', n, s, e); if (!styles.has(id)) reject('setRangeTextStyleIdAsync', 'style not found', n); const st = styles.get(id); requireLoaded('setRangeTextStyleIdAsync', n, [st.fontName]); };
   M.setRangeFillStyleIdAsync = async (n, s, e, id) => { range('setRangeFillStyleIdAsync', n, s, e); if (!styles.has(id)) reject('setRangeFillStyleIdAsync', 'style not found', n); };
+  M.setRangeListOptions = setRange('listOptions', (op, v, n) => { onlyKeys(op, v, ['type'], '', n); enumv(op, v.type, ['ORDERED', 'UNORDERED', 'NONE'], n); return { type: v.type }; }); // [docs]
+  function floatVar(op, v, n) {
+    const real = v && variables.get(v.id);
+    if (!real) reject(op, 'variable not found', n);
+    if (real.resolvedType !== 'FLOAT') reject(op, 'variable type ' + real.resolvedType + ' cannot be bound to a number field', n); // [docs]
+    return { type: 'VARIABLE_ALIAS', id: real.id };
+  }
+  M.setBoundVariable = (n, field, v) => {
+    const op = 'setBoundVariable';
+    const OK = ['width', 'height', 'itemSpacing', 'counterAxisSpacing', 'paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom', 'topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius', 'strokeWeight', 'opacity', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight'];
+    if (!OK.includes(field)) reject(op, 'field ' + field + ' is not bindable', n);
+    if (field.indexOf('padding') === 0 || field === 'itemSpacing') { if (!isAL(n)) reject(op, field + ' only exists on auto-layout frames', n); }
+    if (n.type === 'TEXT' && /Radius$/.test(field)) reject(op, 'no such property', n);
+    n._p.boundVariables = Object.assign({}, n._p.boundVariables, { [field]: floatVar(op, v, n) });
+  };
+  M.setRangeBoundVariable = (n, s, e, field, v) => {
+    const op = 'setRangeBoundVariable';
+    if (!['fontSize', 'letterSpacing', 'lineHeight', 'paragraphSpacing', 'paragraphIndent', 'fontFamily', 'fontStyle', 'fontWeight'].includes(field)) reject(op, 'field ' + field + ' is not bindable', n); // [docs]
+    setRange('boundFontSize', () => floatVar(op, v, n))(n, s, e, v);
+  };
   M.getRangeFontName = (n, s, e) => { range('getRangeFontName', n, s, e); const rs = n._runs.filter(r => r.start < e && r.end > s); const k = fontKey(rs[0].fontName); return rs.every(r => fontKey(r.fontName) === k) ? Object.assign({}, rs[0].fontName) : MIXED; };
   M.getStyledTextSegments = (n, fields) => {
     const segs = [];
