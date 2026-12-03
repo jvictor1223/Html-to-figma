@@ -2163,6 +2163,9 @@ function registerForComponents(ir, node) {
   if (!_session || !_session.options || !_session.options.components) return;
   if (!node || node.type !== 'FRAME' || ir.isRoot) return;
   if (ir.type !== 'frame' && ir.type !== undefined) return;
+  // Table rows/cells repeat by nature: as components they are noise, not design system.
+  var lay = ir.layout || {};
+  if (lay._isTable || lay._isTr || lay._isTd || (ir._flex && ir._flex._isTableCell)) return;
   // Only meaningful groups: at least one container + two leaves.
   if (irNodeCount(ir) < 3) return;
   var sig = irSignature(ir, true);
