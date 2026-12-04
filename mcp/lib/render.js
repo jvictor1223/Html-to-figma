@@ -43,13 +43,49 @@ async function serializePage(opts) {
           const b = await r.blob();
           if (b.size > MAX_ASSET || b.size > budget.left) return null;
           budget.left -= b.size;
-          return await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(b); });
+          const d = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(b); });
+          return await recompress(d);
         } catch (e) { return null; }
       })());
     }
     return cache.get(abs);
   };
   const abs = (ref, base) => { try { return new URL(ref, base).href; } catch (e) { return ref; } };
+  // Photos embedded at full resolution made 26 MB pages that crashed the plugin
+  // in Figma: big images are re-encoded (max 2560px; opaque PNG becomes JPEG),
+  // and <img> ones again at 2x their on-screen size.
+  const encode = (src, w, h, d) => {
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(w)); cv.height = Math.max(1, Math.round(h));
+    const cx = cv.getContext('2d');
+    cx.drawImage(src, 0, 0, cv.width, cv.height);
+    let opaque = /^data:image\/jpe?g/.test(d);
+    if (!opaque) {
+      const px = cx.getImageData(0, 0, cv.width, cv.height).data;
+      opaque = true;
+      for (let i = 3; i < px.length; i += 4 * 97) if (px[i] < 255) { opaque = false; break; }
+    }
+    const out = opaque ? cv.toDataURL('image/jpeg', 0.88) : cv.toDataURL('image/png');
+    return out.length < d.length ? out : d;
+  };
+  const BIG = (d) => d && d.length >= 300000 && /^data:image\/(png|jpe?g|webp)/.test(d);
+  const recompress = async (d) => {
+    if (!BIG(d)) return d;
+    try {
+      const img = new Image(); img.src = d; await img.decode();
+      const k = Math.min(1, 2560 / img.naturalWidth);
+      return encode(img, img.naturalWidth * k, img.naturalHeight * k, d);
+    } catch (e) { return d; }
+  };
+  const shrink = (el, d) => {
+    try {
+      if (!BIG(d) || !el.naturalWidth) return d;
+      const r = el.getBoundingClientRect();
+      const k = Math.min(1, Math.max(2 * r.width, 64) / el.naturalWidth, Math.max(2 * r.height, 64) / el.naturalHeight, 2560 / el.naturalWidth);
+      if (k > 0.9) return d;
+      return encode(el, el.naturalWidth * k, el.naturalHeight * k, d);
+    } catch (e) { return d; }
+  };
   const FONT = /\.(woff2?|ttf|otf|eot)(\?|#|$)/i;
   // Absolute URLs in CSS, inlining images (fonts stay as links: the plugin maps fonts by name).
   const fixCss = async (css, base) => {
@@ -87,7 +123,7 @@ async function serializePage(opts) {
     if (tag === 'IMG') {
       const src = el.currentSrc || el.src;
       c.removeAttribute('srcset'); c.removeAttribute('sizes'); c.removeAttribute('loading');
-      if (src) { c.setAttribute('src', src); jobs.push(toData(src).then(d => { if (d) c.setAttribute('src', d); })); }
+      if (src) { c.setAttribute('src', src); jobs.push(toData(src).then(d => { if (d) c.setAttribute('src', shrink(el, d)); })); }
     } else if (tag === 'SOURCE') {
       c.remove();
     } else if (tag === 'VIDEO' && el.poster) {
