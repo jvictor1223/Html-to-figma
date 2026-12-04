@@ -1673,7 +1673,9 @@ function sumSpan(tracks, gap, start, span) {
 function configureFlexFrameSizing(f, ir, layout) {
   // isRoot (canvas-level slide): both axes FIXED — slide dimensions are intentional.
   if (ir.isRoot) {
-    f.primaryAxisSizingMode = 'FIXED';
+    // A column page hugs its content: when fallback fonts reflow text shorter,
+    // a fixed height would leave blank space at the bottom.
+    f.primaryAxisSizingMode = layout.direction === 'row' ? 'FIXED' : 'AUTO';
     f.counterAxisSizingMode = 'FIXED';
     return;
   }
