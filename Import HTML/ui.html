@@ -5135,6 +5135,9 @@ function injectTailwindIfNeeded(doc, htmlStr) {
   // (class names like 'flex-col') would trigger Tailwind preflight reset and
   // override the project's own CSS.
   if (!TAILWIND_JIT_PATTERN.test(htmlStr)) return;
+  // Already compiled (captures, built sites): the CDN's unlayered CSS would beat
+  // the site's @layer rules (vercel.com headings fell back to 16px).
+  if (/--tw-|tailwindcss v\d/.test(htmlStr)) return;
 
   const tw = doc.createElement('script');
   tw.src   = 'https://cdn.tailwindcss.com';
