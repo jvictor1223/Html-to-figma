@@ -986,7 +986,8 @@ function applyTransform(node, t) {
   try { node.rotation = -safeNumber(t.rotation, 0); } catch (e) {}
   var sx = safeNumber(t.scaleX, 1);
   var sy = safeNumber(t.scaleY, 1);
-  if (Math.abs(sx - 1) > 0.01 || Math.abs(sy - 1) > 0.01) {
+  // scale(0) (collapsed animation state) can't be undone: keep the measured size.
+  if ((Math.abs(sx - 1) > 0.01 || Math.abs(sy - 1) > 0.01) && Math.abs(sx) > 0.01 && Math.abs(sy) > 0.01) {
     try { node.resize(node.width / sx, node.height / sy); } catch (e) {}
   }
 }

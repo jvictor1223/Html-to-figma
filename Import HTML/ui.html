@@ -5061,14 +5061,10 @@ function forceThemeAttributes(doc, theme) {
     root.setAttribute('data-theme', 'dark');
     root.setAttribute('data-bs-theme', 'dark');
     root.setAttribute('data-color-mode', 'dark');
-  } else {
-    root.classList.remove('dark');
-    root.classList.add('light');
-    if (root.getAttribute('data-theme') === 'dark') root.setAttribute('data-theme', 'light');
-    root.setAttribute('data-bs-theme', 'light');
-    root.setAttribute('data-color-mode', 'light');
+    root.style.colorScheme = theme;
   }
-  root.style.colorScheme = theme;
+  // Light: pages are captured in a light browser already, so attributes the page
+  // set itself (data-theme="dark" on dark-only sites like linear.app) stay as is.
 }
 
 /** Rewrites @media (prefers-color-scheme) in every readable stylesheet. */
@@ -7366,6 +7362,12 @@ function normalizeUrl(raw) {
  */
 async function fetchPageHtml(url) {
   const attempts = [];
+  // Local helper first (mcp/server.js): opens the page in this computer's Chrome,
+  // runs its JavaScript and returns the whole page with CSS inlined, like
+  // SingleFile. A direct fetch of a CORS-open site (vercel.com) only gets the
+  // raw server HTML, which imported unstyled.
+  const helper = await fetchViaLocalHelper(url);
+  if (helper.html) return { html: helper.html, finalUrl: helper.finalUrl || url };
   try {
     const res = await fetch(url, { mode: 'cors', redirect: 'follow' });
     if (res.ok) return { html: await res.text(), finalUrl: res.url || url };
@@ -7373,10 +7375,6 @@ async function fetchPageHtml(url) {
   } catch (e) {
     attempts.push('direto: bloqueado por CORS');
   }
-  // Local helper (mcp/server.js): opens the page in this computer's Chrome,
-  // runs its JavaScript and returns the whole page, like SingleFile.
-  const helper = await fetchViaLocalHelper(url);
-  if (helper.html) return { html: helper.html, finalUrl: helper.finalUrl || url };
   if (helper.httpStatus) attempts.unshift('direto: HTTP ' + helper.httpStatus);
   attempts.push(helper.error);
   // Some public proxies answer 200 with an error page or JSON: only accept
@@ -7415,7 +7413,8 @@ async function fetchViaLocalHelper(url) {
   const t = setTimeout(() => ctrl.abort(), 120000);
   try {
     setProgress('indeterminate', 'Abrindo a página no Chrome pelo ajudante local…');
-    const res = await fetch(mcpBaseUrl() + '/render?url=' + encodeURIComponent(url) + '&width=1440',
+    const res = await fetch(mcpBaseUrl() + '/render?url=' + encodeURIComponent(url) + '&width='
+      + Math.max(1440, ...Array.from(SELECTED_VPS).map(id => (VIEWPORTS[id] || {}).width || 0)),
       { headers: { 'X-EasyHTML-Client': 'figma-plugin' }, signal: ctrl.signal });
     const body = await res.json().catch(() => ({}));
     if (res.ok && body.html) return body;
