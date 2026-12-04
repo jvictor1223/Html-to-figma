@@ -4158,7 +4158,7 @@ async function walkElement(el, rootRect, depth, parentRect, parentCs) {
   // Margins → padding / itemSpacing / spacers / wrappers (needs visual order).
   let finalLayout = layout;
   if (!PIXEL_PERFECT && !isTableDisplay) {
-    finalLayout = inlineRunLayout(children, cs, layout) || layout;
+    finalLayout = inlineRunLayout(children, cs, layout) || blockStackLayout(children, layout) || layout;
     applyFlexMargins(children, rect, rootRect, finalLayout);
   }
 
@@ -4612,6 +4612,25 @@ function inlineRunLayout(children, cs, layout) {
   const justify = ta === 'center' ? 'center' : (ta === 'right' || ta === 'end') ? 'flex-end' : (ta === 'left' || ta === 'start' || !ta) ? 'flex-start' : null;
   if (!justify) return null;
   return Object.assign({}, layout, _flexBox({ direction: 'row', justify, align: 'auto-pick', padding: layout.padding.slice() }), { _inlineRun: true });
+}
+
+/**
+ * Block container whose in-flow children stack top to bottom without
+ * overlapping (normal block flow) → vertical Auto Layout. Margins become
+ * padding/gaps/wrappers in applyFlexMargins; absolute children stay absolute.
+ * shortcut: side-by-side flow (floats, inline runs over several lines) keeps the block layout.
+ * @private
+ */
+function blockStackLayout(children, layout) {
+  if (!layout || layout.layout !== 'block') return null;
+  const flow = children.filter(_inFlowIR);
+  if (!flow.length) return null;
+  // shortcut: inline-run children grow taller inside an Auto Layout parent (fixture #inl), so their parent stays block.
+  if (flow.some(c => /^inline/.test(c._display || '') || (c.layout && c.layout._inlineRun))) return null;
+  for (let i = 1; i < flow.length; i++) {
+    if (flow[i].y < flow[i - 1].y + flow[i - 1].height - 1) return null;
+  }
+  return Object.assign({}, layout, _flexBox({ direction: 'column', align: 'flex-start', padding: layout.padding.slice() }), { _blockStack: true });
 }
 
 /**
