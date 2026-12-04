@@ -2495,6 +2495,22 @@ function sizeBucket(size) {
   return 'Caption';
 }
 
+// Semantic role from the layer or its nearest ancestors (names come from SEM_TAGS in ui.html).
+var TEXT_ROLES = { Paragraph: 'Body', 'Code Block': 'Code', Caption: 'Caption', Label: 'Label', Button: 'Button', Link: 'Link', Code: 'Code' };
+var TAG_ROLES = { h1: 'Heading 1', h2: 'Heading 2', h3: 'Heading 3', h4: 'Heading 4', h5: 'Heading 5', h6: 'Heading 6',
+  p: 'Paragraph', a: 'Link', button: 'Button', code: 'Code', pre: 'Code Block', label: 'Label', figcaption: 'Caption', small: 'Caption' };
+function textRole(node) {
+  for (var d = 0, n = node; n && d < 4; d++, n = n.parent) {
+    var role = '', sel = '';
+    try { role = n.getPluginData('easyhtml-role'); sel = n.getPluginData('easyhtml-selector'); } catch (e) {}
+    var tg = /(?:^|[\s>+~])([a-z][a-z0-9]*)[^\s>+~]*$/.exec(sel);
+    if (!role && tg) role = TAG_ROLES[tg[1]] || '';
+    var m =/^(Heading [1-6]|Code Block|Paragraph|Caption|Label|Button|Link|Code)\b/.exec(role || n.name || '');
+    if (m) return TEXT_ROLES[m[1]] || m[1];
+  }
+  return null;
+}
+
 function textStyleKey(seg) {
   var lh = seg.lineHeight && seg.lineHeight.unit !== 'AUTO' ? seg.lineHeight.unit + Math.round(seg.lineHeight.value * 100) / 100 : 'AUTO';
   var ls = seg.letterSpacing ? seg.letterSpacing.unit + Math.round(seg.letterSpacing.value * 100) / 100 : '0';
@@ -2873,7 +2889,7 @@ async function applyTokens(roots, cssTokens, extra) {
       if (!style) {
         try {
           style = figma.createTextStyle();
-          var sname = sizeBucket(sg.fontSize) + '/' + Math.round(sg.fontSize) + ' ' + sg.fontName.style;
+          var sname = (textRole(tn) || sizeBucket(sg.fontSize)) + '/' + Math.round(sg.fontSize) + ' ' + sg.fontName.style;
           var sn = sname, k2 = 2;
           while (styleNames[sn]) sn = sname + ' ' + (k2++);
           styleNames[sn] = true;
