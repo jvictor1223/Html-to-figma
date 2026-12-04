@@ -3007,7 +3007,7 @@ async function fetchImageBytes(url) {
   try {
     let res = null;
     try {
-      res = await fetch(url, url.startsWith('data:') ? undefined : { mode: 'cors' });
+      res = url.startsWith('data:') ? await fetch(url) : await fetchWithTimeout(url, 15000, { mode: 'cors' });
     } catch (corsErr) {
       res = null;
     }
@@ -5024,7 +5024,7 @@ function absolutizeCssUrls(css, baseHref) {
 
 async function fetchText(url) {
   try {
-    const r = await fetch(url, { mode: 'cors' });
+    const r = await fetchWithTimeout(url, 15000, { mode: 'cors' });
     if (r.ok) return await r.text();
   } catch (e) {}
   const { res } = await fetchViaProxies(url, { timeout: 20000 });
