@@ -2947,6 +2947,11 @@ function extractPseudo(el, pseudo, parentRect, rootRect) {
   }
 
   if (w < 0.5 && h < 0.5) return null;
+  // A box with no paint, border, outline, shadow or blur draws nothing: skip the empty layer.
+  if (!fxs.background && !fxs.gradient && !(fxs.gradients && fxs.gradients.length) && !fxs.backgroundImageUrl
+    && !(fxs.backgroundLayers && fxs.backgroundLayers.length) && !fxs.border && !fxs.outline
+    && !(fxs.shadows && fxs.shadows.length) && !(fxs.filterShadows && fxs.filterShadows.length)
+    && !fxs.backgroundBlur && !fxs.layerBlur) return null;
   return { type: 'rect', name, x, y, width: w, height: h, styles: fxs, _flex: fc };
 }
 
@@ -4405,7 +4410,19 @@ function semanticInfo(el) {
     const cs = _GCS(el);
     kind = cs.display.includes('grid') ? 'Grid' : cs.display.includes('flex') ? (cs.flexDirection.startsWith('column') ? 'Stack' : 'Row') : 'Group';
   }
-  const label = semLabel(el, kind);
+  let label = semLabel(el, kind);
+  if (!label && /^(Group|Row|Stack)$/.test(kind)) {
+    // Bare wrappers: name a leaf by its shape, a wrapper by its only title, short text or only child.
+    if (!el.firstElementChild && !el.textContent.trim()) {
+      const r = el.getBoundingClientRect();
+      kind = Math.min(r.width, r.height) <= 2 ? 'Divider' : Math.abs(r.width - r.height) < 1 && parseFloat(_GCS(el).borderTopLeftRadius) >= r.width / 2 - 1 ? 'Dot' : 'Shape';
+    } else {
+      const hs = el.querySelectorAll('h1,h2,h3,h4,h5,h6');
+      const txt = el.textContent.replace(/\s+/g, ' ').trim();
+      const only = el.childElementCount === 1 ? el.firstElementChild : null;
+      label = semClip(hs.length === 1 ? hs[0].textContent : txt.length && txt.length <= 40 ? txt : only ? semLabel(only, '') : '');
+    }
+  }
   const name = label && label.toLowerCase() !== kind.toLowerCase() ? `${kind} / ${label}` : kind;
   return { kind, name };
 }
